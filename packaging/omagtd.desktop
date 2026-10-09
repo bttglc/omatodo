@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=omagtd
+GenericName=To-dos
+Comment=Keyboard-only to-do list for the terminal
+Exec=omagtd
+Terminal=false
+Icon=omagtd
+Categories=Office;ProjectManagement;
+Keywords=todo;to-do;tasks;gtd;things;today;
+StartupNotify=true
