@@ -3,8 +3,9 @@
 use chrono::{Datelike, Duration, FixedOffset, NaiveDate, TimeZone};
 
 use super::day::Day;
-use super::rules::{is_evening, Ctx};
-use super::task::Task;
+use super::rules::{is_evening, is_live, Ctx};
+use super::task::{Kind, ListId, Task};
+use super::world::World;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionKey {
@@ -13,6 +14,12 @@ pub enum SectionKey {
     Later,
     Evening,
     Plain,
+    /// Header standing for a project (opens it).
+    Project(i64),
+    /// Header standing for an area (opens it).
+    Area(i64),
+    /// A heading inside a project view.
+    Heading(i64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +130,99 @@ pub fn today_sections(tasks: Vec<Task>, ctx: &Ctx) -> Vec<Section> {
     sections
 }
 
+/// Anytime and Someday: loose to-dos, then projects without an area, then each area with its loose
+/// to-dos followed by its projects. In Anytime, member projects head their own section; in Someday
+/// they are rows of their container, and to-dos of active projects are grouped under them.
+pub fn grouped_sections(world: &World, list: ListId, members: Vec<Task>, _ctx: &Ctx) -> Vec<Section> {
+    let projects_head = list == ListId::Anytime;
+    let project_of = |t: &Task| world.project_of(t).map(|p| p.id);
+
+    // Projects that get a section: Anytime member projects, plus projects of member to-dos.
+    let mut section_projects: Vec<&Task> = Vec::new();
+    let mut add_project = |id: i64| {
+        if let Some(p) = world.task(id)
+            && !section_projects.iter().any(|q| q.id == id)
+        {
+            section_projects.push(p);
+        }
+    };
+    for t in &members {
+        match t.kind {
+            Kind::Project if projects_head => add_project(t.id),
+            Kind::Todo => {
+                if let Some(p) = project_of(t) {
+                    add_project(p);
+                }
+            }
+            _ => {}
+        }
+    }
+    section_projects.sort_by_key(|p| (p.index, p.id));
+
+    let in_section = |t: &Task| match t.kind {
+        Kind::Project => projects_head,
+        _ => project_of(t).is_some(),
+    };
+    let loose_in = |area: Option<i64>| -> Vec<Task> {
+        members.iter().filter(|t| !in_section(t) && t.area == area).cloned().collect()
+    };
+    let project_section = |p: &Task| Section {
+        title: p.title.clone(),
+        key: SectionKey::Project(p.id),
+        tasks: members.iter().filter(|t| t.kind == Kind::Todo && project_of(t) == Some(p.id)).cloned().collect(),
+    };
+
+    let mut sections = vec![Section::plain("", loose_in(None))];
+    sections.extend(section_projects.iter().filter(|p| p.area.is_none()).map(|p| project_section(p)));
+    let mut areas: Vec<_> = world.areas.iter().collect();
+    areas.sort_by_key(|a| (a.index, a.id));
+    for area in areas {
+        let projects: Vec<Section> =
+            section_projects.iter().filter(|p| p.area == Some(area.id)).map(|p| project_section(p)).collect();
+        let loose = loose_in(Some(area.id));
+        if loose.is_empty() && projects.is_empty() {
+            continue;
+        }
+        sections.push(Section { title: area.title.clone(), key: SectionKey::Area(area.id), tasks: loose });
+        sections.extend(projects);
+    }
+    sections.retain(|s| !(s.key == SectionKey::Plain && s.tasks.is_empty()));
+    sections
+}
+
+/// A project's live to-dos: loose ones first, then one section per live heading (kept even when empty).
+pub fn project_sections(world: &World, project: i64, ctx: &Ctx) -> Vec<Section> {
+    let live: Vec<Task> = world.children(project).into_iter().filter(|t| is_live(t, ctx)).cloned().collect();
+    let mut sections = vec![Section::plain("", live.iter().filter(|t| t.heading.is_none()).cloned().collect())];
+    for heading in world.headings(project).into_iter().filter(|h| is_live(h, ctx)) {
+        sections.push(Section {
+            title: heading.title.clone(),
+            key: SectionKey::Heading(heading.id),
+            tasks: live.iter().filter(|t| t.heading == Some(heading.id)).cloned().collect(),
+        });
+    }
+    sections
+}
+
+/// An area's live loose to-dos, then its live projects (Someday ones last).
+pub fn area_sections(world: &World, area: i64, ctx: &Ctx) -> Vec<Section> {
+    let mut todos: Vec<Task> = world
+        .tasks
+        .iter()
+        .filter(|t| t.kind == Kind::Todo && t.area == Some(area) && is_live(t, ctx))
+        .cloned()
+        .collect();
+    todos.sort_by_key(|t| (t.index, t.id));
+    let mut projects: Vec<Task> = world
+        .tasks
+        .iter()
+        .filter(|t| t.kind == Kind::Project && t.area == Some(area) && is_live(t, ctx))
+        .cloned()
+        .collect();
+    projects.sort_by_key(|p| (super::rules::bucket(p, ctx) == super::rules::Bucket::Someday, p.index, p.id));
+    vec![Section::plain("", todos), Section::plain("", projects)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +326,108 @@ mod tests {
         assert_eq!(ids(&sections[1]), [2]);
         let only_day = today_sections(vec![a], &ctx);
         assert_eq!(titles(&only_day), [""]);
+    }
+}
+
+#[cfg(test)]
+mod hierarchy_tests {
+    use super::*;
+    use crate::domain::area::Area;
+    use crate::domain::day::from_text;
+    use crate::domain::rules::{list_tasks, Ctx};
+    use crate::domain::task::{Kind, ListId, Start, Status, Task};
+    use crate::domain::world::World;
+
+    fn ctx() -> Ctx {
+        Ctx { today: from_text("2026-10-10").unwrap(), now: 0, log_cutoff: 0 }
+    }
+
+    fn task(id: i64, kind: Kind, start: Start, project: Option<i64>, area: Option<i64>, heading: Option<i64>) -> Task {
+        let mut t = Task::new_open(id, &format!("T{id}"));
+        t.kind = kind;
+        t.start = start;
+        t.project = project;
+        t.area = area;
+        t.heading = heading;
+        t.index = id;
+        t
+    }
+
+    fn shape(sections: &[Section]) -> Vec<(String, Vec<i64>)> {
+        sections.iter().map(|s| (s.title.clone(), s.tasks.iter().map(|t| t.id).collect())).collect()
+    }
+
+    fn world() -> World {
+        use Kind::*;
+        let a = Start::Anytime;
+        World::new(
+            vec![
+                task(1, Todo, a, None, None, None),            // loose
+                task(2, Project, a, None, None, None),         // project without area
+                task(3, Todo, a, Some(2), None, None),
+                task(4, Project, a, None, Some(100), None),    // project in area Home
+                task(5, Todo, a, Some(4), None, None),
+                task(6, Todo, a, None, Some(100), None),       // loose in area Home
+                task(7, Todo, Start::Later, Some(2), None, None), // someday to-do in anytime project
+                task(8, Project, Start::Later, None, Some(100), None), // someday project in Home
+                task(9, Heading, a, Some(2), None, None),
+                task(10, Todo, a, Some(2), None, Some(9)),
+            ],
+            vec![Area { id: 100, title: "Home".into(), index: 0 }],
+        )
+    }
+
+    #[test]
+    fn anytime_groups_loose_projects_areas() {
+        let world = world();
+        let members = list_tasks(&world, ListId::Anytime, &ctx());
+        let sections = grouped_sections(&world, ListId::Anytime, members, &ctx());
+        assert_eq!(
+            shape(&sections),
+            [
+                ("".to_string(), vec![1]),
+                ("T2".to_string(), vec![3, 10]),
+                ("Home".to_string(), vec![6]),
+                ("T4".to_string(), vec![5]),
+            ]
+        );
+        assert_eq!(sections[1].key, SectionKey::Project(2));
+        assert_eq!(sections[2].key, SectionKey::Area(100));
+    }
+
+    #[test]
+    fn someday_shows_projects_as_rows_and_groups_todos() {
+        let world = world();
+        let members = list_tasks(&world, ListId::Someday, &ctx());
+        let sections = grouped_sections(&world, ListId::Someday, members, &ctx());
+        assert_eq!(
+            shape(&sections),
+            [("T2".to_string(), vec![7]), ("Home".to_string(), vec![8])],
+            "someday project 8 is a row in its area; someday to-do 7 sits under its project"
+        );
+    }
+
+    #[test]
+    fn project_view_groups_by_heading() {
+        let mut world = world();
+        let mut empty_heading = task(11, Kind::Heading, Start::Anytime, Some(2), None, None);
+        empty_heading.index = 20;
+        let mut done = task(12, Kind::Todo, Start::Anytime, Some(2), None, None);
+        done.status = Status::Completed;
+        done.stop_time = Some(-5);
+        world = World::new(world.tasks.into_iter().chain([empty_heading, done]).collect(), world.areas);
+        let sections = project_sections(&world, 2, &ctx());
+        assert_eq!(
+            shape(&sections),
+            [("".to_string(), vec![3, 7]), ("T9".to_string(), vec![10]), ("T11".to_string(), vec![])]
+        );
+        assert_eq!(sections[1].key, SectionKey::Heading(9));
+    }
+
+    #[test]
+    fn area_view_lists_todos_then_projects() {
+        let world = world();
+        let sections = area_sections(&world, 100, &ctx());
+        assert_eq!(shape(&sections), [("".to_string(), vec![6]), ("".to_string(), vec![4, 8])]);
     }
 }
