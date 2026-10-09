@@ -8,7 +8,7 @@ usage() {
 Usage: ./install.sh [--no-bind] [--no-build]
 
   --no-bind   Don't add the SUPER+SHIFT+T binding and floating-window rule to Hyprland
-  --no-build  Install the existing target/release/omagtd instead of building it
+  --no-build  Install the existing build (target/release/omagtd, or under $CARGO_TARGET_DIR)
 EOF
 }
 
@@ -33,6 +33,7 @@ bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 binary="$bin_dir/omagtd"
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
 
 if (( build )); then
   if ! command -v cargo >/dev/null; then
@@ -44,7 +45,7 @@ if (( build )); then
 fi
 
 install -d "$bin_dir"
-install -m 755 "$root/target/release/omagtd" "$binary"
+install -m 755 "$target_dir/release/omagtd" "$binary"
 echo "Installed $binary"
 
 if [[ $(uname -s) == Linux ]]; then
