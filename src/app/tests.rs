@@ -507,3 +507,23 @@ fn heading_rename_and_delete_keeps_todos() {
     assert_eq!(find(&app, "Tape").heading, None);
     assert!(app.tasks().iter().all(|t| t.kind != Kind::Heading));
 }
+
+
+#[test]
+fn when_action_out_of_today_suppresses_deadline() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "4nRenew passport\n", now);
+    keys(&mut app, "!today\n", now);
+    keys(&mut app, "2", now);
+    assert_eq!(task_titles(&app), ["Renew passport"], "a due deadline brings it into Today");
+    keys(&mut app, "a", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "moving it to Anytime removes it from Today");
+    app.handle(AppEvent::Tick, now + Duration::hours(2));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "and it does not bounce back");
+    keys(&mut app, "4", now);
+    keys(&mut app, "!tomorrow\n", now);
+    app.handle(AppEvent::Tick, at(11, 9));
+    keys(&mut app, "2", at(11, 9));
+    assert_eq!(task_titles(&app), ["Renew passport"], "a new deadline is honored again");
+}

@@ -40,6 +40,10 @@ pub enum Action {
     NewProject,
     NewArea,
     NewHeading,
+    Deadline,
+    EditTags,
+    TagFilter,
+    Checklist,
 }
 
 pub fn action_for(key: KeyEvent) -> Option<Action> {
@@ -90,6 +94,10 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'P' => Action::NewProject,
             'A' => Action::NewArea,
             'H' => Action::NewHeading,
+            '!' => Action::Deadline,
+            'T' => Action::EditTags,
+            '#' => Action::TagFilter,
+            'c' => Action::Checklist,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,
@@ -143,7 +151,7 @@ mod tests {
         assert_eq!(action_for(code(KeyCode::Tab)), Some(Action::ToggleFocus));
         assert_eq!(action_for(code(KeyCode::Enter)), Some(Action::Open));
         assert_eq!(action_for(code(KeyCode::Backspace)), Some(Action::Back));
-        for (c, a) in [('m', Action::Move), ('P', Action::NewProject), ('A', Action::NewArea), ('H', Action::NewHeading)] {
+        for (c, a) in [('m', Action::Move), ('P', Action::NewProject), ('A', Action::NewArea), ('H', Action::NewHeading), ('!', Action::Deadline), ('T', Action::EditTags), ('#', Action::TagFilter), ('c', Action::Checklist)] {
             assert_eq!(action_for(key(c)), Some(a));
         }
         assert_eq!(action_for(code(KeyCode::Esc)), Some(Action::ClearFilter));

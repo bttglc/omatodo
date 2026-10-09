@@ -49,6 +49,20 @@ pub fn is_today(task: &Task, ctx: &Ctx) -> bool {
         && task.start_date.is_some_and(|d| d <= ctx.today)
 }
 
+/// A deadline due today or earlier pulls an undated task into Today, unless the user removed it
+/// from Today for that deadline (`docs/list-rules.md` §5).
+pub fn deadline_due(task: &Task, ctx: &Ctx) -> bool {
+    task.kind != Kind::Heading
+        && task.start_date.is_none()
+        && task.deadline.is_some_and(|d| d <= ctx.today)
+        && task.deadline_suppressed != task.deadline
+}
+
+/// The day a task shows up in Upcoming: its start date, or for undated tasks its deadline.
+pub fn upcoming_day(task: &Task) -> Option<Day> {
+    task.start_date.or(task.deadline)
+}
+
 pub fn is_evening(task: &Task, ctx: &Ctx) -> bool {
     is_today(task, ctx) && task.evening
 }
@@ -91,11 +105,11 @@ pub fn in_list(task: &Task, list: ListId, world: &World, ctx: &Ctx) -> bool {
     let project = task.kind == Kind::Project;
     match list {
         ListId::Inbox => todo && visible(task, world, ctx) && task.start == Start::Inbox,
-        ListId::Today => visible(task, world, ctx) && is_today(task, ctx),
+        ListId::Today => visible(task, world, ctx) && (is_today(task, ctx) || deadline_due(task, ctx)),
         ListId::Upcoming => {
             visible(task, world, ctx)
-                && task.start == Start::Later
-                && task.start_date.is_some_and(|d| d > ctx.today)
+                && ((task.start == Start::Later && task.start_date.is_some_and(|d| d > ctx.today))
+                    || (task.start_date.is_none() && task.deadline.is_some_and(|d| d > ctx.today)))
         }
         ListId::Anytime => {
             visible(task, world, ctx)
@@ -127,7 +141,7 @@ pub fn list_tasks(world: &World, list: ListId, ctx: &Ctx) -> Vec<Task> {
     let mut members: Vec<Task> = world.tasks.iter().filter(|t| in_list(t, list, world, ctx)).cloned().collect();
     match list {
         ListId::Today => members.sort_by_key(|t| (t.evening, t.today_index, t.id)),
-        ListId::Upcoming => members.sort_by_key(|t| (t.start_date, t.index, t.id)),
+        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.index, t.id)),
         ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse(t.id))),
         ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse(t.id))),
         ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by_key(|t| (t.index, t.id)),
@@ -421,5 +435,53 @@ mod tests {
         gone.trashed = true;
         let world = World::new(vec![project(1, Start::Anytime, None), a, b, todo_in(13, 1, Start::Anytime, None), gone], vec![]);
         assert_eq!(progress(&world, 1), (2, 3));
+    }
+
+    fn with_deadline(id: i64, start: Start, date: Option<Day>, deadline: Option<Day>) -> Task {
+        let mut t = Task::new_open(id, "due");
+        t.start = start;
+        t.start_date = date;
+        t.deadline = deadline;
+        t
+    }
+
+    #[test]
+    fn deadline_due_without_start_date_is_in_today() {
+        use ListId::*;
+        let world = World::new(
+            vec![
+                with_deadline(1, Start::Anytime, None, day(0)),
+                with_deadline(2, Start::Later, None, day(-2)),
+                with_deadline(3, Start::Inbox, None, day(-1)),
+                with_deadline(4, Start::Later, day(3), day(-1)),
+            ],
+            vec![],
+        );
+        assert_eq!(lists_of(&world, 1), [Today, Anytime]);
+        assert_eq!(lists_of(&world, 2), [Today, Someday], "an overdue someday item surfaces in Today");
+        assert_eq!(lists_of(&world, 3), [Inbox, Today]);
+        assert_eq!(lists_of(&world, 4), [Upcoming], "an explicit later start date wins");
+    }
+
+    #[test]
+    fn suppressed_deadline_stays_out_of_today() {
+        let mut t = with_deadline(1, Start::Anytime, None, day(0));
+        t.deadline_suppressed = day(0);
+        let world = World::new(vec![t], vec![]);
+        assert_eq!(lists_of(&world, 1), [ListId::Anytime]);
+    }
+
+    #[test]
+    fn future_deadline_shows_in_upcoming() {
+        use ListId::*;
+        let world = World::new(
+            vec![with_deadline(1, Start::Anytime, None, day(4)), with_deadline(2, Start::Later, day(2), day(9))],
+            vec![],
+        );
+        assert_eq!(lists_of(&world, 1), [Upcoming, Anytime]);
+        assert_eq!(lists_of(&world, 2), [Upcoming], "listed once, on its start date");
+        let upcoming = list_tasks(&world, Upcoming, &ctx());
+        assert_eq!(ids(&upcoming), vec![2, 1], "ordered by the day each shows up");
+        assert_eq!(upcoming_day(&upcoming[1]), day(4));
     }
 }

@@ -81,7 +81,7 @@ pub fn upcoming_sections(tasks: Vec<Task>, today: Day) -> Vec<Section> {
     sections.push(Section { title: "Later".to_string(), key: SectionKey::Later, tasks: Vec::new() });
 
     for task in tasks {
-        let Some(date) = task.start_date else { continue };
+        let Some(date) = super::rules::upcoming_day(&task) else { continue };
         let slot = sections.iter_mut().find(|s| match s.key {
             SectionKey::Day(d) => d == date,
             SectionKey::Range(start, end) => start <= date && date <= end,

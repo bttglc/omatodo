@@ -76,6 +76,7 @@ pub enum Mode {
     EditTitle(LineEditor, Target),
     EditNotes(TextArea, i64),
     When(LineEditor, i64),
+    Deadline(LineEditor, i64),
     Filter(LineEditor),
     Prompt(PromptKind, LineEditor),
     Move(Picker, i64),
@@ -458,6 +459,33 @@ impl App {
                     }
                 },
             },
+            Mode::Deadline(mut editor, id) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::Deadline(editor, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => {
+                    let trimmed = text.trim().to_lowercase();
+                    if trimmed.is_empty() || trimmed == "none" {
+                        return self.store.set_deadline(id, None, now.timestamp());
+                    }
+                    let day = match parse_when(&text, self.ctx.today) {
+                        Ok(When::Date(d)) => Ok(d),
+                        Ok(When::Today | When::Evening) => Ok(self.ctx.today),
+                        Ok(_) => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
+                        Err(e) => Err(e),
+                    };
+                    match day {
+                        Ok(d) => self.store.set_deadline(id, Some(d), now.timestamp()),
+                        Err(message) => {
+                            self.status = Some(message);
+                            self.mode = Mode::Deadline(editor, id);
+                            Ok(())
+                        }
+                    }
+                }
+            },
             Mode::Filter(mut editor) => {
                 match editor.handle(key) {
                     EditOutcome::Continue => {
@@ -656,6 +684,10 @@ impl App {
             Action::When(_) if task.trashed => self.status = Some("Restore it first (r)".to_string()),
             Action::When(when) => self.apply_when(task.id, when, now)?,
             Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), task.id),
+            Action::Deadline => {
+                let current = task.deadline.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+                self.mode = Mode::Deadline(LineEditor::new(&current), task.id);
+            }
             Action::EditTitle => self.mode = Mode::EditTitle(LineEditor::new(&task.title), Target::Existing(task.id)),
             Action::EditNotes if !heading => self.mode = Mode::EditNotes(TextArea::new(&task.notes), task.id),
             Action::Trash if heading => self.store.delete_heading(task.id, ts)?,
@@ -796,6 +828,13 @@ impl App {
 
     fn apply_when(&mut self, id: i64, when: When, now: DateTime<Local>) -> Result<()> {
         let mut place = placement(when, self.ctx.today);
+        // Taking a deadline-due task out of Today keeps it out until the deadline changes.
+        if let Some(task) = self.world.task(id)
+            && crate::domain::rules::deadline_due(task, &self.ctx)
+            && !matches!(when, When::Today | When::Evening)
+        {
+            self.store.suppress_deadline(id, now.timestamp())?;
+        }
         if let Some(task) = self.world.task(id)
             && is_today(task, &self.ctx)
             && place.start == Start::Anytime
