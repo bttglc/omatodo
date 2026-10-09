@@ -51,13 +51,29 @@ pub enum Mode {
     Help,
 }
 
+/// What a mouse click landed on, as resolved by the UI's hit map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickTarget {
+    List(ListId),
+    /// A row of the list pane (index into `view.rows`); `checkbox` when the click hit its box.
+    Row { row: usize, checkbox: bool },
+    /// Empty space; only closes overlays.
+    Elsewhere,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     Key(KeyEvent),
+    Click(ClickTarget),
+    /// Mouse wheel over the sidebar (switches lists) or the list (moves the selection).
+    Scroll { sidebar: bool, down: bool },
     ThemeChanged,
     Tick,
     Resize,
 }
+
+/// Two clicks on the same row within this many milliseconds edit its title.
+const DOUBLE_CLICK_MS: i64 = 400;
 
 pub struct App {
     store: Store,
@@ -77,6 +93,8 @@ pub struct App {
     view: View,
     /// Task to select after the next reload (e.g. one just created).
     select_id: Option<i64>,
+    /// Row and time (ms) of the previous click, for double-click detection.
+    last_click: Option<(usize, i64)>,
 }
 
 impl App {
@@ -97,6 +115,7 @@ impl App {
             offset: *now.offset(),
             view: View::default(),
             select_id: None,
+            last_click: None,
         };
         app.reload(now)?;
         Ok(app)
@@ -112,6 +131,19 @@ impl App {
                 let (theme, warning) = Theme::load();
                 self.theme = theme;
                 self.status = warning;
+                Ok(())
+            }
+            AppEvent::Click(target) => {
+                self.status = None;
+                self.on_click(target, now)
+            }
+            AppEvent::Scroll { sidebar, down } => {
+                if self.mode == Mode::Normal {
+                    let focus = self.focus;
+                    self.focus = if sidebar { Focus::Sidebar } else { Focus::List };
+                    self.move_cursor(if down { Action::Down } else { Action::Up });
+                    self.focus = if sidebar { focus } else { Focus::List };
+                }
                 Ok(())
             }
             AppEvent::Tick | AppEvent::Resize => Ok(()),
@@ -283,6 +315,44 @@ impl App {
                 Ok(())
             }
         }
+    }
+
+    fn on_click(&mut self, target: ClickTarget, now: DateTime<Local>) -> Result<()> {
+        match self.mode {
+            Mode::Help => {
+                self.mode = Mode::Normal;
+                return Ok(());
+            }
+            Mode::Normal => {}
+            // Editing and prompts stay keyboard-driven; a stray click must not lose typed text.
+            _ => return Ok(()),
+        }
+        match target {
+            ClickTarget::List(list) => {
+                self.show_list(list);
+                self.focus = Focus::List;
+            }
+            ClickTarget::Row { row, checkbox } => {
+                let Some(position) = self.view.selectable.iter().position(|&i| i == row) else {
+                    return Ok(());
+                };
+                self.cursor = position;
+                self.focus = Focus::List;
+                let Some(task) = self.selected_task().cloned() else { return Ok(()) };
+                let ms = now.timestamp_millis();
+                if checkbox {
+                    self.last_click = None;
+                    return self.on_task_action(Action::Complete, task, now);
+                }
+                let double = matches!(self.last_click, Some((r, t)) if r == row && ms - t <= DOUBLE_CLICK_MS);
+                self.last_click = if double { None } else { Some((row, ms)) };
+                if double {
+                    return self.on_task_action(Action::EditTitle, task, now);
+                }
+            }
+            ClickTarget::Elsewhere => {}
+        }
+        Ok(())
     }
 
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {

@@ -29,7 +29,8 @@ fn shows_count(list: ListId) -> bool {
     matches!(list, ListId::Inbox | ListId::Today | ListId::Anytime | ListId::Someday)
 }
 
-pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
+/// Draws the sidebar and records the screen row of each list in `rows` (for mouse clicks).
+pub fn draw(frame: &mut Frame, area: Rect, app: &App, rows: &mut Vec<(u16, ListId)>) {
     let theme = app.theme();
     let block = Block::new().borders(Borders::RIGHT).border_style(Style::new().fg(theme.muted));
     let inner = block.inner(area);
@@ -46,6 +47,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             break;
         }
         let Some(list) = *slot else { continue };
+        rows.push((y, list));
         let selected = list == app.list();
         let count = counts.iter().find(|(l, _)| *l == list).map_or(0, |(_, n)| *n);
         let badge = if shows_count(list) && count > 0 { count.to_string() } else { String::new() };

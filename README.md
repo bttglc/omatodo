@@ -53,6 +53,9 @@ Completed to-dos stay in their list, checked, until they're logged: at midnight 
 | `L` | log completed now |
 | `?` `q` | help, quit |
 
+The mouse works too: click a list or a to-do to select it, click a checkbox to complete it,
+double-click to edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+
 ## Configuration
 
 `~/.config/omagtd/config.toml` (optional):

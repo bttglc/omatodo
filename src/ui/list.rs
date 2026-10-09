@@ -54,7 +54,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     let width = body.width as usize - 1;
     let lines = build_lines(app, theme, icon_set, width);
 
-    let focus_line = lines.iter().position(|(_, k)| matches!(k, Kind::Selected | Kind::Editing { .. }));
+    let focus_line = lines.iter().position(|(_, k, _)| matches!(k, Kind::Selected | Kind::Editing { .. }));
     let height = body.height as usize;
     if let Some(s) = focus_line {
         if s < state.list_offset {
@@ -65,8 +65,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     }
     state.list_offset = state.list_offset.min(lines.len().saturating_sub(height));
 
-    for (i, (line, kind)) in lines.into_iter().skip(state.list_offset).take(height).enumerate() {
+    for (i, (line, kind, row)) in lines.into_iter().skip(state.list_offset).take(height).enumerate() {
         let rect = Rect::new(body.x, body.y + i as u16, body.width, 1);
+        if let Some((row, is_task)) = row {
+            let checkbox = is_task.then(|| {
+                let start = body.x + INDENT as u16;
+                (start, start + text::width(icons::checkbox(app.config().icons, Status::Open)) as u16 + 1)
+            });
+            state.record_list_row(rect.y, body.x, body.x + body.width, row, checkbox);
+        }
         let style = match kind {
             Kind::Selected => selection_style(theme),
             _ => Style::new(),
@@ -79,7 +86,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     }
 }
 
-fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<(Line<'static>, Kind)> {
+/// Each line with its style kind and, for clickable lines, `(row index, is a task)`.
+type ListLine = (Line<'static>, Kind, Option<(usize, bool)>);
+
+fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<ListLine> {
     let selected = app.selected_row_index();
     let list_focused = app.focus() == Focus::List;
     let (editing_existing, new_row) = match app.mode() {
@@ -89,8 +99,9 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<(
     };
 
     let mut lines = Vec::new();
-    let push_new_row = |lines: &mut Vec<(Line<'static>, Kind)>, editor: &crate::app::editor::LineEditor| {
-        lines.push(editing_line(theme, icon_set, editor, width));
+    let push_new_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
+        let (line, kind) = editing_line(theme, icon_set, editor, width);
+        lines.push((line, kind, None));
     };
 
     for (i, row) in app.view().rows.iter().enumerate() {
@@ -102,19 +113,21 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<(
             Row::Header(title, key) => {
                 // Breathing room after a section's tasks; consecutive empty days stay compact.
                 if i > 0 && matches!(app.view().rows[i - 1], Row::Task(..)) {
-                    lines.push((Line::raw(""), Kind::Plain));
+                    lines.push((Line::raw(""), Kind::Plain, None));
                 }
                 let kind = if is_selected && list_focused && new_row.is_none() { Kind::Selected } else { Kind::Plain };
-                lines.push((header_line(theme, icon_set, title, key, width), kind));
+                let clickable = matches!(key, SectionKey::Day(_)).then_some((i, false));
+                lines.push((header_line(theme, icon_set, title, key, width), kind, clickable));
             }
             Row::Task(task, key) => {
                 if let Some((id, editor)) = editing_existing
                     && id == task.id
                 {
-                    lines.push(editing_line(theme, icon_set, editor, width));
+                    let (line, kind) = editing_line(theme, icon_set, editor, width);
+                    lines.push((line, kind, None));
                 } else {
                     let kind = if is_selected && list_focused && new_row.is_none() { Kind::Selected } else { Kind::Plain };
-                    lines.push((task_line(app, theme, icon_set, task, key, width), kind));
+                    lines.push((task_line(app, theme, icon_set, task, key, width), kind, Some((i, true))));
                 }
             }
             Row::Empty(message) => {
@@ -125,6 +138,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<(
                             Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC),
                         ),
                         Kind::Plain,
+                        None,
                     ));
                 }
             }

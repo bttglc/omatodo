@@ -278,3 +278,89 @@ fn counts_show_open_items() {
     assert_eq!(counts.iter().find(|(l, _)| *l == ListId::Inbox).unwrap().1, 2);
     assert_eq!(counts.iter().find(|(l, _)| *l == ListId::Today).unwrap().1, 0);
 }
+
+fn row_of(app: &App, title: &str) -> usize {
+    app.view().rows.iter().position(|r| matches!(r, Row::Task(t, _) if t.title == title)).unwrap()
+}
+
+fn click(app: &mut App, target: ClickTarget, now: DateTime<Local>) {
+    app.handle(AppEvent::Click(target), now);
+}
+
+#[test]
+fn click_on_sidebar_switches_list() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "h", now);
+    click(&mut app, ClickTarget::List(ListId::Someday), now);
+    assert_eq!(app.list(), ListId::Someday);
+    assert_eq!(app.focus(), Focus::List);
+}
+
+#[test]
+fn click_on_task_selects_it() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\n", now);
+    let row = row_of(&app, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, now);
+    assert_eq!(app.selected_task().unwrap().title, "A");
+    assert_eq!(find(&app, "A").status, Status::Open, "a plain click does not complete");
+}
+
+#[test]
+fn click_on_checkbox_completes_and_reopens() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nA\nnB\n", now);
+    let row = row_of(&app, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: true }, now);
+    assert_eq!(find(&app, "A").status, Status::Completed);
+    assert_eq!(app.selected_task().unwrap().title, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: true }, now + Duration::seconds(5));
+    assert_eq!(find(&app, "A").status, Status::Open);
+}
+
+#[test]
+fn double_click_edits_title() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\n", now);
+    let row = row_of(&app, "A");
+    let later = now + Duration::seconds(10);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, later);
+    assert!(matches!(app.mode(), Mode::Normal));
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, later + Duration::milliseconds(250));
+    assert!(matches!(app.mode(), Mode::EditTitle(_, Target::Existing(_))));
+    keys(&mut app, "\x1b", later);
+    let slow = later + Duration::seconds(3);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow + Duration::seconds(1));
+    assert!(matches!(app.mode(), Mode::Normal), "two slow clicks are not a double-click");
+}
+
+#[test]
+fn scroll_moves_selection_or_list() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\ngg", now);
+    app.handle(AppEvent::Scroll { sidebar: false, down: true }, now);
+    assert_eq!(app.selected_task().unwrap().title, "B");
+    app.handle(AppEvent::Scroll { sidebar: true, down: true }, now);
+    assert_eq!(app.list(), ListId::Today);
+    assert_eq!(app.focus(), Focus::List, "scrolling the sidebar keeps list focus");
+}
+
+#[test]
+fn click_closes_help_and_is_ignored_while_editing() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\n?", now);
+    click(&mut app, ClickTarget::List(ListId::Trash), now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(app.list(), ListId::Inbox, "the click only closed help");
+    keys(&mut app, "i", now);
+    click(&mut app, ClickTarget::List(ListId::Trash), now);
+    assert!(matches!(app.mode(), Mode::EditTitle(..)));
+    assert_eq!(app.list(), ListId::Inbox);
+}
