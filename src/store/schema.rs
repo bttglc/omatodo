@@ -36,6 +36,27 @@ const MIGRATIONS: &[&str] = &[
         title TEXT    NOT NULL DEFAULT '',
         idx   INTEGER NOT NULL DEFAULT 0
     );",
+    // v3: tags, checklists, deadlines
+    "ALTER TABLE task ADD COLUMN deadline TEXT;
+    ALTER TABLE task ADD COLUMN deadline_suppressed TEXT;
+    CREATE TABLE tag (
+        id    INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+        idx   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE task_tag (
+        task_id INTEGER NOT NULL,
+        tag_id  INTEGER NOT NULL,
+        PRIMARY KEY (task_id, tag_id)
+    );
+    CREATE TABLE checklist_item (
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        title   TEXT    NOT NULL DEFAULT '',
+        done    INTEGER NOT NULL DEFAULT 0,
+        idx     INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX checklist_task ON checklist_item(task_id);",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

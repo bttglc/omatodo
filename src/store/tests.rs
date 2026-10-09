@@ -277,3 +277,63 @@ fn empty_trash_removes_project_children() {
     assert_eq!(store.empty_trash().unwrap(), 3);
     assert_eq!(store.all_tasks().unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [keep]);
 }
+
+#[test]
+fn tags_round_trip_and_create_on_demand() {
+    let store = Store::in_memory().unwrap();
+    let a = new(&store, "A");
+    let b = new(&store, "B");
+    store.set_task_tags(a, &["Errand".into(), " home ".into(), "errand".into(), "".into()]).unwrap();
+    store.set_task_tags(b, &["Home".into()]).unwrap();
+    let tags = store.all_tags().unwrap();
+    assert_eq!(tags.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Errand", "home"], "case-insensitive dedupe");
+    let links = store.task_tag_links().unwrap();
+    assert_eq!(links.iter().filter(|(t, _)| *t == a).count(), 2);
+    assert_eq!(links.iter().filter(|(t, _)| *t == b).count(), 1, "Home reuses the existing tag");
+    store.set_task_tags(a, &[]).unwrap();
+    assert_eq!(store.task_tag_links().unwrap().iter().filter(|(t, _)| *t == a).count(), 0);
+}
+
+#[test]
+fn checklist_crud_and_order() {
+    let store = Store::in_memory().unwrap();
+    let task = new(&store, "Pack");
+    let socks = store.add_checklist_item(task, "Socks").unwrap();
+    let shirts = store.add_checklist_item(task, "Shirts").unwrap();
+    let hat = store.add_checklist_item(task, "Hat").unwrap();
+    store.set_checklist_done(shirts, true).unwrap();
+    store.rename_checklist_item(hat, "Cap").unwrap();
+    store.reorder_checklist(&[hat, socks, shirts]).unwrap();
+    store.delete_checklist_item(socks).unwrap();
+    let items = store.all_checklist_items().unwrap();
+    assert_eq!(
+        items.iter().map(|i| (i.title.as_str(), i.done, i.task_id)).collect::<Vec<_>>(),
+        [("Cap", false, task), ("Shirts", true, task)]
+    );
+}
+
+#[test]
+fn deadline_round_trip() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "Taxes");
+    store.set_deadline(id, Some(d("2026-10-15")), 1).unwrap();
+    assert_eq!(get(&store, id).deadline, Some(d("2026-10-15")));
+    store.suppress_deadline(id, 2).unwrap();
+    assert_eq!(get(&store, id).deadline_suppressed, Some(d("2026-10-15")));
+    store.set_deadline(id, Some(d("2026-10-20")), 3).unwrap();
+    assert_eq!((get(&store, id).deadline, get(&store, id).deadline_suppressed), (Some(d("2026-10-20")), None), "a new deadline clears the suppression");
+    store.set_deadline(id, None, 4).unwrap();
+    assert_eq!(get(&store, id).deadline, None);
+}
+
+#[test]
+fn empty_trash_removes_tags_and_checklists_of_deleted_tasks() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "Gone");
+    store.set_task_tags(id, &["x".into()]).unwrap();
+    store.add_checklist_item(id, "item").unwrap();
+    store.set_trashed(id, true, 1).unwrap();
+    store.empty_trash().unwrap();
+    assert!(store.task_tag_links().unwrap().is_empty());
+    assert!(store.all_checklist_items().unwrap().is_empty());
+}

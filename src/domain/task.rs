@@ -147,6 +147,9 @@ pub struct Task {
     pub area: Option<i64>,
     /// Heading within `project`.
     pub heading: Option<i64>,
+    pub deadline: Option<Day>,
+    /// The deadline the user removed from Today; equal to `deadline` while suppressed.
+    pub deadline_suppressed: Option<Day>,
 }
 
 impl Task {
@@ -170,6 +173,8 @@ impl Task {
             project: None,
             area: None,
             heading: None,
+            deadline: None,
+            deadline_suppressed: None,
         }
     }
 }

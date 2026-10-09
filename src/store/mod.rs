@@ -9,6 +9,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::domain::area::Area;
 use crate::domain::day::{self, Day};
+use crate::domain::tag::{ChecklistItem, Tag};
 use crate::domain::task::{Kind, Start, Status, Task};
 use crate::domain::when::{promotion_order, Placement};
 
@@ -75,7 +76,8 @@ impl Store {
     pub fn all_tasks(&self) -> Result<Vec<Task>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, notes, status, start, start_date, evening, idx, today_idx,
-                    stop_time, trashed, created, modified, kind, project_id, area_id, heading_id
+                    stop_time, trashed, created, modified, kind, project_id, area_id, heading_id,
+                    deadline, deadline_suppressed
              FROM task ORDER BY id",
         )?;
         let tasks = stmt.query_map([], task_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -153,6 +155,8 @@ impl Store {
             [],
         )?;
         let trashed = tx.execute("DELETE FROM task WHERE trashed = 1", [])?;
+        tx.execute("DELETE FROM task_tag WHERE task_id NOT IN (SELECT id FROM task)", [])?;
+        tx.execute("DELETE FROM checklist_item WHERE task_id NOT IN (SELECT id FROM task)", [])?;
         tx.commit()?;
         Ok(children + trashed)
     }
@@ -233,6 +237,99 @@ impl Store {
         tx.execute("DELETE FROM task WHERE id = ?1 AND kind = 2", [id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn all_tags(&self) -> Result<Vec<Tag>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, idx FROM tag ORDER BY idx, id")?;
+        let tags = stmt
+            .query_map([], |row| Ok(Tag { id: row.get(0)?, title: row.get(1)?, index: row.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(tags)
+    }
+
+    /// (task id, tag id) pairs.
+    pub fn task_tag_links(&self) -> Result<Vec<(i64, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT task_id, tag_id FROM task_tag ORDER BY task_id, tag_id")?;
+        let links = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(links)
+    }
+
+    /// Replaces a task's tags by name; unknown names become new tags (names match case-insensitively).
+    pub fn set_task_tags(&self, task: i64, names: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [task])?;
+        for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+            tx.execute(
+                "INSERT OR IGNORE INTO tag (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag))",
+                params![name, INDEX_STEP],
+            )?;
+            let tag: i64 = tx.query_row("SELECT id FROM tag WHERE title = ?1", [name], |row| row.get(0))?;
+            tx.execute("INSERT OR IGNORE INTO task_tag (task_id, tag_id) VALUES (?1, ?2)", params![task, tag])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn all_checklist_items(&self) -> Result<Vec<ChecklistItem>> {
+        let mut stmt =
+            self.conn.prepare("SELECT id, task_id, title, done, idx FROM checklist_item ORDER BY task_id, idx, id")?;
+        let items = stmt
+            .query_map([], |row| {
+                Ok(ChecklistItem {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    title: row.get(2)?,
+                    done: row.get(3)?,
+                    index: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(items)
+    }
+
+    /// Appends an item to a task's checklist.
+    pub fn add_checklist_item(&self, task: i64, title: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO checklist_item (task_id, title, idx)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(idx), 0) + ?3 FROM checklist_item WHERE task_id = ?1))",
+            params![task, title, INDEX_STEP],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_checklist_done(&self, item: i64, done: bool) -> Result<()> {
+        self.exec("UPDATE checklist_item SET done = ?2 WHERE id = ?1", params![item, done])
+    }
+
+    pub fn rename_checklist_item(&self, item: i64, title: &str) -> Result<()> {
+        self.exec("UPDATE checklist_item SET title = ?2 WHERE id = ?1", params![item, title])
+    }
+
+    pub fn delete_checklist_item(&self, item: i64) -> Result<()> {
+        self.exec("DELETE FROM checklist_item WHERE id = ?1", [item])
+    }
+
+    /// Rewrites the order of these checklist items as 0, 10, 20…
+    pub fn reorder_checklist(&self, ids_in_new_order: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (position, id) in ids_in_new_order.iter().enumerate() {
+            tx.execute("UPDATE checklist_item SET idx = ?2 WHERE id = ?1", params![id, position as i64 * INDEX_STEP])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets or clears a deadline; any earlier "removed from Today" mark no longer applies.
+    pub fn set_deadline(&self, id: i64, deadline: Option<Day>, now: i64) -> Result<()> {
+        self.exec(
+            "UPDATE task SET deadline = ?2, deadline_suppressed = NULL, modified = ?3 WHERE id = ?1",
+            params![id, deadline.map(day::to_text), now],
+        )
+    }
+
+    /// Keeps a due deadline from pulling the task into Today (until the deadline changes).
+    pub fn suppress_deadline(&self, id: i64, now: i64) -> Result<()> {
+        self.exec("UPDATE task SET deadline_suppressed = deadline, modified = ?2 WHERE id = ?1", params![id, now])
     }
 
     pub fn all_areas(&self) -> Result<Vec<Area>> {
@@ -349,6 +446,8 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         project: row.get(14)?,
         area: row.get(15)?,
         heading: row.get(16)?,
+        deadline: row.get::<_, Option<String>>(17)?.as_deref().and_then(day::from_text),
+        deadline_suppressed: row.get::<_, Option<String>>(18)?.as_deref().and_then(day::from_text),
     })
 }
 

@@ -7,3 +7,4 @@ pub mod parse;
 pub mod sections;
 pub mod world;
 pub mod sidebar;
+pub mod tag;
