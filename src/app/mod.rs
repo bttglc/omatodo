@@ -534,9 +534,8 @@ impl App {
             start,
             start_date,
             evening,
-            index: 0,
-            today_index: 0,
             now: now.timestamp(),
+            ..NewTask::default()
         })?;
 
         // Position it next to the selection within its ordering group.

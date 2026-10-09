@@ -29,8 +29,9 @@ impl Status {
 }
 
 /// When a task starts: not decided (Inbox), now (Anytime) or later (Someday, or a scheduled date).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Start {
+    #[default]
     Inbox,
     Anytime,
     Later,
@@ -50,6 +51,34 @@ impl Start {
             0 => Some(Start::Inbox),
             1 => Some(Start::Anytime),
             2 => Some(Start::Later),
+            _ => None,
+        }
+    }
+}
+
+/// What a row is: a to-do, a project, or a heading inside a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Kind {
+    #[default]
+    Todo,
+    Project,
+    Heading,
+}
+
+impl Kind {
+    pub fn code(self) -> i64 {
+        match self {
+            Kind::Todo => 0,
+            Kind::Project => 1,
+            Kind::Heading => 2,
+        }
+    }
+
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            0 => Some(Kind::Todo),
+            1 => Some(Kind::Project),
+            2 => Some(Kind::Heading),
             _ => None,
         }
     }
@@ -98,6 +127,7 @@ impl ListId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     pub id: i64,
+    pub kind: Kind,
     pub title: String,
     pub notes: String,
     pub status: Status,
@@ -111,6 +141,12 @@ pub struct Task {
     pub trashed: bool,
     pub created: i64,
     pub modified: i64,
+    /// Containing project (also set for to-dos under one of its headings).
+    pub project: Option<i64>,
+    /// Containing area, for loose to-dos and projects (to-dos in a project inherit it).
+    pub area: Option<i64>,
+    /// Heading within `project`.
+    pub heading: Option<i64>,
 }
 
 impl Task {
@@ -118,6 +154,7 @@ impl Task {
     pub fn new_open(id: i64, title: &str) -> Task {
         Task {
             id,
+            kind: Kind::Todo,
             title: title.to_string(),
             notes: String::new(),
             status: Status::Open,
@@ -130,6 +167,9 @@ impl Task {
             trashed: false,
             created: 0,
             modified: 0,
+            project: None,
+            area: None,
+            heading: None,
         }
     }
 }

@@ -24,6 +24,18 @@ const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );",
+    // v2: areas, projects, headings
+    "ALTER TABLE task ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE task ADD COLUMN project_id INTEGER;
+    ALTER TABLE task ADD COLUMN area_id INTEGER;
+    ALTER TABLE task ADD COLUMN heading_id INTEGER;
+    CREATE INDEX task_project ON task(project_id);
+    CREATE INDEX task_area ON task(area_id);
+    CREATE TABLE area (
+        id    INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT    NOT NULL DEFAULT '',
+        idx   INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

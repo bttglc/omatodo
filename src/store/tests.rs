@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::day::{from_text, Day};
-use crate::domain::task::{Start, Status};
+use crate::domain::task::{Kind, Start, Status};
 use crate::domain::when::{placement, When};
 
 fn d(text: &str) -> Day {
@@ -8,17 +8,7 @@ fn d(text: &str) -> Day {
 }
 
 fn new(store: &Store, title: &str) -> i64 {
-    store
-        .insert(NewTask {
-            title: title.to_string(),
-            start: Start::Inbox,
-            start_date: None,
-            evening: false,
-            index: 0,
-            today_index: 0,
-            now: 100,
-        })
-        .unwrap()
+    store.insert(NewTask { title: title.to_string(), now: 100, ..NewTask::default() }).unwrap()
 }
 
 fn get(store: &Store, id: i64) -> Task {
@@ -28,7 +18,7 @@ fn get(store: &Store, id: i64) -> Task {
 #[test]
 fn migrates_fresh_db_to_v1() {
     let store = Store::in_memory().unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), schema::LATEST);
     assert!(store.all_tasks().unwrap().is_empty());
 }
 
@@ -44,6 +34,7 @@ fn round_trips_all_fields() {
             index: 7,
             today_index: -3,
             now: 100,
+            ..NewTask::default()
         })
         .unwrap();
     store.update_notes(id, "line 1\nline 2 🙂", 200).unwrap();
@@ -159,4 +150,130 @@ fn file_store_persists_between_opens() {
     let path = dir.path().join("omagtd.db");
     let id = new(&Store::open(&path).unwrap(), "persist me");
     assert_eq!(get(&Store::open(&path).unwrap(), id).title, "persist me");
+}
+
+fn new_kind(store: &Store, title: &str, kind: Kind, project: Option<i64>, area: Option<i64>, heading: Option<i64>) -> i64 {
+    store
+        .insert(NewTask { title: title.into(), kind, project, area, heading, start: Start::Anytime, now: 100, ..NewTask::default() })
+        .unwrap()
+}
+
+#[test]
+fn v1_database_upgrades_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v1.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE task (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+               status INTEGER NOT NULL DEFAULT 0, start INTEGER NOT NULL DEFAULT 0, start_date TEXT, evening INTEGER NOT NULL DEFAULT 0,
+               idx INTEGER NOT NULL DEFAULT 0, today_idx INTEGER NOT NULL DEFAULT 0, stop_time INTEGER, trashed INTEGER NOT NULL DEFAULT 0,
+               created INTEGER NOT NULL, modified INTEGER NOT NULL);
+             CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO task (title, start, start_date, created, modified) VALUES ('old', 1, '2026-10-09', 1, 2);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(store.schema_version().unwrap() >= 2);
+    let t = store.all_tasks().unwrap().pop().unwrap();
+    assert_eq!((t.title.as_str(), t.kind, t.start, t.start_date), ("old", Kind::Todo, Start::Anytime, Some(d("2026-10-09"))));
+    assert_eq!((t.project, t.area, t.heading), (None, None, None));
+}
+
+#[test]
+fn area_crud() {
+    let store = Store::in_memory().unwrap();
+    let home = store.insert_area("Home").unwrap();
+    let work = store.insert_area("Work").unwrap();
+    store.rename_area(home, "House").unwrap();
+    let areas = store.all_areas().unwrap();
+    assert_eq!(areas.iter().map(|a| (a.id, a.title.as_str())).collect::<Vec<_>>(), [(home, "House"), (work, "Work")]);
+    assert!(areas[0].index < areas[1].index);
+}
+
+#[test]
+fn move_keeps_one_container() {
+    let store = Store::in_memory().unwrap();
+    let area = store.insert_area("Home").unwrap();
+    let project = new_kind(&store, "Kitchen", Kind::Project, None, Some(area), None);
+    let heading = new_kind(&store, "Phase 1", Kind::Heading, Some(project), None, None);
+    let todo = new(&store, "Buy paint");
+    let at = |s: &Store| { let t = get(s, todo); (t.project, t.area, t.heading) };
+
+    store.move_task(todo, Destination::Area(area), 1).unwrap();
+    assert_eq!(at(&store), (None, Some(area), None));
+    store.move_task(todo, Destination::Project(project), 2).unwrap();
+    assert_eq!(at(&store), (Some(project), None, None));
+    store.move_task(todo, Destination::Heading(heading), 3).unwrap();
+    assert_eq!(at(&store), (Some(project), None, Some(heading)));
+    store.move_task(todo, Destination::Inbox, 4).unwrap();
+    assert_eq!(at(&store), (None, None, None));
+    assert_eq!(get(&store, todo).start, Start::Inbox);
+
+    store.move_task(project, Destination::NoArea, 5).unwrap();
+    assert_eq!(get(&store, project).area, None);
+}
+
+#[test]
+fn moving_out_of_inbox_makes_anytime() {
+    let store = Store::in_memory().unwrap();
+    let area = store.insert_area("Home").unwrap();
+    let todo = new(&store, "Fix tap");
+    assert_eq!(get(&store, todo).start, Start::Inbox);
+    store.move_task(todo, Destination::Area(area), 1).unwrap();
+    assert_eq!(get(&store, todo).start, Start::Anytime);
+    let someday = new(&store, "Paint fence");
+    store.apply_placement(someday, &crate::domain::when::placement(When::Someday, d("2026-10-09")), 1).unwrap();
+    store.move_task(someday, Destination::Area(area), 2).unwrap();
+    assert_eq!(get(&store, someday).start, Start::Later, "only Inbox items change start");
+}
+
+#[test]
+fn complete_project_completes_open_children() {
+    let store = Store::in_memory().unwrap();
+    let project = new_kind(&store, "Trip", Kind::Project, None, None, None);
+    let heading = new_kind(&store, "Before", Kind::Heading, Some(project), None, None);
+    let a = new_kind(&store, "Book", Kind::Todo, Some(project), None, None);
+    let b = new_kind(&store, "Pack", Kind::Todo, Some(project), None, Some(heading));
+    let done = new_kind(&store, "Plan", Kind::Todo, Some(project), None, None);
+    store.set_status(done, Status::Canceled, 50).unwrap();
+    let other = new(&store, "Unrelated");
+
+    let changed = store.set_status_with_children(project, Status::Completed, 100).unwrap();
+    assert_eq!(changed, 2, "two open to-dos");
+    for id in [project, heading, a, b] {
+        assert_eq!((get(&store, id).status, get(&store, id).stop_time), (Status::Completed, Some(100)), "id {id}");
+    }
+    assert_eq!(get(&store, done).status, Status::Canceled, "already-closed child untouched");
+    assert_eq!(get(&store, other).status, Status::Open);
+}
+
+#[test]
+fn delete_area_trashes_contents() {
+    let store = Store::in_memory().unwrap();
+    let area = store.insert_area("Old job").unwrap();
+    let project = new_kind(&store, "Report", Kind::Project, None, Some(area), None);
+    let loose = new_kind(&store, "Return badge", Kind::Todo, None, Some(area), None);
+    let keep = new(&store, "Keep me");
+    store.delete_area(area, 7).unwrap();
+    assert!(store.all_areas().unwrap().is_empty());
+    for id in [project, loose] {
+        let t = get(&store, id);
+        assert!(t.trashed && t.area.is_none(), "id {id}");
+    }
+    assert!(!get(&store, keep).trashed);
+}
+
+#[test]
+fn empty_trash_removes_project_children() {
+    let store = Store::in_memory().unwrap();
+    let project = new_kind(&store, "Scrap", Kind::Project, None, None, None);
+    new_kind(&store, "Child", Kind::Todo, Some(project), None, None);
+    new_kind(&store, "Heading", Kind::Heading, Some(project), None, None);
+    let keep = new(&store, "Keep");
+    store.set_trashed(project, true, 1).unwrap();
+    assert_eq!(store.empty_trash().unwrap(), 3);
+    assert_eq!(store.all_tasks().unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [keep]);
 }

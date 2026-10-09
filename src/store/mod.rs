@@ -7,8 +7,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::domain::area::Area;
 use crate::domain::day::{self, Day};
-use crate::domain::task::{Start, Status, Task};
+use crate::domain::task::{Kind, Start, Status, Task};
 use crate::domain::when::{promotion_order, Placement};
 
 pub struct Store {
@@ -16,8 +17,12 @@ pub struct Store {
 }
 
 /// Fields chosen when a task is created; everything else starts empty/open.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewTask {
+    pub kind: Kind,
+    pub project: Option<i64>,
+    pub area: Option<i64>,
+    pub heading: Option<i64>,
     pub title: String,
     pub start: Start,
     pub start_date: Option<Day>,
@@ -25,6 +30,16 @@ pub struct NewTask {
     pub index: i64,
     pub today_index: i64,
     pub now: i64,
+}
+
+/// Where `move_task` puts a task. `NoArea` takes a project out of its area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Inbox,
+    Area(i64),
+    Project(i64),
+    Heading(i64),
+    NoArea,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +75,7 @@ impl Store {
     pub fn all_tasks(&self) -> Result<Vec<Task>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, notes, status, start, start_date, evening, idx, today_idx,
-                    stop_time, trashed, created, modified
+                    stop_time, trashed, created, modified, kind, project_id, area_id, heading_id
              FROM task ORDER BY id",
         )?;
         let tasks = stmt.query_map([], task_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -69,8 +84,9 @@ impl Store {
 
     pub fn insert(&self, new: NewTask) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO task (title, start, start_date, evening, idx, today_idx, created, modified)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO task (title, start, start_date, evening, idx, today_idx, created, modified,
+                               kind, project_id, area_id, heading_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11)",
             params![
                 new.title,
                 new.start.code(),
@@ -78,7 +94,11 @@ impl Store {
                 new.evening,
                 new.index,
                 new.today_index,
-                new.now
+                new.now,
+                new.kind.code(),
+                new.project,
+                new.area,
+                new.heading
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -125,8 +145,117 @@ impl Store {
         self.exec("UPDATE task SET trashed = ?2, modified = ?3 WHERE id = ?1", params![id, trashed, now])
     }
 
+    /// Deletes trashed tasks for good, including the contents of trashed projects.
     pub fn empty_trash(&self) -> Result<usize> {
-        Ok(self.conn.execute("DELETE FROM task WHERE trashed = 1", [])?)
+        let tx = self.conn.unchecked_transaction()?;
+        let children = tx.execute(
+            "DELETE FROM task WHERE trashed = 0 AND project_id IN (SELECT id FROM task WHERE trashed = 1 AND kind = 1)",
+            [],
+        )?;
+        let trashed = tx.execute("DELETE FROM task WHERE trashed = 1", [])?;
+        tx.commit()?;
+        Ok(children + trashed)
+    }
+
+    /// Sets a project's status and gives its open to-dos and headings the same one; returns how many
+    /// open to-dos changed. Reopening only reopens the project itself.
+    pub fn set_status_with_children(&self, id: i64, status: Status, now: i64) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let stop = (status != Status::Open).then_some(now);
+        tx.execute(
+            "UPDATE task SET status = ?2, stop_time = ?3, modified = ?4 WHERE id = ?1",
+            params![id, status.code(), stop, now],
+        )?;
+        let mut changed = 0;
+        if status != Status::Open {
+            changed = tx.execute(
+                "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
+                 WHERE project_id = ?1 AND kind = 0 AND status = 0",
+                params![id, status.code(), now],
+            )?;
+            tx.execute(
+                "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
+                 WHERE project_id = ?1 AND kind = 2 AND status = 0",
+                params![id, status.code(), now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// Puts a task in exactly one container. Leaving the Inbox for a container makes it Anytime.
+    pub fn move_task(&self, id: i64, destination: Destination, now: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let leave_inbox = "UPDATE task SET start = 1 WHERE id = ?1 AND start = 0";
+        match destination {
+            Destination::Inbox => {
+                tx.execute(
+                    "UPDATE task SET project_id = NULL, area_id = NULL, heading_id = NULL,
+                            start = 0, start_date = NULL, evening = 0, modified = ?2 WHERE id = ?1",
+                    params![id, now],
+                )?;
+            }
+            Destination::Area(area) => {
+                tx.execute(
+                    "UPDATE task SET project_id = NULL, heading_id = NULL, area_id = ?2, modified = ?3 WHERE id = ?1",
+                    params![id, area, now],
+                )?;
+                tx.execute(leave_inbox, [id])?;
+            }
+            Destination::Project(project) => {
+                tx.execute(
+                    "UPDATE task SET project_id = ?2, heading_id = NULL, area_id = NULL, modified = ?3 WHERE id = ?1",
+                    params![id, project, now],
+                )?;
+                tx.execute(leave_inbox, [id])?;
+            }
+            Destination::Heading(heading) => {
+                tx.execute(
+                    "UPDATE task SET heading_id = ?2, area_id = NULL,
+                            project_id = (SELECT project_id FROM task WHERE id = ?2), modified = ?3
+                     WHERE id = ?1",
+                    params![id, heading, now],
+                )?;
+                tx.execute(leave_inbox, [id])?;
+            }
+            Destination::NoArea => {
+                tx.execute("UPDATE task SET area_id = NULL, modified = ?2 WHERE id = ?1", params![id, now])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn all_areas(&self) -> Result<Vec<Area>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, idx FROM area ORDER BY idx, id")?;
+        let areas = stmt
+            .query_map([], |row| Ok(Area { id: row.get(0)?, title: row.get(1)?, index: row.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(areas)
+    }
+
+    pub fn insert_area(&self, title: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO area (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM area))",
+            params![title, INDEX_STEP],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn rename_area(&self, id: i64, title: &str) -> Result<()> {
+        self.exec("UPDATE area SET title = ?2 WHERE id = ?1", params![id, title])
+    }
+
+    /// Removes an area; its projects and loose to-dos go to the Trash.
+    pub fn delete_area(&self, id: i64, now: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE task SET trashed = 1, area_id = NULL, modified = ?2 WHERE area_id = ?1",
+            params![id, now],
+        )?;
+        tx.execute("DELETE FROM area WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Rewrites the manual order of exactly these tasks as 0, 10, 20…
@@ -207,6 +336,10 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         trashed: row.get(10)?,
         created: row.get(11)?,
         modified: row.get(12)?,
+        kind: Kind::from_code(row.get(13)?).unwrap_or(Kind::Todo),
+        project: row.get(14)?,
+        area: row.get(15)?,
+        heading: row.get(16)?,
     })
 }
 

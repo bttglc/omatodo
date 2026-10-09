@@ -1,3 +1,4 @@
+pub mod area;
 pub mod day;
 pub mod task;
 pub mod rules;
