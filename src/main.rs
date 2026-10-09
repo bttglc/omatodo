@@ -15,6 +15,9 @@ use ratatui::crossterm::execute;
 use omagtd::app::{App, AppEvent, ClickTarget};
 use omagtd::clock::Clock;
 use omagtd::config::Config;
+use omagtd::domain::parse::{parse_when_time, split_title_when};
+use omagtd::domain::when::{placement, When};
+use omagtd::store::NewTask;
 use omagtd::store::Store;
 use omagtd::theme::{self, Theme};
 use omagtd::ui::{self, UiState};
@@ -22,10 +25,12 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [notify]
+Usage: omagtd [--db PATH] [notify | add [--notes TEXT] [--when WHEN] TITLE…]
 
 Commands:
   (none)         Open the to-do list
+  add TITLE…     Add a to-do to the Inbox; a trailing date in the title schedules it
+                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
 
 Options:
@@ -53,6 +58,7 @@ enum Input {
 enum Command {
     Run { db: Option<PathBuf> },
     Notify { db: Option<PathBuf> },
+    Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String> },
     Help,
     Version,
 }
@@ -66,6 +72,21 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "-V" | "--version" => return Ok(Command::Version),
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
+            "add" => {
+                let (mut words, mut notes, mut when) = (Vec::new(), String::new(), None);
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--notes" => notes = args.next().ok_or("--notes needs text")?,
+                        "--when" => when = Some(args.next().ok_or("--when needs a value")?),
+                        _ => words.push(arg),
+                    }
+                }
+                let title = words.join(" ");
+                if title.trim().is_empty() {
+                    return Err("add needs a title".to_string());
+                }
+                return Ok(Command::Add { db, title, notes, when });
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -101,6 +122,7 @@ fn main() -> ExitCode {
         }
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
+        Command::Add { db, title, notes, when } => add(db, &title, &notes, when.as_deref()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -117,6 +139,42 @@ fn open_store(db: Option<PathBuf>) -> Result<Store> {
         None => default_db_path()?,
     };
     Store::open(&path)
+}
+
+/// Adds one to-do from the command line (quick capture from any shell or keybinding).
+fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Result<()> {
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
+    let now = clock.now();
+    let today = now.date_naive();
+    let (title, parsed) = match when {
+        Some(text) => (title.trim().to_string(), Some(parse_when_time(text, today).map_err(anyhow::Error::msg)?)),
+        None => split_title_when(title, today),
+    };
+    let id = store.insert(NewTask { title: title.clone(), now: now.timestamp(), ..NewTask::default() })?;
+    if !notes.is_empty() {
+        store.update_notes(id, notes, now.timestamp())?;
+    }
+    let mut destination = "Inbox".to_string();
+    if let Some((when, time)) = parsed {
+        store.apply_placement(id, &placement(when, today), now.timestamp())?;
+        if time.is_some() {
+            store.set_reminder(id, time, now.timestamp())?;
+        }
+        destination = match when {
+            When::Today => "Today".to_string(),
+            When::Evening => "This Evening".to_string(),
+            When::Date(d) => d.format("%a, %b %-d").to_string(),
+            When::Anytime => "Anytime".to_string(),
+            When::Someday => "Someday".to_string(),
+            When::Inbox => "Inbox".to_string(),
+        };
+        if let Some(time) = time {
+            destination.push_str(&time.format(" at %H:%M").to_string());
+        }
+    }
+    println!("Added \u{201c}{title}\u{201d} → {destination}");
+    Ok(())
 }
 
 /// Sends due reminders once and exits.

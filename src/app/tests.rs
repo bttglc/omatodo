@@ -91,12 +91,12 @@ fn schedule_tomorrow_moves_to_upcoming_then_promotes_next_day() {
 fn day_change_promotes_and_advances_log_cutoff() {
     let now = at(9, 23);
     let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "2nDone tonight\n", now);
+    keys(&mut app, "2nWrap up\n", now);
     keys(&mut app, "x", now);
     keys(&mut app, "1nLater thing\n", now);
     keys(&mut app, "w+1\n", now);
     keys(&mut app, "2", now);
-    assert_eq!(task_titles(&app), ["Done tonight"]);
+    assert_eq!(task_titles(&app), ["Wrap up"]);
     let after_midnight = now + Duration::hours(2);
     app.handle(AppEvent::Tick, after_midnight);
     assert_eq!(task_titles(&app), ["Later thing"]);
@@ -670,4 +670,16 @@ fn reminders_notify_once() {
     app.handle(AppEvent::Tick, now + Duration::minutes(61));
     app.handle(AppEvent::Tick, now + Duration::minutes(62));
     assert_eq!(*sent.lock().unwrap(), ["Call mom"]);
+}
+
+#[test]
+fn new_title_with_date_schedules_it() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPay rent tomorrow\n", now);
+    let t = find(&app, "Pay rent");
+    assert_eq!(t.start_date, Some(crate::domain::day::from_text("2026-10-11").unwrap()));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "scheduled, so it left the Inbox");
+    keys(&mut app, "nCall Tom\n", now);
+    assert_eq!(task_titles(&app), ["Call Tom"], "no date in that title");
 }

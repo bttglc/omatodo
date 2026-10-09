@@ -76,6 +76,40 @@ pub fn parse_when_time(input: &str, today: Day) -> Result<(When, Option<NaiveTim
     }
 }
 
+/// A When plus an optional reminder time.
+pub type Scheduled = (When, Option<NaiveTime>);
+
+/// Pulls a When phrase off the end of a new to-do's title (Todoist-style): `Pay rent tomorrow`,
+/// `Call mom friday 9am`. Only unambiguous phrases count, so `Call Tom` or `Check inbox` stay titles.
+pub fn split_title_when(title: &str, today: Day) -> (String, Option<Scheduled>) {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    for n in (1..words.len().min(6)).rev() {
+        let phrase = words[words.len() - n..].join(" ");
+        if !safe_in_title(&phrase) {
+            continue;
+        }
+        if let Ok((when, time)) = parse_when_time(&phrase, today)
+            && !matches!(when, When::Inbox | When::Anytime)
+        {
+            return (words[..words.len() - n].join(" "), Some((when, time)));
+        }
+    }
+    (title.trim().to_string(), None)
+}
+
+/// Rejects short forms that are too likely to be ordinary words in a title.
+fn safe_in_title(phrase: &str) -> bool {
+    const AMBIGUOUS: [&str; 12] = ["tod", "tom", "tmr", "inbox", "anytime", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    phrase.split_whitespace().all(|word| {
+        let word = word.to_lowercase();
+        let compact_relative = word.starts_with('+')
+            || (word.len() > 1
+                && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit())
+                && (word.ends_with('d') || word.ends_with('w')));
+        !AMBIGUOUS.contains(&word.as_str()) && !compact_relative
+    })
+}
+
 /// Splits a trailing time off. `None` = no time-looking suffix; `Some(None)` = a suffix that is not
 /// a valid time.
 fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
@@ -244,5 +278,28 @@ mod tests {
         }
         assert!(parse_when_time("tomorrow 25:00", today()).is_err());
         assert!(parse_when_time("someday 9am", today()).is_err(), "times need a day");
+    }
+
+    #[test]
+    fn extracts_trailing_when_phrases() {
+        use chrono::NaiveTime;
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let cases: &[(&str, &str, Option<Scheduled>)] = &[
+            ("Pay rent tomorrow", "Pay rent", Some((When::Date(d("2026-10-10")), None))),
+            ("Call mom friday 9am", "Call mom", Some((When::Date(d("2026-10-16")), nine))),
+            ("Learn guitar someday", "Learn guitar", Some((When::Someday, None))),
+            ("Review PR in 3 days", "Review PR", Some((When::Date(d("2026-10-12")), None))),
+            ("Dentist oct 20 at 9:00", "Dentist", Some((When::Date(d("2026-10-20")), nine))),
+            ("Read tonight", "Read", Some((When::Evening, None))),
+            ("Plan trip next week", "Plan trip", Some((When::Date(d("2026-10-12")), None))),
+            ("Call Tom", "Call Tom", None),
+            ("Check inbox", "Check inbox", None),
+            ("Buy 2 apples", "Buy 2 apples", None),
+            ("Enjoy the sun", "Enjoy the sun", None),
+            ("tomorrow", "tomorrow", None),
+        ];
+        for (input, title, when) in cases {
+            assert_eq!(split_title_when(input, today()), (title.to_string(), *when), "{input:?}");
+        }
     }
 }
