@@ -77,13 +77,16 @@ fi
 
 if (( bind )) && [[ -f $hypr_dir/hyprland.lua ]]; then
   put_block "$hypr_dir/bindings.lua" \
-    "o.bind(\"SUPER + SHIFT + T\", \"omagtd\", { tui = \"$binary\", focus = true })"
+    "o.bind(\"SUPER + SHIFT + T\", \"omagtd\", { tui = \"$binary\", focus = true })
+o.bind(\"SUPER + ALT + T\", \"omagtd quick entry\", { launch = \"omarchy-launch-tui --app-id=org.omarchy.omagtd-quick $binary quick\" })"
   put_block "$hypr_dir/hyprland.lua" \
-    'o.window("org.omarchy.omagtd", { tag = "+floating-window" })'
+    'o.window("org.omarchy.omagtd", { tag = "+floating-window" })
+o.window("org.omarchy.omagtd-quick", { tag = "+floating-window" })
+o.window("org.omarchy.omagtd-quick", { size = { 720, 120 } })'
   if command -v hyprctl >/dev/null; then
     hyprctl reload >/dev/null 2>&1 || true
   fi
-  echo "Bound SUPER+SHIFT+T (floating window)"
+  echo "Bound SUPER+SHIFT+T (omagtd) and SUPER+ALT+T (quick entry)"
 elif (( bind )); then
   echo "No Omarchy Hyprland config found; skipped the keybinding"
 fi

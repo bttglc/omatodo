@@ -15,9 +15,6 @@ use ratatui::crossterm::execute;
 use omagtd::app::{App, AppEvent, ClickTarget};
 use omagtd::clock::Clock;
 use omagtd::config::Config;
-use omagtd::domain::parse::{parse_when_time, split_title_when};
-use omagtd::domain::when::{placement, When};
-use omagtd::store::NewTask;
 use omagtd::store::Store;
 use omagtd::theme::{self, Theme};
 use omagtd::ui::{self, UiState};
@@ -25,10 +22,11 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [notify | add [--notes TEXT] [--when WHEN] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | add [--notes TEXT] [--when WHEN] TITLE…]
 
 Commands:
   (none)         Open the to-do list
+  quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
   add TITLE…     Add a to-do to the Inbox; a trailing date in the title schedules it
                  (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
@@ -58,6 +56,7 @@ enum Input {
 enum Command {
     Run { db: Option<PathBuf> },
     Notify { db: Option<PathBuf> },
+    Quick { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String> },
     Help,
     Version,
@@ -66,12 +65,14 @@ enum Command {
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut db = None;
     let mut notify = false;
+    let mut quick = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
+            "quick" => quick = true,
             "add" => {
                 let (mut words, mut notes, mut when) = (Vec::new(), String::new(), None);
                 while let Some(arg) = args.next() {
@@ -90,7 +91,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(if notify { Command::Notify { db } } else { Command::Run { db } })
+    Ok(match (notify, quick) {
+        (true, _) => Command::Notify { db },
+        (_, true) => Command::Quick { db },
+        _ => Command::Run { db },
+    })
 }
 
 fn default_db_path() -> Result<PathBuf> {
@@ -122,6 +127,7 @@ fn main() -> ExitCode {
         }
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
+        Command::Quick { db } => quick(db),
         Command::Add { db, title, notes, when } => add(db, &title, &notes, when.as_deref()),
     };
     match result {
@@ -146,35 +152,67 @@ fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Res
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     let now = clock.now();
-    let today = now.date_naive();
-    let (title, parsed) = match when {
-        Some(text) => (title.trim().to_string(), Some(parse_when_time(text, today).map_err(anyhow::Error::msg)?)),
-        None => split_title_when(title, today),
-    };
-    let id = store.insert(NewTask { title: title.clone(), now: now.timestamp(), ..NewTask::default() })?;
-    if !notes.is_empty() {
-        store.update_notes(id, notes, now.timestamp())?;
-    }
-    let mut destination = "Inbox".to_string();
-    if let Some((when, time)) = parsed {
-        store.apply_placement(id, &placement(when, today), now.timestamp())?;
-        if time.is_some() {
-            store.set_reminder(id, time, now.timestamp())?;
-        }
-        destination = match when {
-            When::Today => "Today".to_string(),
-            When::Evening => "This Evening".to_string(),
-            When::Date(d) => d.format("%a, %b %-d").to_string(),
-            When::Anytime => "Anytime".to_string(),
-            When::Someday => "Someday".to_string(),
-            When::Inbox => "Inbox".to_string(),
-        };
-        if let Some(time) = time {
-            destination.push_str(&time.format(" at %H:%M").to_string());
-        }
-    }
-    println!("Added \u{201c}{title}\u{201d} → {destination}");
+    let (shown, _) = omagtd::capture::resolve(title, when, now.date_naive())?;
+    let destination = omagtd::capture::add(&store, title, notes, when, now)?;
+    println!("Added \u{201c}{shown}\u{201d} → {destination}");
     Ok(())
+}
+
+/// The floating quick-entry window: one line, live preview, Enter saves and closes.
+fn quick(db: Option<PathBuf>) -> Result<()> {
+    use omagtd::capture::{Quick, QuickOutcome};
+    use ratatui::layout::Rect;
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
+    use ratatui::widgets::Paragraph;
+
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
+    let (theme, _) = Theme::load();
+    let mut quick = Quick::default();
+    let mut terminal = ratatui::init();
+    let result = (|| -> Result<()> {
+        loop {
+            let today = clock.now().date_naive();
+            terminal.draw(|frame| {
+                let area = frame.area();
+                if area.height < 3 || area.width < 10 {
+                    return;
+                }
+                let title = Line::from(Span::styled(
+                    " New to-do",
+                    Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+                ));
+                frame.render_widget(Paragraph::new(title), Rect::new(area.x, area.y, area.width, 1));
+                let input = Line::from(vec![
+                    Span::styled(" › ", Style::new().fg(theme.accent)),
+                    Span::styled(quick.editor.text().to_string(), Style::new().fg(theme.bright)),
+                ]);
+                frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
+                let cursor = 3 + unicode_width::UnicodeWidthStr::width(quick.editor.before_cursor()) as u16;
+                frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
+                let preview = if quick.editor.text().trim().is_empty() {
+                    "   Enter saves to the Inbox · end with a date to schedule (tomorrow, fri 9am) · Esc closes".to_string()
+                } else {
+                    format!("   {}", quick.preview(today))
+                };
+                frame.render_widget(
+                    Paragraph::new(Line::styled(preview, Style::new().fg(theme.dim))),
+                    Rect::new(area.x, area.y + 2, area.width, 1),
+                );
+            })?;
+            if let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                match quick.handle(key, &store, clock.now())? {
+                    QuickOutcome::Continue => {}
+                    QuickOutcome::Saved(_) | QuickOutcome::Quit => return Ok(()),
+                }
+            }
+        }
+    })();
+    ratatui::restore();
+    result
 }
 
 /// Sends due reminders once and exits.

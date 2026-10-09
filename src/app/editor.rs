@@ -12,7 +12,7 @@ pub enum EditOutcome {
 }
 
 /// Text plus a grapheme-indexed cursor, shared by both editors.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Buffer {
     text: String,
     cursor: usize,
@@ -92,7 +92,7 @@ impl Buffer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineEditor {
     buffer: Buffer,
 }
