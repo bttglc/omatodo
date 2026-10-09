@@ -150,6 +150,20 @@ pub struct Task {
     pub deadline: Option<Day>,
     /// The deadline the user removed from Today; equal to `deadline` while suppressed.
     pub deadline_suppressed: Option<Day>,
+    /// Set on repeat templates (hidden): the rule in `repeat::to_text` form.
+    pub repeat_rule: Option<String>,
+    /// For instances: the template that created them.
+    pub repeat_template: Option<i64>,
+    /// Reminder time on the start date.
+    pub reminder: Option<chrono::NaiveTime>,
+    /// The day the reminder was last delivered.
+    pub reminded_on: Option<Day>,
+}
+
+impl Task {
+    pub fn is_template(&self) -> bool {
+        self.repeat_rule.is_some()
+    }
 }
 
 impl Task {
@@ -175,6 +189,10 @@ impl Task {
             heading: None,
             deadline: None,
             deadline_suppressed: None,
+            repeat_rule: None,
+            repeat_template: None,
+            reminder: None,
+            reminded_on: None,
         }
     }
 }

@@ -337,3 +337,99 @@ fn empty_trash_removes_tags_and_checklists_of_deleted_tasks() {
     assert!(store.task_tag_links().unwrap().is_empty());
     assert!(store.all_checklist_items().unwrap().is_empty());
 }
+
+fn rule(text: &str) -> crate::domain::repeat::Rule {
+    crate::domain::repeat::parse_rule(text).unwrap().unwrap()
+}
+
+fn instances_of(store: &Store, template: i64) -> Vec<Task> {
+    store.all_tasks().unwrap().into_iter().filter(|t| t.repeat_template == Some(template)).collect()
+}
+
+#[test]
+fn schedule_creates_one_instance_per_date() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let id = new(&store, "Water plants");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_repeat(id, Some(&rule("every 2 days")), today, 2).unwrap();
+    let template = get(&store, id).repeat_template.expect("the to-do becomes an instance");
+    let t = get(&store, template);
+    assert_eq!((t.repeat_rule.as_deref(), t.start_date), (Some("every 2 days"), Some(d("2026-10-12"))));
+
+    assert_eq!(store.run_repeats(today, 3).unwrap(), 0, "nothing due yet");
+    assert_eq!(store.run_repeats(d("2026-10-12"), 4).unwrap(), 1);
+    assert_eq!(store.run_repeats(d("2026-10-12"), 5).unwrap(), 0, "idempotent within the day");
+    let made: Vec<_> = instances_of(&store, template).into_iter().filter(|t| t.id != id).collect();
+    assert_eq!(made.len(), 1);
+    assert_eq!((made[0].title.as_str(), made[0].start_date), ("Water plants", Some(d("2026-10-12"))));
+
+    // A week away: missed occurrences are skipped; one instance for the latest due date.
+    assert_eq!(store.run_repeats(d("2026-10-19"), 6).unwrap(), 1);
+    let latest = instances_of(&store, template).into_iter().map(|t| t.start_date).max().flatten();
+    assert_eq!(latest, Some(d("2026-10-18")));
+    assert_eq!(get(&store, template).start_date, Some(d("2026-10-20")));
+}
+
+#[test]
+fn instances_copy_tags_checklist_and_container() {
+    let store = Store::in_memory().unwrap();
+    let area = store.insert_area("Home").unwrap();
+    let id = new(&store, "Clean");
+    store.move_task(id, Destination::Area(area), 1).unwrap();
+    store.set_task_tags(id, &["chores".into()]).unwrap();
+    let item = store.add_checklist_item(id, "Vacuum").unwrap();
+    store.set_checklist_done(item, true).unwrap();
+    store.set_repeat(id, Some(&rule("daily")), d("2026-10-10"), 2).unwrap();
+    store.run_repeats(d("2026-10-11"), 3).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    let instance = instances_of(&store, template).into_iter().find(|t| t.id != id).unwrap();
+    assert_eq!(instance.area, Some(area));
+    let tags = store.task_tag_links().unwrap();
+    assert!(tags.iter().any(|(t, _)| *t == instance.id));
+    let items: Vec<_> = store.all_checklist_items().unwrap().into_iter().filter(|i| i.task_id == instance.id).collect();
+    assert_eq!(items.iter().map(|i| (i.title.as_str(), i.done)).collect::<Vec<_>>(), [("Vacuum", false)]);
+}
+
+#[test]
+fn after_completion_schedules_next() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "Haircut");
+    store.set_repeat(id, Some(&rule("after 3 weeks")), d("2026-10-10"), 1).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    assert_eq!(get(&store, template).start_date, None, "no fixed schedule");
+    assert_eq!(store.run_repeats(d("2026-12-01"), 2).unwrap(), 0);
+    store.set_status(id, Status::Completed, 3).unwrap();
+    let next = store.on_completed(id, d("2026-10-12"), 3).unwrap().expect("next instance");
+    assert_eq!(get(&store, next).start_date, Some(d("2026-11-02")));
+    assert_eq!(store.on_completed(id, d("2026-10-12"), 4).unwrap(), None, "an open instance already exists");
+}
+
+#[test]
+fn stop_repeating_keeps_instances() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "Standup");
+    store.set_repeat(id, Some(&rule("weekdays")), d("2026-10-10"), 1).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    store.set_repeat(id, None, d("2026-10-10"), 2).unwrap();
+    assert!(store.all_tasks().unwrap().iter().all(|t| t.id != template), "template deleted");
+    assert_eq!(get(&store, id).repeat_template, None);
+    assert_eq!(get(&store, id).title, "Standup");
+}
+
+#[test]
+fn due_reminders_once_per_day() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let id = new(&store, "Call mom");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap()), 2).unwrap();
+    let at = |h, m| today.and_hms_opt(h, m, 0).unwrap();
+    assert!(store.due_reminders(at(17, 59)).unwrap().is_empty());
+    assert_eq!(store.due_reminders(at(18, 0)).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [id]);
+    store.mark_reminded(id, today).unwrap();
+    assert!(store.due_reminders(at(19, 0)).unwrap().is_empty(), "only once");
+    store.set_status(id, Status::Completed, 3).unwrap();
+    store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(20, 0, 0).unwrap()), 4).unwrap();
+    assert!(store.due_reminders(at(21, 0)).unwrap().is_empty(), "done tasks don't remind");
+}

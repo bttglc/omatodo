@@ -38,7 +38,7 @@ pub fn placement(when: When, today: Day) -> Placement {
 
 /// A scheduled task whose day has come: it turns from Later into Anytime, and so into Today.
 pub fn due_for_promotion(task: &Task, today: Day) -> bool {
-    task.start == Start::Later && task.start_date.is_some_and(|d| d <= today)
+    !task.is_template() && task.start == Start::Later && task.start_date.is_some_and(|d| d <= today)
 }
 
 /// Ids of tasks due for promotion, in the order they should appear at the top of Today.

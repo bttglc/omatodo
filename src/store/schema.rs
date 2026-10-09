@@ -57,6 +57,12 @@ const MIGRATIONS: &[&str] = &[
         idx     INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX checklist_task ON checklist_item(task_id);",
+    // v4: repeating to-dos and reminders
+    "ALTER TABLE task ADD COLUMN repeat_rule TEXT;
+    ALTER TABLE task ADD COLUMN repeat_template_id INTEGER;
+    ALTER TABLE task ADD COLUMN reminder TEXT;
+    ALTER TABLE task ADD COLUMN reminded_on TEXT;
+    CREATE INDEX task_template ON task(repeat_template_id);",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

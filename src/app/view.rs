@@ -11,6 +11,9 @@ use crate::domain::sidebar::Place;
 use crate::domain::task::{ListId, Task};
 use crate::domain::world::World;
 
+// Rows are rebuilt per screen and number in the hundreds at most; boxing the task would only add
+// indirection.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     Header(String, SectionKey),

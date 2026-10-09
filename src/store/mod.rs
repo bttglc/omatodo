@@ -8,7 +8,10 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::domain::area::Area;
+use chrono::{NaiveDateTime, NaiveTime};
+
 use crate::domain::day::{self, Day};
+use crate::domain::repeat::{self, RepeatMode, Rule};
 use crate::domain::tag::{ChecklistItem, Tag};
 use crate::domain::task::{Kind, Start, Status, Task};
 use crate::domain::when::{promotion_order, Placement};
@@ -77,7 +80,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, notes, status, start, start_date, evening, idx, today_idx,
                     stop_time, trashed, created, modified, kind, project_id, area_id, heading_id,
-                    deadline, deadline_suppressed
+                    deadline, deadline_suppressed, repeat_rule, repeat_template_id, reminder, reminded_on
              FROM task ORDER BY id",
         )?;
         let tasks = stmt.query_map([], task_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -332,6 +335,149 @@ impl Store {
         self.exec("UPDATE task SET deadline_suppressed = deadline, modified = ?2 WHERE id = ?1", params![id, now])
     }
 
+    fn task(&self, id: i64) -> Result<Task> {
+        self.all_tasks()?.into_iter().find(|t| t.id == id).with_context(|| format!("no task {id}"))
+    }
+
+    /// Makes a task repeat (creating or updating its hidden template) or, with `None`, stops it.
+    /// The task itself stays as the current instance.
+    pub fn set_repeat(&self, id: i64, rule: Option<&Rule>, today: Day, now: i64) -> Result<()> {
+        let task = self.task(id)?;
+        let template = if task.is_template() { Some(id) } else { task.repeat_template };
+        let Some(rule) = rule else {
+            if let Some(template) = template {
+                let tx = self.conn.unchecked_transaction()?;
+                tx.execute("UPDATE task SET repeat_template_id = NULL WHERE repeat_template_id = ?1", [template])?;
+                tx.execute("DELETE FROM task WHERE id = ?1", [template])?;
+                tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [template])?;
+                tx.execute("DELETE FROM checklist_item WHERE task_id = ?1", [template])?;
+                tx.commit()?;
+            }
+            return Ok(());
+        };
+        let anchor = task.start_date.unwrap_or(today);
+        let next = (rule.mode == RepeatMode::Schedule).then(|| repeat::next_after(rule, anchor));
+        let text = repeat::to_text(rule);
+        let next_text = next.map(day::to_text);
+        match template {
+            Some(template) => self.exec(
+                "UPDATE task SET repeat_rule = ?2, start_date = ?3, modified = ?4 WHERE id = ?1",
+                params![template, text, next_text, now],
+            ),
+            None => {
+                let tx = self.conn.unchecked_transaction()?;
+                tx.execute(
+                    "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
+                                       idx, repeat_rule, created, modified)
+                     SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, ?3, ?4, ?4
+                     FROM task WHERE id = ?1",
+                    params![id, next_text, text, now],
+                )?;
+                let template = tx.last_insert_rowid();
+                copy_extras(&tx, id, template)?;
+                tx.execute("UPDATE task SET repeat_template_id = ?2 WHERE id = ?1", params![id, template])?;
+                tx.commit()?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Creates the due instance of every fixed-schedule template whose next date has come (one per
+    /// template; missed occurrences are skipped) and advances the templates. Returns how many were made.
+    pub fn run_repeats(&self, today: Day, now: i64) -> Result<usize> {
+        let mut created = 0;
+        for template in self.all_tasks()?.into_iter().filter(|t| t.is_template() && !t.trashed) {
+            let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
+                continue;
+            };
+            let Some(mut occurrence) = template.start_date.filter(|d| *d <= today) else { continue };
+            if rule.mode != RepeatMode::Schedule {
+                continue;
+            }
+            let mut next = repeat::next_after(&rule, occurrence);
+            while next <= today {
+                occurrence = next;
+                next = repeat::next_after(&rule, next);
+            }
+            let exists: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM task WHERE repeat_template_id = ?1 AND start_date = ?2 AND trashed = 0)",
+                params![template.id, day::to_text(occurrence)],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                self.create_instance(template.id, occurrence, now)?;
+                created += 1;
+            }
+            self.exec("UPDATE task SET start_date = ?2 WHERE id = ?1", params![template.id, day::to_text(next)])?;
+        }
+        Ok(created)
+    }
+
+    /// After an instance of an after-completion template is done, schedules the next one (unless an
+    /// open instance already exists). Returns the new instance.
+    pub fn on_completed(&self, id: i64, today: Day, now: i64) -> Result<Option<i64>> {
+        let Some(template) = self.task(id)?.repeat_template else { return Ok(None) };
+        let template = self.task(template)?;
+        let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
+            return Ok(None);
+        };
+        if rule.mode != RepeatMode::AfterCompletion {
+            return Ok(None);
+        }
+        let open: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task WHERE repeat_template_id = ?1 AND status = 0 AND trashed = 0)",
+            [template.id],
+            |row| row.get(0),
+        )?;
+        if open {
+            return Ok(None);
+        }
+        Ok(Some(self.create_instance(template.id, repeat::next_after(&rule, today), now)?))
+    }
+
+    fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
+                               idx, repeat_template_id, created, modified)
+             SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, id, ?3, ?3
+             FROM task WHERE id = ?1",
+            params![template, day::to_text(date), now],
+        )?;
+        let instance = tx.last_insert_rowid();
+        copy_extras(&tx, template, instance)?;
+        tx.commit()?;
+        Ok(instance)
+    }
+
+    pub fn set_reminder(&self, id: i64, time: Option<NaiveTime>, now: i64) -> Result<()> {
+        self.exec(
+            "UPDATE task SET reminder = ?2, reminded_on = NULL, modified = ?3 WHERE id = ?1",
+            params![id, time.map(|t| t.format("%H:%M").to_string()), now],
+        )
+    }
+
+    /// Open tasks starting today whose reminder time has passed and that were not reminded today.
+    pub fn due_reminders(&self, now: NaiveDateTime) -> Result<Vec<Task>> {
+        let today = now.date();
+        Ok(self
+            .all_tasks()?
+            .into_iter()
+            .filter(|t| {
+                t.status == Status::Open
+                    && !t.trashed
+                    && !t.is_template()
+                    && t.start_date == Some(today)
+                    && t.reminder.is_some_and(|r| r <= now.time())
+                    && t.reminded_on != Some(today)
+            })
+            .collect())
+    }
+
+    pub fn mark_reminded(&self, id: i64, today: Day) -> Result<()> {
+        self.exec("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day::to_text(today)])
+    }
+
     pub fn all_areas(&self) -> Result<Vec<Area>> {
         let mut stmt = self.conn.prepare("SELECT id, title, idx FROM area ORDER BY idx, id")?;
         let areas = stmt
@@ -448,7 +594,26 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         heading: row.get(16)?,
         deadline: row.get::<_, Option<String>>(17)?.as_deref().and_then(day::from_text),
         deadline_suppressed: row.get::<_, Option<String>>(18)?.as_deref().and_then(day::from_text),
+        repeat_rule: row.get(19)?,
+        repeat_template: row.get(20)?,
+        reminder: row
+            .get::<_, Option<String>>(21)?
+            .and_then(|t| NaiveTime::parse_from_str(&t, "%H:%M").ok()),
+        reminded_on: row.get::<_, Option<String>>(22)?.as_deref().and_then(day::from_text),
     })
+}
+
+/// Copies tags and checklist items (unchecked) from one task to another.
+fn copy_extras(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO task_tag (task_id, tag_id) SELECT ?2, tag_id FROM task_tag WHERE task_id = ?1",
+        params![from, to],
+    )?;
+    conn.execute(
+        "INSERT INTO checklist_item (task_id, title, done, idx) SELECT ?2, title, 0, idx FROM checklist_item WHERE task_id = ?1",
+        params![from, to],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

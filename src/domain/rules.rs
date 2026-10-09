@@ -92,7 +92,7 @@ pub fn parent_active(task: &Task, world: &World, ctx: &Ctx) -> bool {
 }
 
 fn visible(task: &Task, world: &World, ctx: &Ctx) -> bool {
-    task.kind != Kind::Heading && is_live(task, ctx) && parent_active(task, world, ctx)
+    task.kind != Kind::Heading && !task.is_template() && is_live(task, ctx) && parent_active(task, world, ctx)
 }
 
 /// To-dos outside projects, or inside projects that are in the Anytime bucket.
@@ -126,12 +126,16 @@ pub fn in_list(task: &Task, list: ListId, world: &World, ctx: &Ctx) -> bool {
         }
         ListId::Logbook => {
             task.kind != Kind::Heading
+                && !task.is_template()
                 && !task.trashed
                 && is_logged(task, ctx)
                 && world.project_of(task).is_none_or(|p| !is_logged(p, ctx))
         }
         ListId::Trash => {
-            task.kind != Kind::Heading && task.trashed && world.project_of(task).is_none_or(|p| !p.trashed)
+            task.kind != Kind::Heading
+                && !task.is_template()
+                && task.trashed
+                && world.project_of(task).is_none_or(|p| !p.trashed)
         }
     }
 }
@@ -483,5 +487,16 @@ mod tests {
         let upcoming = list_tasks(&world, Upcoming, &ctx());
         assert_eq!(ids(&upcoming), vec![2, 1], "ordered by the day each shows up");
         assert_eq!(upcoming_day(&upcoming[1]), day(4));
+    }
+
+    #[test]
+    fn repeat_templates_never_listed() {
+        let mut template = Task::new_open(1, "template");
+        template.repeat_rule = Some("daily".into());
+        template.start = Start::Later;
+        template.start_date = day(-1);
+        let world = World::new(vec![template.clone()], vec![]);
+        assert_eq!(lists_of(&world, 1), Vec::<ListId>::new());
+        assert!(!crate::domain::when::due_for_promotion(&template, today()));
     }
 }
