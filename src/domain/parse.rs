@@ -1,6 +1,6 @@
 //! Parses what people type into the When prompt.
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Weekday};
 
 use super::day::{from_text, Day};
 use super::when::When;
@@ -59,6 +59,61 @@ fn parse_normalized(text: &str, today: Day) -> Option<When> {
         return date(d);
     }
     month_day(text, today).map(When::Date)
+}
+
+/// Like `parse_when`, plus an optional time of day for a reminder: `tomorrow 9:00`, `fri at 6pm`,
+/// `2026-10-20@07:15`, or just `9am` (today).
+pub fn parse_when_time(input: &str, today: Day) -> Result<(When, Option<NaiveTime>), String> {
+    let text = input.trim().to_lowercase();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (date_part, time) = split_time(&text);
+    let Some(time) = time else { return parse_when(input, today).map(|w| (w, None)) };
+    let time = time.ok_or_else(|| format!("Unrecognized time in: {}", input.trim()))?;
+    let when = if date_part.is_empty() { When::Today } else { parse_when(date_part, today)? };
+    match when {
+        When::Today | When::Evening | When::Date(_) => Ok((when, Some(time))),
+        _ => Err("A reminder needs a day (today, tomorrow, fri, oct 20…)".to_string()),
+    }
+}
+
+/// Splits a trailing time off. `None` = no time-looking suffix; `Some(None)` = a suffix that is not
+/// a valid time.
+fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
+    if let Some((date, time)) = text.rsplit_once('@') {
+        return (date.trim(), Some(parse_time(time.trim())));
+    }
+    let (rest, last) = match text.rsplit_once(' ') {
+        Some((rest, last)) => (rest, last),
+        None => ("", text),
+    };
+    let looks_like_time = last.contains(':') || last.ends_with("am") || last.ends_with("pm");
+    if !looks_like_time || !last.starts_with(|c: char| c.is_ascii_digit()) {
+        return (text, None);
+    }
+    let date = rest.strip_suffix(" at").or_else(|| (rest == "at").then_some("")).unwrap_or(rest);
+    (date.trim(), Some(parse_time(last)))
+}
+
+/// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`.
+fn parse_time(text: &str) -> Option<NaiveTime> {
+    let (clock, meridiem) = if let Some(c) = text.strip_suffix("am") {
+        (c, Some(false))
+    } else if let Some(c) = text.strip_suffix("pm") {
+        (c, Some(true))
+    } else {
+        (text, None)
+    };
+    let (h, m) = match clock.split_once(':') {
+        Some((h, m)) => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        None => (clock.parse::<u32>().ok()?, 0),
+    };
+    let h = match meridiem {
+        Some(_) if h == 0 || h > 12 => return None,
+        Some(false) => h % 12,
+        Some(true) => h % 12 + 12,
+        None => h,
+    };
+    NaiveTime::from_hms_opt(h, m, 0)
 }
 
 /// The next `weekday` strictly after `today`.
@@ -167,5 +222,27 @@ mod tests {
             let err = parse_when(input, today()).unwrap_err();
             assert!(err.starts_with("Unrecognized date"), "{input:?} -> {err}");
         }
+    }
+
+    #[test]
+    fn parses_times() {
+        use chrono::NaiveTime;
+        let t = |h, m| Some(NaiveTime::from_hms_opt(h, m, 0).unwrap());
+        let cases: &[(&str, When, Option<NaiveTime>)] = &[
+            ("tomorrow 9:00", When::Date(d("2026-10-10")), t(9, 0)),
+            ("fri at 18:30", When::Date(d("2026-10-16")), t(18, 30)),
+            ("today 8am", When::Today, t(8, 0)),
+            ("tonight 9pm", When::Evening, t(21, 0)),
+            ("2026-10-20@07:15", When::Date(d("2026-10-20")), t(7, 15)),
+            ("oct 20 at 12pm", When::Date(d("2026-10-20")), t(12, 0)),
+            ("12am", When::Today, t(0, 0)),
+            ("someday", When::Someday, None),
+            ("oct 20", When::Date(d("2026-10-20")), None),
+        ];
+        for (input, when, time) in cases {
+            assert_eq!(parse_when_time(input, today()), Ok((*when, *time)), "{input:?}");
+        }
+        assert!(parse_when_time("tomorrow 25:00", today()).is_err());
+        assert!(parse_when_time("someday 9am", today()).is_err(), "times need a day");
     }
 }

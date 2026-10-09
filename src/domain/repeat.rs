@@ -1,0 +1,251 @@
+//! Repeat rules: "every 2 weeks", "every mon,thu", "after 3 days" and their next dates.
+
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
+
+use super::day::Day;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatMode {
+    /// On a fixed schedule, whether or not the last one was done.
+    Schedule,
+    /// The next one is due `every unit`s after the previous one was completed.
+    AfterCompletion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub every: u32,
+    pub unit: Unit,
+    /// For weekly rules: the weekdays it falls on (empty = the anchor's weekday).
+    pub weekdays: Vec<Weekday>,
+    pub mode: RepeatMode,
+}
+
+const WEEKDAYS: [(Weekday, &str, &str); 7] = [
+    (Weekday::Mon, "mon", "monday"),
+    (Weekday::Tue, "tue", "tuesday"),
+    (Weekday::Wed, "wed", "wednesday"),
+    (Weekday::Thu, "thu", "thursday"),
+    (Weekday::Fri, "fri", "friday"),
+    (Weekday::Sat, "sat", "saturday"),
+    (Weekday::Sun, "sun", "sunday"),
+];
+
+fn unit_of(word: &str) -> Option<Unit> {
+    match word.trim_end_matches('s') {
+        "day" => Some(Unit::Day),
+        "week" => Some(Unit::Week),
+        "month" => Some(Unit::Month),
+        "year" => Some(Unit::Year),
+        _ => None,
+    }
+}
+
+fn weekday_of(word: &str) -> Option<Weekday> {
+    WEEKDAYS.iter().find(|(_, short, long)| word == *short || word == *long).map(|(d, _, _)| *d)
+}
+
+/// `Ok(None)` means "stop repeating" (`none`, `never`, `stop`, or nothing).
+pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
+    let text = text.trim().to_lowercase();
+    let schedule = |every, unit| Ok(Some(Rule { every, unit, weekdays: Vec::new(), mode: RepeatMode::Schedule }));
+    match text.as_str() {
+        "" | "none" | "never" | "stop" => return Ok(None),
+        "daily" => return schedule(1, Unit::Day),
+        "weekly" => return schedule(1, Unit::Week),
+        "monthly" => return schedule(1, Unit::Month),
+        "yearly" | "annually" => return schedule(1, Unit::Year),
+        "weekdays" | "every weekday" => {
+            let weekdays = WEEKDAYS[..5].iter().map(|(d, _, _)| *d).collect();
+            return Ok(Some(Rule { every: 1, unit: Unit::Week, weekdays, mode: RepeatMode::Schedule }));
+        }
+        _ => {}
+    }
+    let error = || format!("Unrecognized repeat: {text} (try daily, every 2 weeks, every mon,thu, after 3 days)");
+    let (mode, rest) = if let Some(rest) = text.strip_prefix("every ") {
+        (RepeatMode::Schedule, rest)
+    } else if let Some(rest) = text.strip_prefix("after ") {
+        (RepeatMode::AfterCompletion, rest)
+    } else {
+        return Err(error());
+    };
+    let words: Vec<&str> = rest.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty() && *w != "and").collect();
+    // "every mon,thu" / "every monday and friday"
+    if mode == RepeatMode::Schedule && !words.is_empty() && words.iter().all(|w| weekday_of(w).is_some()) {
+        let mut weekdays: Vec<Weekday> = words.iter().filter_map(|w| weekday_of(w)).collect();
+        weekdays.sort_by_key(|d| d.num_days_from_monday());
+        weekdays.dedup();
+        return Ok(Some(Rule { every: 1, unit: Unit::Week, weekdays, mode }));
+    }
+    let (every, unit) = match words.as_slice() {
+        [unit] => (1, unit_of(unit).ok_or_else(error)?),
+        [n, unit] => (n.parse::<u32>().map_err(|_| error())?, unit_of(unit).ok_or_else(error)?),
+        _ => return Err(error()),
+    };
+    if every == 0 {
+        return Err(error());
+    }
+    Ok(Some(Rule { every, unit, weekdays: Vec::new(), mode }))
+}
+
+fn unit_name(unit: Unit, plural: bool) -> &'static str {
+    match (unit, plural) {
+        (Unit::Day, false) => "day",
+        (Unit::Day, true) => "days",
+        (Unit::Week, false) => "week",
+        (Unit::Week, true) => "weeks",
+        (Unit::Month, false) => "month",
+        (Unit::Month, true) => "months",
+        (Unit::Year, false) => "year",
+        (Unit::Year, true) => "years",
+    }
+}
+
+fn weekday_list(rule: &Rule, long: bool) -> Vec<String> {
+    rule.weekdays
+        .iter()
+        .filter_map(|d| WEEKDAYS.iter().find(|(w, _, _)| w == d))
+        .map(|(_, short, _)| {
+            let mut name = short.to_string();
+            if long {
+                name[..1].make_ascii_uppercase();
+            }
+            name
+        })
+        .collect()
+}
+
+/// The stored form; `parse_rule` reads it back.
+pub fn to_text(rule: &Rule) -> String {
+    if !rule.weekdays.is_empty() {
+        return format!("every {}", weekday_list(rule, false).join(","));
+    }
+    let lead = if rule.mode == RepeatMode::Schedule { "every" } else { "after" };
+    format!("{lead} {} {}", rule.every, unit_name(rule.unit, rule.every != 1))
+}
+
+/// Human description: "Every 2 weeks", "Every Mon, Thu", "3 days after completion".
+pub fn describe(rule: &Rule) -> String {
+    if rule.weekdays.len() == 5 && rule.weekdays.iter().all(|d| d.num_days_from_monday() < 5) {
+        return "Weekdays".to_string();
+    }
+    if !rule.weekdays.is_empty() {
+        return format!("Every {}", weekday_list(rule, true).join(", "));
+    }
+    let amount = if rule.every == 1 {
+        unit_name(rule.unit, false).to_string()
+    } else {
+        format!("{} {}", rule.every, unit_name(rule.unit, true))
+    };
+    match rule.mode {
+        RepeatMode::Schedule => format!("Every {amount}"),
+        RepeatMode::AfterCompletion => {
+            let amount = if rule.every == 1 { format!("1 {}", unit_name(rule.unit, false)) } else { amount };
+            format!("{amount} after completion")
+        }
+    }
+}
+
+fn add_months(day: Day, months: u32) -> Day {
+    let total = day.year() * 12 + day.month0() as i32 + months as i32;
+    let (year, month0) = (total.div_euclid(12), total.rem_euclid(12) as u32);
+    (1..=day.day())
+        .rev()
+        .find_map(|d| NaiveDate::from_ymd_opt(year, month0 + 1, d))
+        .expect("every month has a first day")
+}
+
+/// The first occurrence strictly after `from`.
+pub fn next_after(rule: &Rule, from: Day) -> Day {
+    match rule.unit {
+        Unit::Day => from + Duration::days(rule.every as i64),
+        Unit::Week if !rule.weekdays.is_empty() => (1..=7)
+            .map(|n| from + Duration::days(n))
+            .find(|d| rule.weekdays.contains(&d.weekday()))
+            .expect("a weekday occurs within a week"),
+        Unit::Week => from + Duration::weeks(rule.every as i64),
+        Unit::Month => add_months(from, rule.every),
+        Unit::Year => add_months(from, 12 * rule.every),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::day::{from_text, Day};
+    use chrono::Weekday;
+
+    fn d(text: &str) -> Day {
+        from_text(text).unwrap()
+    }
+
+    fn rule(every: u32, unit: Unit, weekdays: &[Weekday], mode: RepeatMode) -> Rule {
+        Rule { every, unit, weekdays: weekdays.to_vec(), mode }
+    }
+
+    #[test]
+    fn parses_rule_forms() {
+        use RepeatMode::*;
+        use Unit::*;
+        let cases: &[(&str, Rule)] = &[
+            ("daily", rule(1, Day, &[], Schedule)),
+            ("every day", rule(1, Day, &[], Schedule)),
+            ("weekly", rule(1, Week, &[], Schedule)),
+            ("Monthly", rule(1, Month, &[], Schedule)),
+            ("yearly", rule(1, Year, &[], Schedule)),
+            ("every 3 days", rule(3, Day, &[], Schedule)),
+            ("every 2 weeks", rule(2, Week, &[], Schedule)),
+            ("every 6 months", rule(6, Month, &[], Schedule)),
+            ("every mon,thu", rule(1, Week, &[Weekday::Mon, Weekday::Thu], Schedule)),
+            ("every monday and friday", rule(1, Week, &[Weekday::Mon, Weekday::Fri], Schedule)),
+            ("weekdays", rule(1, Week, &[Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri], Schedule)),
+            ("after 3 days", rule(3, Day, &[], AfterCompletion)),
+            ("after 1 week", rule(1, Week, &[], AfterCompletion)),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(parse_rule(text), Ok(Some(expected.clone())), "{text:?}");
+            // The stored form parses back to the same rule.
+            assert_eq!(parse_rule(&to_text(expected)), Ok(Some(expected.clone())), "round trip {text:?}");
+        }
+        for stop in ["none", "never", "stop", ""] {
+            assert_eq!(parse_rule(stop), Ok(None), "{stop:?}");
+        }
+        for bad in ["every", "every 0 days", "every 2 fortnights", "sometimes"] {
+            assert!(parse_rule(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn next_dates_for_each_unit() {
+        use RepeatMode::Schedule;
+        assert_eq!(next_after(&rule(3, Unit::Day, &[], Schedule), d("2026-10-10")), d("2026-10-13"));
+        assert_eq!(next_after(&rule(2, Unit::Week, &[], Schedule), d("2026-10-10")), d("2026-10-24"));
+        assert_eq!(next_after(&rule(1, Unit::Month, &[], Schedule), d("2026-01-31")), d("2026-02-28"), "clamped");
+        assert_eq!(next_after(&rule(1, Unit::Month, &[], Schedule), d("2026-10-10")), d("2026-11-10"));
+        assert_eq!(next_after(&rule(1, Unit::Year, &[], Schedule), d("2028-02-29")), d("2029-02-28"));
+    }
+
+    #[test]
+    fn weekday_rules() {
+        let r = rule(1, Unit::Week, &[Weekday::Mon, Weekday::Thu], RepeatMode::Schedule);
+        assert_eq!(next_after(&r, d("2026-10-10")), d("2026-10-12"), "Sat → Mon");
+        assert_eq!(next_after(&r, d("2026-10-12")), d("2026-10-15"), "Mon → Thu");
+        assert_eq!(next_after(&r, d("2026-10-15")), d("2026-10-19"), "Thu → next Mon");
+    }
+
+    #[test]
+    fn describes_rules() {
+        assert_eq!(describe(&parse_rule("every 2 weeks").unwrap().unwrap()), "Every 2 weeks");
+        assert_eq!(describe(&parse_rule("every mon,thu").unwrap().unwrap()), "Every Mon, Thu");
+        assert_eq!(describe(&parse_rule("daily").unwrap().unwrap()), "Every day");
+        assert_eq!(describe(&parse_rule("after 3 days").unwrap().unwrap()), "3 days after completion");
+    }
+}
