@@ -1,0 +1,9 @@
+[package]
+name = "omagtd"
+version = "0.1.0"
+edition = "2024"
+description = "A keyboard-only GTD to-do list for the terminal, themed by Omarchy"
+license = "MIT"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
