@@ -10,6 +10,12 @@ bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 
+if command -v systemctl >/dev/null; then
+  systemctl --user disable --now omagtd-notify.timer >/dev/null 2>&1 || true
+fi
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+rm -f "$units/omagtd-notify.service" "$units/omagtd-notify.timer"
+
 rm -f "$bin_dir/omagtd" \
   "$data_home/applications/omagtd.desktop" \
   "$data_home/icons/hicolor/scalable/apps/omagtd.svg"

@@ -336,6 +336,19 @@ fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
         let done = checklist.iter().filter(|i| i.done).count();
         push(format!("{} {done}/{}", icons::checklist(icon_set), checklist.len()), dim);
     }
+    if let Some(rule) = task.repeat_rule.as_deref().and_then(|r| crate::domain::repeat::parse_rule(r).ok().flatten()) {
+        let next = task.start_date.map(|d| format!(" · next {}", d.format("%a, %b %-d"))).unwrap_or_default();
+        push(format!("{} {}{next}", icons::repeat(icon_set), crate::domain::repeat::describe(&rule)), dim);
+        return spans;
+    }
+    if task.repeat_template.is_some() {
+        push(icons::repeat(icon_set).to_string(), dim);
+    }
+    if let Some(time) = task.reminder
+        && task.status == Status::Open
+    {
+        push(format!("{} {}", icons::bell(icon_set), time.format("%H:%M")), Style::new().fg(theme.yellow));
+    }
     if let Some(deadline) = task.deadline
         && task.status == Status::Open
     {

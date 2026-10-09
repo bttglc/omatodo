@@ -213,3 +213,21 @@ fn renders_tags_deadline_checklist_meta() {
         assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
     }
 }
+
+#[test]
+fn renders_repeat_and_reminder_meta() {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    keys(&mut app, "2nCall mom\nwtoday 18:30\nnStretch\nRevery 2 days\n");
+    let screen = render(&app, 100, 14);
+    for expected in ["Call mom", "18:30", "Stretch"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+    keys(&mut app, "3");
+    let screen = render(&app, 100, 30);
+    for expected in ["Repeating", "Every 2 days"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+    keys(&mut app, "2R");
+    let screen = render(&app, 100, 14);
+    assert!(screen.contains("Repeat ›"), "{screen}");
+}

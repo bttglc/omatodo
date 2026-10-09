@@ -20,6 +20,8 @@ pub enum SectionKey {
     Area(i64),
     /// A heading inside a project view.
     Heading(i64),
+    /// Repeat templates at the end of Upcoming.
+    Repeating,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -603,3 +603,71 @@ fn deadline_prompt_sets_and_clears() {
     keys(&mut app, "\n", now);
     assert_eq!(find(&app, "Taxes").deadline, None);
 }
+
+#[test]
+fn repeat_prompt_sets_rule() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nWater plants\nRevery 2 days\n", now);
+    let instance = find(&app, "Water plants");
+    let template = instance.repeat_template.expect("now repeating");
+    assert!(app.status().unwrap().contains("Every 2 days"));
+    keys(&mut app, "3", now);
+    assert!(titles(&app).contains(&"# Repeating".to_string()), "{:?}", titles(&app));
+    keys(&mut app, "2", now);
+    keys(&mut app, "Rsometimes\n", now);
+    assert!(matches!(app.mode(), Mode::Repeat(..)), "bad rule keeps the prompt open");
+    key(&mut app, KeyCode::Esc, now);
+    keys(&mut app, "R", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "none\n", now);
+    assert!(app.tasks().iter().all(|t| t.id != template), "stopped");
+}
+
+#[test]
+fn repeat_instances_appear_when_due() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nStretch\nRdaily\nx", now);
+    let tomorrow = at(11, 8);
+    app.handle(AppEvent::Tick, tomorrow);
+    assert_eq!(task_titles(&app), ["Stretch"], "a new instance lands in Today");
+    let shown = app.view().rows.iter().find_map(|r| match r { Row::Task(t, _) => Some(t.clone()), _ => None }).unwrap();
+    assert_eq!(shown.status, Status::Open);
+}
+
+#[test]
+fn completing_after_completion_instance_schedules_next() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nHaircut\nRafter 3 weeks\nx", now);
+    let open: Vec<Task> = app.tasks().iter().filter(|t| t.title == "Haircut" && t.status == Status::Open && !t.is_template()).cloned().collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].start_date, Some(crate::domain::day::from_text("2026-10-31").unwrap()));
+}
+
+#[test]
+fn when_with_time_sets_reminder() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nCall mom\nwtomorrow 9:00\n", now);
+    let t = find(&app, "Call mom");
+    assert_eq!(t.start_date, Some(crate::domain::day::from_text("2026-10-11").unwrap()));
+    assert_eq!(t.reminder, chrono::NaiveTime::from_hms_opt(9, 0, 0));
+}
+
+#[test]
+fn reminders_notify_once() {
+    use std::sync::{Arc, Mutex};
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = sent.clone();
+    app.set_notifier(Box::new(move |title: &str, _body: &str| sink.lock().unwrap().push(title.to_string())));
+    keys(&mut app, "1nCall mom\nwtoday 11:00\n", now);
+    app.handle(AppEvent::Tick, now + Duration::minutes(30));
+    assert!(sent.lock().unwrap().is_empty());
+    app.handle(AppEvent::Tick, now + Duration::minutes(61));
+    app.handle(AppEvent::Tick, now + Duration::minutes(62));
+    assert_eq!(*sent.lock().unwrap(), ["Call mom"]);
+}

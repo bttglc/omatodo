@@ -139,6 +139,20 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 }
             }
         }
+        Mode::Repeat(editor, _) => {
+            spans.push(label("Repeat › "));
+            let shown = text::tail(editor.before_cursor(), width / 2);
+            cursor = Some(1 + text::width("Repeat › ") + text::width(shown));
+            spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
+            match crate::domain::repeat::parse_rule(editor.text()) {
+                Ok(Some(rule)) => spans.push(Span::styled(
+                    format!("   → {}", crate::domain::repeat::describe(&rule)),
+                    Style::new().fg(theme.green),
+                )),
+                Ok(None) => spans.push(Span::styled("   → stop repeating", Style::new().fg(theme.dim))),
+                Err(_) => spans.push(Span::styled("   daily · every 2 weeks · every mon,thu · after 3 days", Style::new().fg(theme.dim))),
+            }
+        }
         Mode::Prompt(kind, editor) => {
             let name = format!("{} › ", kind.label());
             spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));

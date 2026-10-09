@@ -80,3 +80,17 @@ pub fn checklist(icons: Icons) -> &'static str {
         Icons::Ascii => "=",
     }
 }
+
+pub fn bell(icons: Icons) -> &'static str {
+    match icons {
+        Icons::Nerd => "\u{f0f3}",
+        Icons::Ascii => "@",
+    }
+}
+
+pub fn repeat(icons: Icons) -> &'static str {
+    match icons {
+        Icons::Nerd => "\u{f01e}",
+        Icons::Ascii => "R",
+    }
+}

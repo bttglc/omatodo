@@ -44,3 +44,12 @@ fn cli_bad_clock_override_exits_1() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("OMAGTD_NOW"));
 }
+
+#[test]
+fn notify_without_due_reminders_is_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let out = omagtd(&["--db", db.to_str().unwrap(), "notify"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty());
+}

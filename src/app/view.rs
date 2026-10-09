@@ -2,7 +2,7 @@
 
 use chrono::FixedOffset;
 
-use crate::domain::rules::{list_tasks, Ctx};
+use crate::domain::rules::{list_tasks, parent_active, Ctx};
 use crate::domain::sections::{
     area_sections, grouped_sections, logbook_sections, project_sections, today_sections, upcoming_sections, Section,
     SectionKey,
@@ -49,7 +49,26 @@ impl View {
                 let members = keep(list_tasks(world, list, ctx));
                 match list {
                     ListId::Today => today_sections(members, ctx),
-                    ListId::Upcoming => upcoming_sections(members, ctx.today),
+                    ListId::Upcoming => {
+                        let mut sections = upcoming_sections(members, ctx.today);
+                        let mut templates: Vec<Task> = keep(
+                            world
+                                .tasks
+                                .iter()
+                                .filter(|t| t.is_template() && !t.trashed && parent_active(t, world, ctx))
+                                .cloned()
+                                .collect(),
+                        );
+                        templates.sort_by_key(|t| (t.start_date.is_none(), t.start_date, t.id));
+                        if !templates.is_empty() {
+                            sections.push(Section {
+                                title: "Repeating".to_string(),
+                                key: SectionKey::Repeating,
+                                tasks: templates,
+                            });
+                        }
+                        sections
+                    }
                     ListId::Logbook => logbook_sections(members, ctx.today, offset),
                     ListId::Anytime | ListId::Someday => grouped_sections(world, list, members, ctx),
                     ListId::Inbox | ListId::Trash => vec![Section::plain("", members)],

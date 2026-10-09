@@ -10,7 +10,8 @@ use chrono::{DateTime, FixedOffset, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
-use crate::domain::parse::parse_when;
+use crate::domain::parse::{parse_when, parse_when_time};
+use crate::domain::repeat;
 use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
 use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::{sidebar_entries, Place, SidebarEntry};
@@ -79,6 +80,7 @@ pub enum Mode {
     EditNotes(TextArea, i64),
     When(LineEditor, i64),
     Deadline(LineEditor, i64),
+    Repeat(LineEditor, i64),
     Filter(LineEditor),
     Prompt(PromptKind, LineEditor),
     Move(Picker, i64),
@@ -118,6 +120,9 @@ pub enum AppEvent {
     Resize,
 }
 
+/// Delivers a reminder: (title, body).
+pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
+
 /// Two clicks on the same row within this many milliseconds open/edit it.
 const DOUBLE_CLICK_MS: i64 = 400;
 
@@ -144,6 +149,8 @@ pub struct App {
     select_id: Option<i64>,
     /// Row and time (ms) of the previous click, for double-click detection.
     last_click: Option<(usize, i64)>,
+    /// Delivers due reminders (title, body); none in tests unless set.
+    notifier: Option<Notifier>,
 }
 
 impl App {
@@ -168,6 +175,7 @@ impl App {
             view: View::default(),
             select_id: None,
             last_click: None,
+            notifier: None,
         };
         app.reload(now)?;
         Ok(app)
@@ -209,6 +217,11 @@ impl App {
     }
 
     // ----- read access for the UI and tests -----
+
+    /// Turns on reminder notifications while the app runs.
+    pub fn set_notifier(&mut self, notifier: Notifier) {
+        self.notifier = Some(notifier);
+    }
 
     pub fn place(&self) -> Place {
         self.place
@@ -326,7 +339,15 @@ impl App {
     fn reload(&mut self, now: DateTime<Local>) -> Result<()> {
         let previous = self.select_id.take().or_else(|| self.selected_task().map(|t| t.id));
         let today = now.date_naive();
+        self.store.run_repeats(today, now.timestamp())?;
         self.store.promote_due(today, now.timestamp())?;
+        if let Some(notify) = &self.notifier {
+            for task in self.store.due_reminders(now.naive_local())? {
+                let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+                notify(&task.title, &format!("Reminder · {time}"));
+                self.store.mark_reminded(task.id, today)?;
+            }
+        }
         self.reload_world()?;
 
         let manual: Option<i64> = self.store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
@@ -470,11 +491,39 @@ impl App {
                     Ok(())
                 }
                 EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => match parse_when(&text, self.ctx.today) {
-                    Ok(when) => self.apply_when(id, when, now),
+                EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today) {
+                    Ok((when, time)) => {
+                        self.apply_when(id, when, now)?;
+                        if time.is_some() {
+                            self.store.set_reminder(id, time, now.timestamp())?;
+                        }
+                        Ok(())
+                    }
                     Err(message) => {
                         self.status = Some(message);
                         self.mode = Mode::When(editor, id);
+                        Ok(())
+                    }
+                },
+            },
+            Mode::Repeat(mut editor, id) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::Repeat(editor, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => match repeat::parse_rule(&text) {
+                    Ok(rule) => {
+                        self.store.set_repeat(id, rule.as_ref(), self.ctx.today, now.timestamp())?;
+                        self.status = Some(match &rule {
+                            Some(rule) => format!("Repeats: {}", repeat::describe(rule)),
+                            None => "Stopped repeating".to_string(),
+                        });
+                        Ok(())
+                    }
+                    Err(message) => {
+                        self.status = Some(message);
+                        self.mode = Mode::Repeat(editor, id);
                         Ok(())
                     }
                 },
@@ -718,6 +767,30 @@ impl App {
     fn on_task_action(&mut self, action: Action, task: Task, now: DateTime<Local>) -> Result<()> {
         let ts = now.timestamp();
         let heading = task.kind == Kind::Heading;
+        if task.is_template() {
+            // Repeat templates only take title, notes and rule edits; trashing stops the repeat.
+            return match action {
+                Action::EditTitle => {
+                    self.mode = Mode::EditTitle(LineEditor::new(&task.title), Target::Existing(task.id));
+                    Ok(())
+                }
+                Action::EditNotes => {
+                    self.mode = Mode::EditNotes(TextArea::new(&task.notes), task.id);
+                    Ok(())
+                }
+                Action::Repeat => {
+                    let rule = task.repeat_rule.clone().unwrap_or_default();
+                    self.mode = Mode::Repeat(LineEditor::new(&rule), task.id);
+                    Ok(())
+                }
+                Action::Trash => {
+                    self.store.set_repeat(task.id, None, self.ctx.today, ts)?;
+                    self.status = Some("Stopped repeating".to_string());
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
         match action {
             Action::Complete | Action::Cancel if heading => {}
             Action::Complete | Action::Cancel => {
@@ -735,6 +808,10 @@ impl App {
             }
             Action::Checklist if task.kind == Kind::Todo => {
                 self.mode = Mode::Checklist(ChecklistState { task: task.id, cursor: 0, edit: None });
+            }
+            Action::Repeat if task.kind == Kind::Todo => {
+                let rule = task.repeat_template.and_then(|t| self.world.task(t)).and_then(|t| t.repeat_rule.clone());
+                self.mode = Mode::Repeat(LineEditor::new(&rule.unwrap_or_default()), task.id);
             }
             Action::Deadline => {
                 let current = task.deadline.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
@@ -769,7 +846,11 @@ impl App {
             self.store.set_status_with_children(task.id, status, ts)?;
             return Ok(());
         }
-        self.store.set_status(task.id, status, ts)
+        self.store.set_status(task.id, status, ts)?;
+        if status != Status::Open && task.repeat_template.is_some() {
+            self.store.on_completed(task.id, self.ctx.today, ts)?;
+        }
+        Ok(())
     }
 
     fn confirm(&mut self, kind: ConfirmKind, now: DateTime<Local>) -> Result<()> {

@@ -22,7 +22,11 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH]
+Usage: omagtd [--db PATH] [notify]
+
+Commands:
+  (none)         Open the to-do list
+  notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
 
 Options:
   --db PATH      Use this database (default: $XDG_DATA_HOME/omagtd/omagtd.db)
@@ -48,21 +52,24 @@ enum Input {
 
 enum Command {
     Run { db: Option<PathBuf> },
+    Notify { db: Option<PathBuf> },
     Help,
     Version,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut db = None;
+    let mut notify = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+            "notify" => notify = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Command::Run { db })
+    Ok(if notify { Command::Notify { db } } else { Command::Run { db } })
 }
 
 fn default_db_path() -> Result<PathBuf> {
@@ -93,6 +100,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Run { db } => run(db),
+        Command::Notify { db } => notify(db),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -103,17 +111,38 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(db: Option<PathBuf>) -> Result<()> {
-    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+fn open_store(db: Option<PathBuf>) -> Result<Store> {
     let path = match db {
         Some(path) => path,
         None => default_db_path()?,
     };
-    let store = Store::open(&path)?;
+    Store::open(&path)
+}
+
+/// Sends due reminders once and exits.
+fn notify(db: Option<PathBuf>) -> Result<()> {
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
+    let now = clock.now();
+    for task in store.due_reminders(now.naive_local())? {
+        let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+        if omagtd::notify::send(&task.title, &format!("Reminder · {time}")) {
+            store.mark_reminded(task.id, now.date_naive())?;
+        }
+    }
+    Ok(())
+}
+
+fn run(db: Option<PathBuf>) -> Result<()> {
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
     let (config, config_warning) = Config::load();
     let (theme, theme_warning) = Theme::load();
     let mut app = App::new(store, config, theme, clock.now())?;
     app.set_status(config_warning.or(theme_warning));
+    app.set_notifier(Box::new(|title: &str, body: &str| {
+        omagtd::notify::send(title, body);
+    }));
 
     let (tx, rx) = mpsc::channel();
     spawn_input(tx.clone());

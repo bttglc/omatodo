@@ -26,7 +26,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ("When", &[
         ("t", "Today"),
         ("e", "This Evening"),
-        ("w", "Pick a date (tomorrow, fri, +3d, oct 20…)"),
+        ("w", "Pick a date (tomorrow, fri 9am, +3d, oct 20…)"),
+        ("R", "Repeat (daily, every mon,thu, after 3 days)"),
         ("a", "Anytime"),
         ("s", "Someday"),
         ("I", "Back to Inbox"),

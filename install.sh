@@ -64,6 +64,17 @@ if [[ $(uname -s) == Linux ]]; then
   echo "Added omagtd to the app launcher"
 fi
 
+if [[ $(uname -s) == Linux ]] && command -v systemctl >/dev/null; then
+  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  install -d "$units"
+  install -m 644 "$root/packaging/omagtd-notify.service" "$root/packaging/omagtd-notify.timer" "$units/"
+  if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now omagtd-notify.timer >/dev/null 2>&1; then
+    echo "Reminders on (systemd timer omagtd-notify)"
+  else
+    echo "Installed the reminder timer; enable it with: systemctl --user enable --now omagtd-notify.timer"
+  fi
+fi
+
 if (( bind )) && [[ -f $hypr_dir/hyprland.lua ]]; then
   put_block "$hypr_dir/bindings.lua" \
     "o.bind(\"SUPER + SHIFT + T\", \"omagtd\", { tui = \"$binary\", focus = true })"
