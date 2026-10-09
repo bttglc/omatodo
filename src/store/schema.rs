@@ -1,0 +1,47 @@
+//! Schema migrations, applied in order and tracked with `PRAGMA user_version`. Append only.
+
+use anyhow::{bail, Result};
+use rusqlite::Connection;
+
+const MIGRATIONS: &[&str] = &[
+    // v1
+    "CREATE TABLE task (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        title      TEXT    NOT NULL DEFAULT '',
+        notes      TEXT    NOT NULL DEFAULT '',
+        status     INTEGER NOT NULL DEFAULT 0,
+        start      INTEGER NOT NULL DEFAULT 0,
+        start_date TEXT,
+        evening    INTEGER NOT NULL DEFAULT 0,
+        idx        INTEGER NOT NULL DEFAULT 0,
+        today_idx  INTEGER NOT NULL DEFAULT 0,
+        stop_time  INTEGER,
+        trashed    INTEGER NOT NULL DEFAULT 0,
+        created    INTEGER NOT NULL,
+        modified   INTEGER NOT NULL
+    );
+    CREATE TABLE setting (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
+];
+
+pub const LATEST: i64 = MIGRATIONS.len() as i64;
+
+pub fn version(conn: &Connection) -> Result<i64> {
+    Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let current = version(conn)?;
+    if current > LATEST {
+        bail!("database was created by a newer omagtd (schema {current}, this build knows {LATEST})");
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}

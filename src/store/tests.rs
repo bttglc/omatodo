@@ -1,0 +1,162 @@
+use super::*;
+use crate::domain::day::{from_text, Day};
+use crate::domain::task::{Start, Status};
+use crate::domain::when::{placement, When};
+
+fn d(text: &str) -> Day {
+    from_text(text).unwrap()
+}
+
+fn new(store: &Store, title: &str) -> i64 {
+    store
+        .insert(NewTask {
+            title: title.to_string(),
+            start: Start::Inbox,
+            start_date: None,
+            evening: false,
+            index: 0,
+            today_index: 0,
+            now: 100,
+        })
+        .unwrap()
+}
+
+fn get(store: &Store, id: i64) -> Task {
+    store.all_tasks().unwrap().into_iter().find(|t| t.id == id).unwrap()
+}
+
+#[test]
+fn migrates_fresh_db_to_v1() {
+    let store = Store::in_memory().unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1);
+    assert!(store.all_tasks().unwrap().is_empty());
+}
+
+#[test]
+fn round_trips_all_fields() {
+    let store = Store::in_memory().unwrap();
+    let id = store
+        .insert(NewTask {
+            title: "Write spec".into(),
+            start: Start::Later,
+            start_date: Some(d("2026-10-12")),
+            evening: true,
+            index: 7,
+            today_index: -3,
+            now: 100,
+        })
+        .unwrap();
+    store.update_notes(id, "line 1\nline 2 🙂", 200).unwrap();
+    store.update_title(id, "Write the spec", 300).unwrap();
+    let t = get(&store, id);
+    assert_eq!(t.title, "Write the spec");
+    assert_eq!(t.notes, "line 1\nline 2 🙂");
+    assert_eq!(t.start, Start::Later);
+    assert_eq!(t.start_date, Some(d("2026-10-12")));
+    assert!(t.evening);
+    assert_eq!((t.index, t.today_index), (7, -3));
+    assert_eq!((t.created, t.modified), (100, 300));
+    assert_eq!(t.status, Status::Open);
+    assert!(!t.trashed);
+}
+
+#[test]
+fn set_status_manages_stop_time() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "a");
+    store.set_status(id, Status::Completed, 500).unwrap();
+    let t = get(&store, id);
+    assert_eq!((t.status, t.stop_time), (Status::Completed, Some(500)));
+    store.set_status(id, Status::Open, 600).unwrap();
+    let t = get(&store, id);
+    assert_eq!((t.status, t.stop_time, t.modified), (Status::Open, None, 600));
+}
+
+#[test]
+fn today_top_placement() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-09");
+    let a = new(&store, "a");
+    let b = new(&store, "b");
+    store.apply_placement(a, &placement(When::Today, today), 10).unwrap();
+    store.apply_placement(b, &placement(When::Evening, today), 20).unwrap();
+    let (ta, tb) = (get(&store, a), get(&store, b));
+    assert_eq!((ta.start, ta.start_date, ta.evening), (Start::Anytime, Some(today), false));
+    assert_eq!((tb.start, tb.start_date, tb.evening), (Start::Anytime, Some(today), true));
+    assert!(tb.today_index < ta.today_index, "later placement goes on top");
+    store.apply_placement(a, &placement(When::Someday, today), 30).unwrap();
+    let ta = get(&store, a);
+    assert_eq!((ta.start, ta.start_date, ta.evening), (Start::Later, None, false));
+}
+
+#[test]
+fn reorder_assigns_spaced_indexes() {
+    let store = Store::in_memory().unwrap();
+    let ids: Vec<i64> = ["a", "b", "c"].iter().map(|t| new(&store, t)).collect();
+    store.reorder(&[ids[2], ids[0], ids[1]], OrderField::Index).unwrap();
+    assert_eq!(get(&store, ids[2]).index, 0);
+    assert_eq!(get(&store, ids[0]).index, 10);
+    assert_eq!(get(&store, ids[1]).index, 20);
+    store.reorder(&[ids[1], ids[0]], OrderField::TodayIndex).unwrap();
+    assert_eq!((get(&store, ids[1]).today_index, get(&store, ids[0]).today_index), (0, 10));
+}
+
+#[test]
+fn promote_due_moves_later_to_today_top() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-09");
+    let existing = new(&store, "already today");
+    store.apply_placement(existing, &placement(When::Today, today), 1).unwrap();
+    let due_late = new(&store, "due today");
+    store.apply_placement(due_late, &placement(When::Date(d("2026-10-10")), d("2026-10-01")), 1).unwrap();
+    let due_early = new(&store, "overdue");
+    store.apply_placement(due_early, &placement(When::Date(d("2026-10-05")), d("2026-10-01")), 1).unwrap();
+    let future = new(&store, "future");
+    store.apply_placement(future, &placement(When::Date(d("2026-10-20")), today), 1).unwrap();
+
+    assert_eq!(store.promote_due(d("2026-10-10"), 50).unwrap(), 2);
+    let (e, l, x, f) = (get(&store, existing), get(&store, due_late), get(&store, due_early), get(&store, future));
+    assert_eq!((l.start, x.start, f.start), (Start::Anytime, Start::Anytime, Start::Later));
+    assert_eq!(l.start_date, Some(d("2026-10-10")), "date is kept");
+    assert!(x.today_index < l.today_index && l.today_index < e.today_index);
+    assert_eq!(store.promote_due(d("2026-10-10"), 60).unwrap(), 0);
+}
+
+#[test]
+fn empty_trash_deletes_only_trashed() {
+    let store = Store::in_memory().unwrap();
+    let keep = new(&store, "keep");
+    let gone = new(&store, "gone");
+    store.set_trashed(gone, true, 5).unwrap();
+    assert!(get(&store, gone).trashed);
+    assert_eq!(store.empty_trash().unwrap(), 1);
+    let ids: Vec<i64> = store.all_tasks().unwrap().iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![keep]);
+}
+
+#[test]
+fn settings_round_trip() {
+    let store = Store::in_memory().unwrap();
+    assert_eq!(store.get_setting("manual_log_time").unwrap(), None);
+    store.set_setting("manual_log_time", "123").unwrap();
+    store.set_setting("manual_log_time", "456").unwrap();
+    assert_eq!(store.get_setting("manual_log_time").unwrap(), Some("456".to_string()));
+}
+
+#[test]
+fn refuses_newer_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    drop(Store::open(&path).unwrap());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let err = Store::open(&path).err().expect("must refuse").to_string();
+    assert!(err.contains("newer omagtd"), "{err}");
+}
+
+#[test]
+fn file_store_persists_between_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let id = new(&Store::open(&path).unwrap(), "persist me");
+    assert_eq!(get(&Store::open(&path).unwrap(), id).title, "persist me");
+}
