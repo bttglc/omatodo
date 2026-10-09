@@ -13,6 +13,7 @@ use crate::domain::parse::parse_when;
 use crate::domain::rules::{is_today, list_tasks, log_cutoff, open_count, Ctx};
 use crate::domain::sections::SectionKey;
 use crate::domain::task::{ListId, Start, Status, Task};
+use crate::domain::world::World;
 use crate::domain::when::{placement, When};
 use crate::keymap::{action_for, Action};
 use crate::store::{NewTask, OrderField, Store};
@@ -87,7 +88,7 @@ pub struct App {
     mode: Mode,
     status: Option<String>,
     quit: bool,
-    tasks: Vec<Task>,
+    world: World,
     ctx: Ctx,
     offset: FixedOffset,
     view: View,
@@ -110,7 +111,7 @@ impl App {
             mode: Mode::Normal,
             status: None,
             quit: false,
-            tasks: Vec::new(),
+            world: World::default(),
             ctx: Ctx { today: now.date_naive(), now: now.timestamp(), log_cutoff: i64::MIN },
             offset: *now.offset(),
             view: View::default(),
@@ -182,7 +183,11 @@ impl App {
     }
 
     pub fn tasks(&self) -> &[Task] {
-        &self.tasks
+        &self.world.tasks
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     pub fn theme(&self) -> &Theme {
@@ -226,14 +231,14 @@ impl App {
 
     /// Open to-dos per list, for the sidebar badges.
     pub fn counts(&self) -> Vec<(ListId, usize)> {
-        ListId::ALL.iter().map(|l| (*l, open_count(&self.tasks, *l, &self.ctx))).collect()
+        ListId::ALL.iter().map(|l| (*l, open_count(&self.world, *l, &self.ctx))).collect()
     }
 
     fn reload(&mut self, now: DateTime<Local>) -> Result<()> {
         let previous = self.select_id.take().or_else(|| self.selected_task().map(|t| t.id));
         let today = now.date_naive();
         self.store.promote_due(today, now.timestamp())?;
-        self.tasks = self.store.all_tasks()?;
+        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?);
 
         let manual: Option<i64> = self.store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
         let midnight = today
@@ -243,7 +248,7 @@ impl App {
         let cutoff = log_cutoff(self.config.logbook, now.timestamp(), midnight, manual).max(manual.unwrap_or(i64::MIN));
         self.ctx = Ctx { today, now: now.timestamp(), log_cutoff: cutoff };
         self.offset = *now.offset();
-        self.view = View::build(self.list, &self.tasks, &self.ctx, self.offset, &self.filter);
+        self.view = View::build(self.list, &self.world, &self.ctx, self.offset, &self.filter);
 
         let found = previous.and_then(|id| {
             self.view
@@ -428,7 +433,7 @@ impl App {
             self.list = list;
             self.cursor = 0;
             self.filter.clear();
-            self.view = View::build(list, &self.tasks, &self.ctx, self.offset, &self.filter);
+            self.view = View::build(list, &self.world, &self.ctx, self.offset, &self.filter);
         }
     }
 
@@ -455,7 +460,7 @@ impl App {
 
     fn apply_when(&mut self, id: i64, when: When, now: DateTime<Local>) -> Result<()> {
         let mut place = placement(when, self.ctx.today);
-        if let Some(task) = self.tasks.iter().find(|t| t.id == id)
+        if let Some(task) = self.world.task(id)
             && is_today(task, &self.ctx)
             && place.start == Start::Anytime
             && place.start_date.is_some()
@@ -468,7 +473,7 @@ impl App {
 
     /// Tasks that share a manual order with `like` in the current list, in display order.
     fn order_group(&self, like: &Task) -> Vec<i64> {
-        list_tasks(&self.tasks, self.list, &self.ctx)
+        list_tasks(&self.world, self.list, &self.ctx)
             .into_iter()
             .filter(|t| match self.list {
                 ListId::Today => t.evening == like.evening,
@@ -539,8 +544,8 @@ impl App {
         })?;
 
         // Position it next to the selection within its ordering group.
-        self.tasks = self.store.all_tasks()?;
-        let created = self.tasks.iter().find(|t| t.id == id).cloned().expect("just inserted");
+        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?);
+        let created = self.world.task(id).cloned().expect("just inserted");
         let mut ids: Vec<i64> = self.order_group(&created).into_iter().filter(|&i| i != id).collect();
         let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
         let at = match (anchor, above) {

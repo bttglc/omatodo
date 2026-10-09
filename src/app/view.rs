@@ -5,6 +5,7 @@ use chrono::FixedOffset;
 use crate::domain::rules::{list_tasks, Ctx};
 use crate::domain::sections::{logbook_sections, today_sections, upcoming_sections, Section, SectionKey};
 use crate::domain::task::{ListId, Task};
+use crate::domain::world::World;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
@@ -21,8 +22,8 @@ pub struct View {
 }
 
 impl View {
-    pub fn build(list: ListId, tasks: &[Task], ctx: &Ctx, offset: FixedOffset, filter: &str) -> View {
-        let members: Vec<Task> = list_tasks(tasks, list, ctx).into_iter().filter(|t| matches(t, filter)).collect();
+    pub fn build(list: ListId, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str) -> View {
+        let members: Vec<Task> = list_tasks(world, list, ctx).into_iter().filter(|t| matches(t, filter)).collect();
         let sections = match list {
             ListId::Today => today_sections(members, ctx),
             ListId::Upcoming => upcoming_sections(members, ctx.today),
