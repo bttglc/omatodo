@@ -100,7 +100,8 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
             let title = app.tasks().iter().find(|t| t.id == *id).map_or("", |t| t.title.as_str());
             overlay::notes(frame, main, app.theme(), title, editor);
         }
-        Mode::Move(picker, _) => overlay::picker(frame, main, app.theme(), picker),
+        Mode::Move(picker, _) | Mode::TagPick(picker) => overlay::picker(frame, main, app.theme(), picker),
+        Mode::Checklist(state) => overlay::checklist(frame, main, app, state),
         _ => {}
     }
 }
@@ -125,10 +126,11 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
     let mut spans = vec![Span::raw(" ")];
     let mut cursor: Option<usize> = None;
     match app.mode() {
-        Mode::When(editor, _) => {
-            spans.push(label("When › "));
+        Mode::When(editor, _) | Mode::Deadline(editor, _) => {
+            let name = if matches!(app.mode(), Mode::When(..)) { "When › " } else { "Deadline › " };
+            spans.push(label(name));
             let shown = text::tail(editor.before_cursor(), width / 2);
-            cursor = Some(1 + text::width("When › ") + text::width(shown));
+            cursor = Some(1 + text::width(name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
             if !editor.text().trim().is_empty() {
                 match parse_when(editor.text(), app.ctx().today) {
@@ -157,6 +159,8 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Help => ("HELP", "any key closes"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
+                Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
+                Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
                 _ => ("", "n new · x done · t today · e evening · w when · ? help"),
             };
             if !name.is_empty() {
@@ -169,7 +173,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             }
         }
     }
-    if let (Mode::When(..), Some(message)) = (app.mode(), app.status()) {
+    if let (Mode::When(..) | Mode::Deadline(..), Some(message)) = (app.mode(), app.status()) {
         spans.push(Span::styled(format!("   {message}"), Style::new().fg(theme.red)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);

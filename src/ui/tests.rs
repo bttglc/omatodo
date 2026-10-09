@@ -201,3 +201,15 @@ fn move_picker_overlay() {
         assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
     }
 }
+
+#[test]
+fn renders_tags_deadline_checklist_meta() {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    keys(&mut app, "4nTaxes\nTmoney\n!today\ncnForms\nReceipts\n\n");
+    keys(&mut app, "kx");
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), now());
+    let screen = render(&app, 100, 14);
+    for expected in ["Taxes", "#money", "1/2", "today"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+}

@@ -31,8 +31,13 @@ fn selectable_header(key: &SectionKey) -> bool {
 }
 
 impl View {
-    pub fn build(place: Place, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str) -> View {
-        let keep = |tasks: Vec<Task>| -> Vec<Task> { tasks.into_iter().filter(|t| matches(t, filter)).collect() };
+    pub fn build(place: Place, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str, tag: Option<i64>) -> View {
+        let keep = |tasks: Vec<Task>| -> Vec<Task> {
+            tasks
+                .into_iter()
+                .filter(|t| matches(t, filter) && tag.is_none_or(|tag| world.has_tag(t, tag)))
+                .collect()
+        };
         let filtered = |sections: Vec<Section>| -> Vec<Section> {
             sections.into_iter().map(|s| Section { tasks: keep(s.tasks), ..s }).collect()
         };
@@ -64,7 +69,7 @@ impl View {
             Row::Empty(_) => false,
         };
         if !rows.iter().any(is_selectable) {
-            let message = if filter.is_empty() { empty_message(place) } else { "No matches" };
+            let message = if filter.is_empty() && tag.is_none() { empty_message(place) } else { "No matches" };
             rows.push(Row::Empty(message.to_string()));
         }
         let selectable = rows.iter().enumerate().filter(|(_, r)| is_selectable(r)).map(|(i, _)| i).collect();

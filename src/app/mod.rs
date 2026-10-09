@@ -57,6 +57,7 @@ pub enum PromptKind {
     NewArea,
     NewHeading { project: i64 },
     RenameArea(i64),
+    Tags(i64),
 }
 
 impl PromptKind {
@@ -66,6 +67,7 @@ impl PromptKind {
             PromptKind::NewArea => "New area",
             PromptKind::NewHeading { .. } => "New heading",
             PromptKind::RenameArea(_) => "Rename area",
+            PromptKind::Tags(_) => "Tags (comma-separated)",
         }
     }
 }
@@ -80,8 +82,19 @@ pub enum Mode {
     Filter(LineEditor),
     Prompt(PromptKind, LineEditor),
     Move(Picker, i64),
+    TagPick(Picker),
+    Checklist(ChecklistState),
     Confirm(ConfirmKind),
     Help,
+}
+
+/// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
+/// edited (`None` = a new item appended at the end).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChecklistState {
+    pub task: i64,
+    pub cursor: usize,
+    pub edit: Option<(LineEditor, Option<i64>)>,
 }
 
 /// What a mouse click landed on, as resolved by the UI's hit map.
@@ -119,6 +132,7 @@ pub struct App {
     cursor: usize,
     sidebar: Vec<SidebarEntry>,
     filter: String,
+    tag_filter: Option<i64>,
     mode: Mode,
     status: Option<String>,
     quit: bool,
@@ -144,6 +158,7 @@ impl App {
             cursor: 0,
             sidebar: Vec::new(),
             filter: String::new(),
+            tag_filter: None,
             mode: Mode::Normal,
             status: None,
             quit: false,
@@ -217,6 +232,10 @@ impl App {
 
     pub fn filter(&self) -> &str {
         &self.filter
+    }
+
+    pub fn tag_filter(&self) -> Option<i64> {
+        self.tag_filter
     }
 
     pub fn view(&self) -> &View {
@@ -308,7 +327,7 @@ impl App {
         let previous = self.select_id.take().or_else(|| self.selected_task().map(|t| t.id));
         let today = now.date_naive();
         self.store.promote_due(today, now.timestamp())?;
-        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?);
+        self.reload_world()?;
 
         let manual: Option<i64> = self.store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
         let midnight = today
@@ -326,7 +345,7 @@ impl App {
         }
         let history = std::mem::take(&mut self.history);
         self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
-        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter);
+        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
 
         let found = previous.and_then(|id| {
             self.view
@@ -377,7 +396,8 @@ impl App {
         self.place = place;
         self.cursor = 0;
         self.filter.clear();
-        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter);
+        self.tag_filter = None;
+        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
     }
 
     fn go_back(&mut self) {
@@ -505,6 +525,19 @@ impl App {
                 EditOutcome::Cancel => Ok(()),
                 EditOutcome::Submit(text) => self.submit_prompt(kind, text.trim(), now),
             },
+            Mode::TagPick(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::TagPick(picker),
+                    PickOutcome::Cancel => {}
+                    PickOutcome::Chosen(PickValue::Tag(tag)) => {
+                        self.tag_filter = tag;
+                        self.cursor = 0;
+                    }
+                    PickOutcome::Chosen(_) => {}
+                }
+                Ok(())
+            }
+            Mode::Checklist(state) => self.on_checklist_key(state, key),
             Mode::Move(mut picker, id) => match picker.handle(key) {
                 PickOutcome::Continue => {
                     self.mode = Mode::Move(picker, id);
@@ -586,7 +619,19 @@ impl App {
             Action::Back => self.go_back(),
             Action::Up | Action::Down | Action::Top | Action::Bottom => self.move_cursor(action),
             Action::Filter => self.mode = Mode::Filter(LineEditor::new(&self.filter)),
-            Action::ClearFilter => self.filter.clear(),
+            Action::ClearFilter => {
+                self.filter.clear();
+                self.tag_filter = None;
+            }
+            Action::TagFilter => {
+                let mut items = vec![PickItem { label: "All to-dos".to_string(), hint: String::new(), value: PickValue::Tag(None) }];
+                items.extend(self.world.tags.iter().map(|t| PickItem {
+                    label: format!("#{}", t.title),
+                    hint: String::new(),
+                    value: PickValue::Tag(Some(t.id)),
+                }));
+                self.mode = Mode::TagPick(Picker::new("Filter by tag", items));
+            }
             Action::Open => self.open_selected(now)?,
             Action::NewBelow | Action::NewAbove => {
                 if matches!(self.place, Place::List(ListId::Logbook | ListId::Trash)) {
@@ -684,6 +729,13 @@ impl App {
             Action::When(_) if task.trashed => self.status = Some("Restore it first (r)".to_string()),
             Action::When(when) => self.apply_when(task.id, when, now)?,
             Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), task.id),
+            Action::EditTags if !heading => {
+                let current: Vec<String> = self.world.tags_of(task.id).iter().map(|t| t.title.clone()).collect();
+                self.mode = Mode::Prompt(PromptKind::Tags(task.id), LineEditor::new(&current.join(", ")));
+            }
+            Action::Checklist if task.kind == Kind::Todo => {
+                self.mode = Mode::Checklist(ChecklistState { task: task.id, cursor: 0, edit: None });
+            }
             Action::Deadline => {
                 let current = task.deadline.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
                 self.mode = Mode::Deadline(LineEditor::new(&current), task.id);
@@ -742,6 +794,10 @@ impl App {
     }
 
     fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
+        if let PromptKind::Tags(task) = kind {
+            let names: Vec<String> = text.split(',').map(|n| n.trim().to_string()).collect();
+            return self.store.set_task_tags(task, &names);
+        }
         if text.is_empty() {
             return Ok(());
         }
@@ -781,12 +837,77 @@ impl App {
                 })?;
             }
             PromptKind::RenameArea(id) => self.store.rename_area(id, text)?,
+            PromptKind::Tags(_) => unreachable!("tags are submitted before the empty check"),
         }
         Ok(())
     }
 
+    fn on_checklist_key(&mut self, mut state: ChecklistState, key: KeyEvent) -> Result<()> {
+        let items: Vec<i64> = self.world.checklist(state.task).iter().map(|i| i.id).collect();
+        if let Some((mut editor, item)) = state.edit.take() {
+            match editor.handle(key) {
+                EditOutcome::Continue => state.edit = Some((editor, item)),
+                EditOutcome::Cancel => {}
+                EditOutcome::Submit(text) => {
+                    let text = text.trim();
+                    match (item, text.is_empty()) {
+                        (_, true) => {}
+                        (Some(id), false) => self.store.rename_checklist_item(id, text)?,
+                        (None, false) => {
+                            self.store.add_checklist_item(state.task, text)?;
+                            state.cursor = items.len();
+                            // Keep going: Enter on an empty line ends entry.
+                            state.edit = Some((LineEditor::new(""), None));
+                        }
+                    }
+                }
+            }
+            self.mode = Mode::Checklist(state);
+            return Ok(());
+        }
+        let selected = items.get(state.cursor).copied();
+        let last = items.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
+            KeyCode::Char('j') | KeyCode::Down => state.cursor = (state.cursor + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => state.cursor = state.cursor.saturating_sub(1),
+            KeyCode::Char('n' | 'o') => state.edit = Some((LineEditor::new(""), None)),
+            KeyCode::Char('x' | ' ') => {
+                if let Some(id) = selected {
+                    let done = self.world.checklist(state.task).iter().any(|i| i.id == id && i.done);
+                    self.store.set_checklist_done(id, !done)?;
+                }
+            }
+            KeyCode::Char('i') | KeyCode::Enter => {
+                if let Some(item) = self.world.checklist(state.task).into_iter().find(|i| Some(i.id) == selected) {
+                    state.edit = Some((LineEditor::new(&item.title), Some(item.id)));
+                }
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if let Some(id) = selected {
+                    self.store.delete_checklist_item(id)?;
+                    state.cursor = state.cursor.min(items.len().saturating_sub(2));
+                }
+            }
+            KeyCode::Char(c @ ('J' | 'K')) => {
+                let other = if c == 'K' { state.cursor.checked_sub(1) } else { Some(state.cursor + 1).filter(|&p| p < items.len()) };
+                if let Some(other) = other {
+                    let mut ids = items.clone();
+                    ids.swap(state.cursor, other);
+                    self.store.reorder_checklist(&ids)?;
+                    state.cursor = other;
+                }
+            }
+            _ => {}
+        }
+        self.mode = Mode::Checklist(state);
+        Ok(())
+    }
+
     fn reload_world(&mut self) -> Result<()> {
-        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?);
+        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?)
+            .with_tags(self.store.all_tags()?, self.store.task_tag_links()?)
+            .with_checklists(self.store.all_checklist_items()?);
         Ok(())
     }
 

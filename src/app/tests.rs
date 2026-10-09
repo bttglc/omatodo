@@ -527,3 +527,79 @@ fn when_action_out_of_today_suppresses_deadline() {
     keys(&mut app, "2", at(11, 9));
     assert_eq!(task_titles(&app), ["Renew passport"], "a new deadline is honored again");
 }
+
+fn tag_names(app: &App, title: &str) -> Vec<String> {
+    let id = find(app, title).id;
+    app.world().tags_of(id).iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn tag_editor_sets_tags() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nTerrand, home\n", now);
+    assert_eq!(tag_names(&app, "Buy milk"), ["errand", "home"]);
+    keys(&mut app, "T", now);
+    assert!(matches!(app.mode(), Mode::Prompt(PromptKind::Tags(_), e) if e.text() == "errand, home"), "prefilled");
+    for _ in 0..6 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "\n", now);
+    assert_eq!(tag_names(&app, "Buy milk"), ["errand"]);
+}
+
+#[test]
+fn tag_filter_includes_inherited() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PReport\nnDraft\n", now);
+    key(&mut app, KeyCode::Backspace, now);
+    keys(&mut app, "4", now);
+    select_header(&mut app, "Report", now);
+    keys(&mut app, "Twork\n", now);
+    keys(&mut app, "1nStray\na4", now);
+    keys(&mut app, "#work", now);
+    assert!(matches!(app.mode(), Mode::TagPick(_)));
+    key(&mut app, KeyCode::Enter, now);
+    assert_eq!(task_titles(&app), ["Draft"], "Draft inherits the project's tag; Stray has none");
+    keys(&mut app, "\x1b", now);
+    assert_eq!(task_titles(&app).len(), 2, "Esc clears the tag filter");
+}
+
+#[test]
+fn checklist_overlay_toggle_add_delete() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPack\nc", now);
+    assert!(matches!(app.mode(), Mode::Checklist(_)));
+    keys(&mut app, "nSocks\nShirts\nHat\n\n", now);
+    let items = |app: &App| -> Vec<(String, bool)> {
+        let id = find(app, "Pack").id;
+        app.world().checklist(id).iter().map(|i| (i.title.clone(), i.done)).collect()
+    };
+    assert_eq!(items(&app), [("Socks".into(), false), ("Shirts".into(), false), ("Hat".into(), false)]);
+    keys(&mut app, "kx", now);
+    keys(&mut app, "jd", now);
+    assert_eq!(items(&app), [("Socks".into(), false), ("Shirts".into(), true)]);
+    keys(&mut app, "K", now);
+    assert_eq!(items(&app)[0].0, "Shirts", "K moves the item up");
+    keys(&mut app, "\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+}
+
+#[test]
+fn deadline_prompt_sets_and_clears() {
+    let now = at(10, 10); // Saturday
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nTaxes\n!fri\n", now);
+    assert_eq!(find(&app, "Taxes").deadline, Some(crate::domain::day::from_text("2026-10-16").unwrap()));
+    keys(&mut app, "!someday\n", now);
+    assert!(matches!(app.mode(), Mode::Deadline(..)), "a deadline needs a date");
+    key(&mut app, KeyCode::Esc, now);
+    keys(&mut app, "!", now);
+    for _ in 0..10 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "\n", now);
+    assert_eq!(find(&app, "Taxes").deadline, None);
+}

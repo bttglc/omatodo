@@ -66,3 +66,17 @@ pub fn progress(icons: Icons, done: usize, total: usize) -> &'static str {
         (Icons::Ascii, _, _) => "(~)",
     }
 }
+
+pub fn flag(icons: Icons) -> &'static str {
+    match icons {
+        Icons::Nerd => "\u{f024}",
+        Icons::Ascii => "!",
+    }
+}
+
+pub fn checklist(icons: Icons) -> &'static str {
+    match icons {
+        Icons::Nerd => "\u{f0ae}",
+        Icons::Ascii => "=",
+    }
+}

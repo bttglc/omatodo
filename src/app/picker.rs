@@ -12,6 +12,8 @@ pub enum PickValue {
     Destination(Destination),
     /// Go to a place, optionally selecting a task there.
     Goto(Place, Option<i64>),
+    /// Filter by a tag (`None` clears the filter).
+    Tag(Option<i64>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

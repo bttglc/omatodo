@@ -60,6 +60,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     {
         title.push(Span::styled(format!("  {area_name}"), Style::new().fg(theme.dim)));
     }
+    if let Some(tag) = app.tag_filter().and_then(|t| app.world().tag(t)) {
+        title.push(Span::styled(format!("  #{}", tag.title), Style::new().fg(theme.accent)));
+    }
     if !app.filter().is_empty() {
         title.push(Span::styled(format!("  /{}", app.filter()), Style::new().fg(theme.accent)));
     }
@@ -269,11 +272,12 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         used += text::width(glyph) + 1;
     }
 
-    let meta = meta_text(app, task, key);
+    let meta = meta_spans(app, task, key);
+    let meta_width: usize = meta.iter().map(|s| text::width(&s.content)).sum();
     let notes = if task.notes.is_empty() || is_project { "" } else { icons::notes(icon_set) };
     let reserved = used
         + if notes.is_empty() { 0 } else { text::width(notes) + 1 }
-        + if meta.is_empty() { 0 } else { text::width(&meta) + 2 };
+        + if meta.is_empty() { 0 } else { meta_width + 2 };
     let title = text::fit(&task.title, width.saturating_sub(reserved));
     let mut title_style = Style::new().fg(if done { theme.dim } else { theme.fg });
     if is_project && !done {
@@ -290,11 +294,57 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         used += text::width(notes) + 1;
     }
     if !meta.is_empty() {
-        let gap = width.saturating_sub(used + text::width(&meta));
+        let gap = width.saturating_sub(used + meta_width);
         spans.push(Span::raw(" ".repeat(gap.max(1))));
-        spans.push(Span::styled(meta, Style::new().fg(theme.dim)));
+        spans.extend(meta);
     }
     Line::from(spans)
+}
+
+/// "today", "tomorrow", "3 days left", "2 days ago".
+pub fn relative_day(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    match (day - today).num_days() {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        -1 => "yesterday".to_string(),
+        n if n > 1 => format!("{n} days left"),
+        n => format!("{} days ago", -n),
+    }
+}
+
+/// Right-aligned details, each in its own color: tags, checklist progress, deadline, then
+/// where the task lives and the date its section doesn't show.
+fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
+    let theme = app.theme();
+    let icon_set = app.config().icons;
+    let world = app.world();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut push = |text: String, style: Style| {
+        if text.is_empty() {
+            return;
+        }
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(Span::styled(text, style));
+    };
+    let dim = Style::new().fg(theme.dim);
+    let tags: Vec<String> = world.tags_of(task.id).iter().map(|t| format!("#{}", t.title)).collect();
+    push(tags.join(" "), dim);
+    let checklist = world.checklist(task.id);
+    if !checklist.is_empty() {
+        let done = checklist.iter().filter(|i| i.done).count();
+        push(format!("{} {done}/{}", icons::checklist(icon_set), checklist.len()), dim);
+    }
+    if let Some(deadline) = task.deadline
+        && task.status == Status::Open
+    {
+        let due = deadline <= app.ctx().today;
+        let style = if due { Style::new().fg(theme.red) } else { dim };
+        push(format!("{} {}", icons::flag(icon_set), relative_day(deadline, app.ctx().today)), style);
+    }
+    push(meta_text(app, task, key), dim);
+    spans
 }
 
 /// Right-aligned detail: where the task lives (in flat lists), and the date the section doesn't show.

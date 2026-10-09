@@ -10,6 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{selection_style, text};
 use crate::app::editor::TextArea;
 use crate::app::picker::Picker;
+use crate::app::{App, ChecklistState};
+use crate::domain::task::Status;
 use crate::theme::Theme;
 
 const HELP: &[(&str, &[(&str, &str)])] = &[
@@ -19,6 +21,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("h l  Tab", "Sidebar / list"),
         ("1 … 7", "Inbox … Trash"),
         ("/  Esc", "Filter / clear filter"),
+        ("#", "Filter by tag"),
     ]),
     ("When", &[
         ("t", "Today"),
@@ -40,6 +43,9 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("d  Del", "Move to Trash"),
         ("r", "Restore from Trash"),
         ("m", "Move to area/project/heading"),
+        ("T", "Tags"),
+        ("c", "Checklist"),
+        ("!", "Deadline"),
     ]),
     ("Projects", &[
         ("P", "New project"),
@@ -176,5 +182,72 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
         ]);
         let style = if i == picker.selected { selection_style(theme) } else { Style::new() };
         frame.render_widget(Paragraph::new(line).style(style), Rect::new(inner.x, inner.y + 1 + row as u16, inner.width, 1));
+    }
+}
+
+pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistState) {
+    let theme = app.theme();
+    let icon_set = app.config().icons;
+    let items = app.world().checklist(state.task);
+    let title = app.world().task(state.task).map_or(String::new(), |t| t.title.clone());
+    let rows = items.len() + usize::from(matches!(state.edit, Some((_, None)))) ;
+    let rect = centered(area, 60.min(area.width), (rows as u16 + 2).clamp(5, 24));
+    frame.render_widget(Clear, rect);
+    let block = frame_block(theme, format!(" Checklist · {} ", text::fit(&title, 40)))
+        .title_bottom(Span::styled(" n add · x check · i edit · d delete · Esc close ", Style::new().fg(theme.dim)));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    if inner.height == 0 || inner.width < 6 {
+        return;
+    }
+    if items.is_empty() && state.edit.is_none() {
+        frame.render_widget(
+            Paragraph::new(Line::styled(" No items yet — press n to add one", Style::new().fg(theme.dim))),
+            Rect::new(inner.x, inner.y, inner.width, 1),
+        );
+        return;
+    }
+    let mut y = inner.y;
+    let editing = state.edit.as_ref();
+    for (i, item) in items.iter().enumerate() {
+        if y >= inner.bottom() {
+            break;
+        }
+        let status = if item.done { Status::Completed } else { Status::Open };
+        let glyph = super::icons::checkbox(icon_set, status);
+        let prefix = 1 + text::width(glyph) + 1;
+        let (body, cursor) = match editing {
+            Some((editor, Some(id))) if *id == item.id => {
+                (editor.text().to_string(), Some(prefix + text::width(editor.before_cursor())))
+            }
+            _ => (item.title.clone(), None),
+        };
+        let style = if item.done { Style::new().fg(theme.dim) } else { Style::new().fg(theme.fg) };
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(glyph, Style::new().fg(if item.done { theme.accent } else { theme.fg })),
+            Span::raw(" "),
+            Span::styled(text::fit(&body, inner.width as usize - prefix), style),
+        ]);
+        let row_style = if i == state.cursor && editing.is_none() { selection_style(theme) } else { Style::new() };
+        frame.render_widget(Paragraph::new(line).style(row_style), Rect::new(inner.x, y, inner.width, 1));
+        if let Some(col) = cursor {
+            frame.set_cursor_position((inner.x + (col as u16).min(inner.width - 1), y));
+        }
+        y += 1;
+    }
+    if let Some((editor, None)) = editing
+        && y < inner.bottom()
+    {
+        let glyph = super::icons::checkbox(icon_set, Status::Open);
+        let prefix = 1 + text::width(glyph) + 1;
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(glyph, Style::new().fg(theme.accent)),
+            Span::raw(" "),
+            Span::styled(editor.text().to_string(), Style::new().fg(theme.bright)),
+        ]);
+        frame.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+        frame.set_cursor_position((inner.x + ((prefix + text::width(editor.before_cursor())) as u16).min(inner.width - 1), y));
     }
 }
