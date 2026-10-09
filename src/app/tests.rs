@@ -1,9 +1,11 @@
 use super::*;
 use crate::config::Config;
 use crate::domain::rules::LogbookMode;
-use crate::domain::task::{ListId, Status};
+use crate::domain::sidebar::Place;
+use crate::domain::task::{Kind, ListId, Status};
 use crate::store::Store;
 use crate::theme::Theme;
+use crate::domain::task::{Start, Task};
 use chrono::{Duration, Local, TimeZone};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -57,7 +59,7 @@ fn create_in_today_then_complete_daily_stays_until_midnight() {
     let now = at(9, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "2nPay rent\n", now);
-    assert_eq!(app.list(), ListId::Today);
+    assert_eq!(app.place(), Place::List(ListId::Today));
     assert_eq!(task_titles(&app), ["Pay rent"]);
     assert_eq!(app.selected_task().unwrap().title, "Pay rent");
     keys(&mut app, "x", now);
@@ -253,12 +255,12 @@ fn edit_title_and_notes() {
 fn sidebar_navigation_switches_lists() {
     let now = at(9, 10);
     let mut app = app_with(LogbookMode::Daily, now);
-    assert_eq!(app.list(), ListId::Today, "opens on Today");
+    assert_eq!(app.place(), Place::List(ListId::Today), "opens on Today");
     keys(&mut app, "hj", now);
     assert_eq!(app.focus(), Focus::Sidebar);
-    assert_eq!(app.list(), ListId::Upcoming);
+    assert_eq!(app.place(), Place::List(ListId::Upcoming));
     keys(&mut app, "kkk", now);
-    assert_eq!(app.list(), ListId::Inbox);
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
     keys(&mut app, "l", now);
     assert_eq!(app.focus(), Focus::List);
     keys(&mut app, "?", now);
@@ -292,8 +294,8 @@ fn click_on_sidebar_switches_list() {
     let now = at(9, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "h", now);
-    click(&mut app, ClickTarget::List(ListId::Someday), now);
-    assert_eq!(app.list(), ListId::Someday);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Someday)), now);
+    assert_eq!(app.place(), Place::List(ListId::Someday));
     assert_eq!(app.focus(), Focus::List);
 }
 
@@ -347,7 +349,7 @@ fn scroll_moves_selection_or_list() {
     app.handle(AppEvent::Scroll { sidebar: false, down: true }, now);
     assert_eq!(app.selected_task().unwrap().title, "B");
     app.handle(AppEvent::Scroll { sidebar: true, down: true }, now);
-    assert_eq!(app.list(), ListId::Today);
+    assert_eq!(app.place(), Place::List(ListId::Today));
     assert_eq!(app.focus(), Focus::List, "scrolling the sidebar keeps list focus");
 }
 
@@ -356,11 +358,152 @@ fn click_closes_help_and_is_ignored_while_editing() {
     let now = at(9, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "1nA\n?", now);
-    click(&mut app, ClickTarget::List(ListId::Trash), now);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
     assert!(matches!(app.mode(), Mode::Normal));
-    assert_eq!(app.list(), ListId::Inbox, "the click only closed help");
+    assert_eq!(app.place(), Place::List(ListId::Inbox), "the click only closed help");
     keys(&mut app, "i", now);
-    click(&mut app, ClickTarget::List(ListId::Trash), now);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
     assert!(matches!(app.mode(), Mode::EditTitle(..)));
-    assert_eq!(app.list(), ListId::Inbox);
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
+}
+
+
+fn find_kind(app: &App, title: &str, kind: Kind) -> Task {
+    app.tasks().iter().find(|t| t.title == title && t.kind == kind).cloned().unwrap()
+}
+
+thread_local! {
+    static CLICK_CLOCK: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// Single-clicks a header; successive calls are seconds apart so they never form a double-click.
+fn select_header(app: &mut App, title: &str, now: DateTime<Local>) {
+    let row = app.view().rows.iter().position(|r| matches!(r, Row::Header(t, _) if t == title)).unwrap();
+    let tick = CLICK_CLOCK.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    app.handle(AppEvent::Click(ClickTarget::Row { row, checkbox: false }), now + Duration::seconds(tick));
+}
+
+#[test]
+fn enter_opens_project_and_backspace_returns() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n", now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project);
+    assert_eq!(app.place(), Place::Project(kitchen.id), "a new project opens");
+    key(&mut app, KeyCode::Backspace, now);
+    assert_eq!(app.place(), Place::List(ListId::Today));
+    keys(&mut app, "4", now);
+    assert_eq!(titles(&app), ["# Kitchen"], "an empty Anytime project still heads its section");
+    select_header(&mut app, "Kitchen", now);
+    key(&mut app, KeyCode::Enter, now);
+    assert_eq!(app.place(), Place::Project(kitchen.id));
+}
+
+#[test]
+fn new_project_in_area_opens_it() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\n", now);
+    let home = app.world().areas[0].id;
+    assert_eq!(app.place(), Place::Area(home));
+    keys(&mut app, "PGarden\n", now);
+    let garden = find_kind(&app, "Garden", Kind::Project);
+    assert_eq!(garden.area, Some(home));
+    assert_eq!(app.place(), Place::Project(garden.id));
+    keys(&mut app, "nWater plants\n", now);
+    let todo = find(&app, "Water plants");
+    assert_eq!((todo.project, todo.area, todo.start), (Some(garden.id), None, Start::Anytime));
+}
+
+#[test]
+fn new_todo_in_project_heading_section() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PTrip\nnBook flights\nHPacking\n", now);
+    let heading = find_kind(&app, "Packing", Kind::Heading);
+    assert_eq!(titles(&app), ["Book flights", "# Packing"]);
+    select_header(&mut app, "Packing", now);
+    keys(&mut app, "nPassport\n", now);
+    let passport = find(&app, "Passport");
+    assert_eq!((passport.heading, passport.project), (Some(heading.id), heading.project));
+    assert_eq!(titles(&app), ["Book flights", "# Packing", "Passport"]);
+}
+
+#[test]
+fn move_picker_filters_and_moves() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n", now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project);
+    keys(&mut app, "1nBuy paint\n", now);
+    keys(&mut app, "mkit", now);
+    assert!(matches!(app.mode(), Mode::Move(..)));
+    key(&mut app, KeyCode::Enter, now);
+    let paint = find(&app, "Buy paint");
+    assert_eq!((paint.project, paint.start), (Some(kitchen.id), Start::Anytime));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "left the Inbox");
+    assert!(app.status().unwrap().contains("Kitchen"));
+}
+
+#[test]
+fn complete_project_confirms_children() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Immediately, now);
+    keys(&mut app, "AWork\nPReport\nnDraft\nnReview\n", now);
+    let report = find_kind(&app, "Report", Kind::Project);
+    key(&mut app, KeyCode::Backspace, now);
+    let area = app.world().areas[0].id;
+    assert_eq!(app.place(), Place::Area(area));
+    assert_eq!(task_titles(&app), ["Report"]);
+    keys(&mut app, "x", now);
+    assert!(matches!(app.mode(), Mode::Confirm(_)));
+    assert!(app.status().unwrap().contains("2"));
+    keys(&mut app, "y", now);
+    for title in ["Report", "Draft", "Review"] {
+        assert_eq!(app.tasks().iter().find(|t| t.title == title).unwrap().status, Status::Completed, "{title}");
+    }
+    assert_eq!(find_kind(&app, "Report", Kind::Project).id, report.id);
+}
+
+#[test]
+fn sidebar_rename_and_delete_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nnFix tap\n", now);
+    let home = app.world().areas[0].id;
+    keys(&mut app, "h", now);
+    assert_eq!(app.focus(), Focus::Sidebar);
+    keys(&mut app, "i", now);
+    assert!(matches!(app.mode(), Mode::Prompt(..)));
+    keys(&mut app, "\x1b", now);
+    key(&mut app, KeyCode::Char('i'), now);
+    for _ in 0..4 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "House\n", now);
+    assert_eq!(app.world().area(home).unwrap().title, "House");
+    keys(&mut app, "dy", now);
+    assert!(app.world().areas.is_empty());
+    assert!(find(&app, "Fix tap").trashed);
+    assert_eq!(app.place(), Place::List(ListId::Today), "leaves the deleted area");
+}
+
+#[test]
+fn heading_rename_and_delete_keeps_todos() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PMove\nHBoxes\n", now);
+    select_header(&mut app, "Boxes", now);
+    keys(&mut app, "nTape\n", now);
+    select_header(&mut app, "Boxes", now);
+    keys(&mut app, "i!\n", now);
+    assert_eq!(titles(&app), ["# Boxes!", "Tape"]);
+    select_header(&mut app, "Boxes!", now);
+    keys(&mut app, "d", now);
+    assert_eq!(titles(&app), ["Tape"]);
+    assert_eq!(find(&app, "Tape").heading, None);
+    assert!(app.tasks().iter().all(|t| t.kind != Kind::Heading));
 }

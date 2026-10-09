@@ -46,3 +46,23 @@ pub fn notes(icons: Icons) -> &'static str {
         Icons::Ascii => "+",
     }
 }
+
+pub fn area(icons: Icons) -> &'static str {
+    match icons {
+        Icons::Nerd => "\u{f1b2}",
+        Icons::Ascii => "[&]",
+    }
+}
+
+/// Project progress: empty, partly done, or all done (drawn as a pie).
+pub fn progress(icons: Icons, done: usize, total: usize) -> &'static str {
+    let full = total > 0 && done >= total;
+    match (icons, done, full) {
+        (Icons::Nerd, _, true) => "\u{f058}",
+        (Icons::Nerd, 0, _) => "\u{f10c}",
+        (Icons::Nerd, _, _) => "\u{f042}",
+        (Icons::Ascii, _, true) => "(x)",
+        (Icons::Ascii, 0, _) => "( )",
+        (Icons::Ascii, _, _) => "(~)",
+    }
+}

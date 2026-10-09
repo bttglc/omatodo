@@ -226,6 +226,15 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes a heading; its to-dos stay in the project, outside any heading.
+    pub fn delete_heading(&self, id: i64, now: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE task SET heading_id = NULL, modified = ?2 WHERE heading_id = ?1", params![id, now])?;
+        tx.execute("DELETE FROM task WHERE id = ?1 AND kind = 2", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn all_areas(&self) -> Result<Vec<Area>> {
         let mut stmt = self.conn.prepare("SELECT id, title, idx FROM area ORDER BY idx, id")?;
         let areas = stmt

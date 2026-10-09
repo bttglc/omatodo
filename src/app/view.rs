@@ -1,9 +1,13 @@
-//! The rows of the list pane for the current list, filter and day.
+//! The rows of the list pane for the current place, filter and day.
 
 use chrono::FixedOffset;
 
 use crate::domain::rules::{list_tasks, Ctx};
-use crate::domain::sections::{logbook_sections, today_sections, upcoming_sections, Section, SectionKey};
+use crate::domain::sections::{
+    area_sections, grouped_sections, logbook_sections, project_sections, today_sections, upcoming_sections, Section,
+    SectionKey,
+};
+use crate::domain::sidebar::Place;
 use crate::domain::task::{ListId, Task};
 use crate::domain::world::World;
 
@@ -17,18 +21,34 @@ pub enum Row {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct View {
     pub rows: Vec<Row>,
-    /// Indices into `rows` the cursor may rest on: tasks, plus Upcoming day headers.
+    /// Indices into `rows` the cursor may rest on: tasks, plus headers that stand for something
+    /// (an Upcoming day, a project, an area, a heading).
     pub selectable: Vec<usize>,
 }
 
+fn selectable_header(key: &SectionKey) -> bool {
+    matches!(key, SectionKey::Day(_) | SectionKey::Project(_) | SectionKey::Area(_) | SectionKey::Heading(_))
+}
+
 impl View {
-    pub fn build(list: ListId, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str) -> View {
-        let members: Vec<Task> = list_tasks(world, list, ctx).into_iter().filter(|t| matches(t, filter)).collect();
-        let sections = match list {
-            ListId::Today => today_sections(members, ctx),
-            ListId::Upcoming => upcoming_sections(members, ctx.today),
-            ListId::Logbook => logbook_sections(members, ctx.today, offset),
-            _ => vec![Section::plain("", members)],
+    pub fn build(place: Place, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str) -> View {
+        let keep = |tasks: Vec<Task>| -> Vec<Task> { tasks.into_iter().filter(|t| matches(t, filter)).collect() };
+        let filtered = |sections: Vec<Section>| -> Vec<Section> {
+            sections.into_iter().map(|s| Section { tasks: keep(s.tasks), ..s }).collect()
+        };
+        let sections = match place {
+            Place::List(list) => {
+                let members = keep(list_tasks(world, list, ctx));
+                match list {
+                    ListId::Today => today_sections(members, ctx),
+                    ListId::Upcoming => upcoming_sections(members, ctx.today),
+                    ListId::Logbook => logbook_sections(members, ctx.today, offset),
+                    ListId::Anytime | ListId::Someday => grouped_sections(world, list, members, ctx),
+                    ListId::Inbox | ListId::Trash => vec![Section::plain("", members)],
+                }
+            }
+            Place::Project(id) => filtered(project_sections(world, id, ctx)),
+            Place::Area(id) => filtered(area_sections(world, id, ctx)),
         };
 
         let mut rows = Vec::new();
@@ -38,16 +58,16 @@ impl View {
             }
             rows.extend(section.tasks.into_iter().map(|t| Row::Task(t, section.key.clone())));
         }
-        if !rows.iter().any(|r| matches!(r, Row::Task(..) | Row::Header(_, SectionKey::Day(_)))) {
-            let message = if filter.is_empty() { empty_message(list) } else { "No matches" };
+        let is_selectable = |r: &Row| match r {
+            Row::Task(..) => true,
+            Row::Header(_, key) => selectable_header(key),
+            Row::Empty(_) => false,
+        };
+        if !rows.iter().any(is_selectable) {
+            let message = if filter.is_empty() { empty_message(place) } else { "No matches" };
             rows.push(Row::Empty(message.to_string()));
         }
-        let selectable = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| matches!(r, Row::Task(..) | Row::Header(_, SectionKey::Day(_))))
-            .map(|(i, _)| i)
-            .collect();
+        let selectable = rows.iter().enumerate().filter(|(_, r)| is_selectable(r)).map(|(i, _)| i).collect();
         View { rows, selectable }
     }
 }
@@ -60,14 +80,16 @@ fn matches(task: &Task, filter: &str) -> bool {
     task.title.to_lowercase().contains(&needle) || task.notes.to_lowercase().contains(&needle)
 }
 
-fn empty_message(list: ListId) -> &'static str {
-    match list {
-        ListId::Inbox => "Inbox is empty",
-        ListId::Today => "Nothing planned for today",
-        ListId::Upcoming => "Nothing scheduled",
-        ListId::Anytime => "Nothing to do anytime",
-        ListId::Someday => "No someday ideas",
-        ListId::Logbook => "Nothing logged yet",
-        ListId::Trash => "Trash is empty",
+fn empty_message(place: Place) -> &'static str {
+    match place {
+        Place::List(ListId::Inbox) => "Inbox is empty",
+        Place::List(ListId::Today) => "Nothing planned for today",
+        Place::List(ListId::Upcoming) => "Nothing scheduled",
+        Place::List(ListId::Anytime) => "Nothing to do anytime",
+        Place::List(ListId::Someday) => "No someday ideas",
+        Place::List(ListId::Logbook) => "Nothing logged yet",
+        Place::List(ListId::Trash) => "Trash is empty",
+        Place::Project(_) => "No to-dos yet — press n to add one",
+        Place::Area(_) => "Nothing in this area yet — n adds a to-do, P a project",
     }
 }

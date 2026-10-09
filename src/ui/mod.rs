@@ -1,7 +1,7 @@
 //! Rendering. Reads the app state; never mutates it (scroll position lives in `UiState`).
 
 mod icons;
-mod list;
+pub mod list;
 mod overlay;
 mod sidebar;
 mod text;
@@ -13,7 +13,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{App, ClickTarget, Mode};
-use crate::domain::task::ListId;
+use crate::domain::sidebar::Place;
 use crate::domain::parse::parse_when;
 use crate::domain::when::When;
 use crate::theme::Theme;
@@ -27,8 +27,9 @@ const SIDEBAR_MIN_TOTAL: u16 = 60;
 #[derive(Debug, Default)]
 pub struct UiState {
     pub list_offset: usize,
+    sidebar_offset: usize,
     sidebar: Option<Rect>,
-    sidebar_rows: Vec<(u16, ListId)>,
+    sidebar_rows: Vec<(u16, Place)>,
     list_rows: Vec<RowHit>,
 }
 
@@ -44,10 +45,10 @@ struct RowHit {
 
 impl UiState {
     pub fn hit(&self, x: u16, y: u16) -> Option<ClickTarget> {
-        if let Some(&(_, list)) = self.sidebar_rows.iter().find(|(row_y, _)| *row_y == y)
+        if let Some(&(_, place)) = self.sidebar_rows.iter().find(|(row_y, _)| *row_y == y)
             && self.over_sidebar(x, y)
         {
-            return Some(ClickTarget::List(list));
+            return Some(ClickTarget::Place(place));
         }
         let hit = self.list_rows.iter().find(|h| h.y == y && (h.x_start..h.x_end).contains(&x))?;
         let checkbox = hit.checkbox.is_some_and(|(a, b)| (a..b).contains(&x));
@@ -85,7 +86,7 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
     let list_area = if show_sidebar {
         let sidebar_area = Rect::new(main.x, main.y, SIDEBAR_WIDTH, main.height);
         state.sidebar = Some(sidebar_area);
-        sidebar::draw(frame, sidebar_area, app, &mut state.sidebar_rows);
+        sidebar::draw(frame, sidebar_area, app, &mut state.sidebar_offset, &mut state.sidebar_rows);
         Rect::new(main.x + SIDEBAR_WIDTH + 1, main.y + 1, main.width - SIDEBAR_WIDTH - 1, main.height.saturating_sub(1))
     } else {
         Rect::new(main.x, main.y + 1.min(main.height), main.width, main.height.saturating_sub(1))
@@ -99,6 +100,7 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
             let title = app.tasks().iter().find(|t| t.id == *id).map_or("", |t| t.title.as_str());
             overlay::notes(frame, main, app.theme(), title, editor);
         }
+        Mode::Move(picker, _) => overlay::picker(frame, main, app.theme(), picker),
         _ => {}
     }
 }
@@ -135,6 +137,13 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 }
             }
         }
+        Mode::Prompt(kind, editor) => {
+            let name = format!("{} › ", kind.label());
+            spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
+            let shown = text::tail(editor.before_cursor(), width.saturating_sub(name.len() + 4));
+            cursor = Some(1 + text::width(&name) + text::width(shown));
+            spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
+        }
         Mode::Filter(editor) => {
             spans.push(label("/"));
             let shown = text::tail(editor.before_cursor(), width.saturating_sub(4));
@@ -147,6 +156,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc cancel"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Help => ("HELP", "any key closes"),
+                Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 _ => ("", "n new · x done · t today · e evening · w when · ? help"),
             };
             if !name.is_empty() {

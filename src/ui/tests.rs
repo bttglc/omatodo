@@ -81,7 +81,7 @@ fn renders_tiny_terminal() {
 fn help_overlay_lists_keys() {
     let mut app = seeded();
     keys(&mut app, "?");
-    let screen = render(&app, 100, 40);
+    let screen = render(&app, 120, 40);
     for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash", "Mouse", "Double-click"] {
         assert!(screen.contains(expected), "missing {expected:?} in\n{screen}");
     }
@@ -152,7 +152,7 @@ fn hit_map_finds_lists_rows_and_checkboxes() {
         panic!("{needle} not on screen");
     };
     let (x, y) = find("Someday");
-    assert_eq!(state.hit(x, y), Some(ClickTarget::List(ListId::Someday)));
+    assert_eq!(state.hit(x, y), Some(ClickTarget::Place(crate::domain::sidebar::Place::List(ListId::Someday))));
     let row = app.view().rows.iter().position(|r| matches!(r, crate::app::Row::Task(t, _) if t.title == "Write spec")).unwrap();
     let (x, y) = find("Write spec");
     assert_eq!(state.hit(x + 3, y), Some(ClickTarget::Row { row, checkbox: false }));
@@ -160,4 +160,44 @@ fn hit_map_finds_lists_rows_and_checkboxes() {
     assert_eq!(state.hit(79, 19), None, "status bar is not clickable");
     assert!(state.over_sidebar(2, 3));
     assert!(!state.over_sidebar(50, 3));
+}
+
+fn project_world() -> App {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    keys(&mut app, "AHome\nPKitchen\nnBuy paint\nnFix tap\nHLater\n");
+    keys(&mut app, "1nCall plumber\n");
+    app
+}
+
+#[test]
+fn renders_sidebar_with_areas_and_projects() {
+    let app = project_world();
+    let screen = render(&app, 90, 24);
+    for expected in ["Inbox", "Trash", "Home", "Kitchen"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+    let lines: Vec<&str> = screen.lines().collect();
+    let home = lines.iter().position(|l| l.contains("Home")).unwrap();
+    assert!(lines[home + 1].contains("Kitchen"), "project listed under its area\n{screen}");
+}
+
+#[test]
+fn renders_project_view() {
+    let mut app = project_world();
+    let kitchen = app.tasks().iter().find(|t| t.title == "Kitchen").unwrap().id;
+    app.handle(AppEvent::Click(crate::app::ClickTarget::Place(crate::domain::sidebar::Place::Project(kitchen))), now());
+    let screen = render(&app, 90, 20);
+    for expected in ["Kitchen", "Home", "Buy paint", "Fix tap", "Later"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+}
+
+#[test]
+fn move_picker_overlay() {
+    let mut app = project_world();
+    keys(&mut app, "m");
+    let screen = render(&app, 90, 24);
+    for expected in ["Move to", "Inbox", "Kitchen", "Kitchen › Later", "Area"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
 }

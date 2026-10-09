@@ -33,6 +33,13 @@ pub enum Action {
     EmptyTrash,
     Help,
     Quit,
+    /// Enter: open a project/area, or edit a to-do's title.
+    Open,
+    Back,
+    Move,
+    NewProject,
+    NewArea,
+    NewHeading,
 }
 
 pub fn action_for(key: KeyEvent) -> Option<Action> {
@@ -46,7 +53,8 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
         KeyCode::Down => Action::Down,
         KeyCode::Up => Action::Up,
         KeyCode::Tab | KeyCode::BackTab => Action::ToggleFocus,
-        KeyCode::Enter => Action::EditTitle,
+        KeyCode::Enter => Action::Open,
+        KeyCode::Backspace => Action::Back,
         KeyCode::Esc => Action::ClearFilter,
         KeyCode::Delete => Action::Trash,
         KeyCode::Home => Action::Top,
@@ -78,6 +86,10 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'n' | 'o' | ' ' => Action::NewBelow,
             'O' => Action::NewAbove,
             'L' => Action::LogNow,
+            'm' => Action::Move,
+            'P' => Action::NewProject,
+            'A' => Action::NewArea,
+            'H' => Action::NewHeading,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,
@@ -129,7 +141,11 @@ mod tests {
         assert_eq!(action_for(code(KeyCode::Down)), Some(Action::Down));
         assert_eq!(action_for(code(KeyCode::Up)), Some(Action::Up));
         assert_eq!(action_for(code(KeyCode::Tab)), Some(Action::ToggleFocus));
-        assert_eq!(action_for(code(KeyCode::Enter)), Some(Action::EditTitle));
+        assert_eq!(action_for(code(KeyCode::Enter)), Some(Action::Open));
+        assert_eq!(action_for(code(KeyCode::Backspace)), Some(Action::Back));
+        for (c, a) in [('m', Action::Move), ('P', Action::NewProject), ('A', Action::NewArea), ('H', Action::NewHeading)] {
+            assert_eq!(action_for(key(c)), Some(a));
+        }
         assert_eq!(action_for(code(KeyCode::Esc)), Some(Action::ClearFilter));
         assert_eq!(action_for(code(KeyCode::Delete)), Some(Action::Trash));
         assert_eq!(action_for(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Quit));
