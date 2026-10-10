@@ -146,6 +146,8 @@ pub struct App {
     undo_version: i64,
     /// Tab completion in progress: where the marker starts, the choices, which one is shown.
     tab_cycle: Option<(usize, Vec<String>, usize)>,
+    /// Marked rows (multi-select).
+    marked: Vec<i64>,
 }
 
 impl App {
@@ -174,6 +176,7 @@ impl App {
             redo: Vec::new(),
             undo_version: 0,
             tab_cycle: None,
+            marked: Vec::new(),
         };
         app.undo_version = app.store.data_version()?;
         app.reload(now)?;
@@ -330,6 +333,94 @@ impl App {
         }
     }
 
+    /// Ids of the marked rows (multi-select), in the order they were marked.
+    pub fn marked(&self) -> &[i64] {
+        &self.marked
+    }
+
+    /// The rows an action applies to: the marked ones, or else `id`.
+    fn targets(&self, id: i64) -> Vec<i64> {
+        if self.marked.is_empty() { vec![id] } else { self.marked.clone() }
+    }
+
+    fn toggle_mark(&mut self) {
+        if self.focus != Focus::List {
+            return;
+        }
+        if let Some(id) = self.selected_task().map(|t| t.id) {
+            match self.marked.iter().position(|&m| m == id) {
+                Some(i) => {
+                    self.marked.remove(i);
+                }
+                None => self.marked.push(id),
+            }
+        }
+    }
+
+    fn mark_selected(&mut self) {
+        if let Some(id) = self.selected_task().map(|t| t.id)
+            && !self.marked.contains(&id)
+        {
+            self.marked.push(id);
+        }
+    }
+
+    /// An action on every marked row; prompts open once and apply to all on submit.
+    fn on_marked_action(&mut self, action: Action, now: DateTime<Local>) -> Result<()> {
+        let ts = now.timestamp();
+        let tasks: Vec<Task> = self.marked.iter().filter_map(|id| self.world.task(*id).cloned()).collect();
+        let Some(first) = self.selected_task().cloned().or_else(|| tasks.first().cloned()) else { return Ok(()) };
+        match action {
+            Action::Complete | Action::Cancel => {
+                let target = if action == Action::Complete { Status::Completed } else { Status::Canceled };
+                let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
+                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+                    if task.kind == Kind::Project && next != Status::Open {
+                        self.store.set_status_with_children(task.id, next, ts)?;
+                    } else {
+                        self.store.set_status(task.id, next, ts)?;
+                        if next != Status::Open && task.repeat_template.is_some() {
+                            self.store.on_completed(task.id, self.ctx.today, ts)?;
+                        }
+                    }
+                }
+            }
+            Action::When(when) => {
+                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.trashed && !t.is_template()) {
+                    self.apply_when(task.id, when, now)?;
+                }
+            }
+            Action::Trash => {
+                for task in tasks.iter().filter(|t| !t.trashed) {
+                    if task.is_template() {
+                        self.store.set_repeat(task.id, None, self.ctx.today, ts)?;
+                    } else {
+                        self.store.set_trashed(task.id, true, ts)?;
+                    }
+                }
+            }
+            Action::Restore => {
+                for task in tasks.iter().filter(|t| t.trashed) {
+                    self.store.set_trashed(task.id, false, ts)?;
+                }
+            }
+            Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), first.id),
+            Action::Deadline => self.mode = Mode::Deadline(LineEditor::new(""), first.id),
+            Action::Move => self.mode = Mode::Move(self.move_picker(&first), first.id),
+            Action::EditTags => {
+                let tag_sets: Vec<Vec<String>> =
+                    tasks.iter().map(|t| self.world.tags_of(t.id).iter().map(|g| g.title.clone()).collect()).collect();
+                let shared: Vec<String> = tag_sets
+                    .first()
+                    .map(|first| first.iter().filter(|g| tag_sets.iter().all(|set| set.contains(g))).cloned().collect())
+                    .unwrap_or_default();
+                self.mode = Mode::Prompt(PromptKind::Tags(first.id), LineEditor::new(&shared.join(", ")));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Where the new to-do being typed will go, when markers or a date say something.
     pub fn new_todo_preview(&self) -> Option<String> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
@@ -429,6 +520,10 @@ impl App {
         let history = std::mem::take(&mut self.history);
         self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
         self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+        // Marks follow the rows: a row that left the view is no longer marked.
+        let shown: Vec<i64> =
+            self.view.rows.iter().filter_map(|r| if let Row::Task(t, _) = r { Some(t.id) } else { None }).collect();
+        self.marked.retain(|id| shown.contains(id));
 
         let found = previous.and_then(|id| {
             self.view
@@ -470,6 +565,7 @@ impl App {
         if self.place == place {
             return;
         }
+        self.marked.clear();
         if remember {
             self.history.push(self.place);
             if self.history.len() > HISTORY {
@@ -566,9 +662,11 @@ impl App {
                 EditOutcome::Cancel => Ok(()),
                 EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today, self.config.date_order) {
                     Ok((when, time)) => {
-                        self.apply_when(id, when, now)?;
-                        if time.is_some() {
-                            self.store.set_reminder(id, time, now.timestamp())?;
+                        for target in self.targets(id) {
+                            self.apply_when(target, when, now)?;
+                            if time.is_some() {
+                                self.store.set_reminder(target, time, now.timestamp())?;
+                            }
                         }
                         Ok(())
                     }
@@ -610,7 +708,10 @@ impl App {
                 EditOutcome::Submit(text) => {
                     let trimmed = text.trim().to_lowercase();
                     if trimmed.is_empty() || trimmed == "none" {
-                        return self.store.set_deadline(id, None, now.timestamp());
+                        for target in self.targets(id) {
+                            self.store.set_deadline(target, None, now.timestamp())?;
+                        }
+                        return Ok(());
                     }
                     let day = match parse_when(&text, self.ctx.today, self.config.date_order) {
                         Ok(When::Date(d)) => Ok(d),
@@ -619,7 +720,12 @@ impl App {
                         Err(e) => Err(e),
                     };
                     match day {
-                        Ok(d) => self.store.set_deadline(id, Some(d), now.timestamp()),
+                        Ok(d) => {
+                            for target in self.targets(id) {
+                                self.store.set_deadline(target, Some(d), now.timestamp())?;
+                            }
+                            Ok(())
+                        }
                         Err(message) => {
                             self.status = Some(message);
                             self.mode = Mode::Deadline(editor, id);
@@ -681,7 +787,13 @@ impl App {
                 PickOutcome::Chosen(value) => {
                     let label = picker.matches().get(picker.selected).map(|i| i.label.clone()).unwrap_or_default();
                     if let PickValue::Destination(destination) = value {
-                        self.store.move_task(id, destination, now.timestamp())?;
+                        // The picker offers what fits the cursor's kind; marked rows of another kind stay.
+                        let kind = self.world.task(id).map(|t| t.kind);
+                        for target in self.targets(id) {
+                            if self.world.task(target).map(|t| t.kind) == kind {
+                                self.store.move_task(target, destination, now.timestamp())?;
+                            }
+                        }
                         self.status = Some(format!("Moved to {label}"));
                     }
                     Ok(())
@@ -759,9 +871,30 @@ impl App {
             Action::Back => self.go_back(),
             Action::Up | Action::Down | Action::Top | Action::Bottom => self.move_cursor(action),
             Action::Filter => self.mode = Mode::Filter(LineEditor::new(&self.filter)),
+            Action::ClearFilter if !self.marked.is_empty() => self.marked.clear(),
             Action::ClearFilter => {
                 self.filter.clear();
                 self.tag_filter = None;
+            }
+            Action::Mark => self.toggle_mark(),
+            Action::ExtendDown | Action::ExtendUp => {
+                self.focus = Focus::List;
+                self.mark_selected();
+                self.move_cursor(if action == Action::ExtendDown { Action::Down } else { Action::Up });
+                self.mark_selected();
+            }
+            Action::Complete
+            | Action::Cancel
+            | Action::When(_)
+            | Action::WhenPrompt
+            | Action::Deadline
+            | Action::Trash
+            | Action::Restore
+            | Action::Move
+            | Action::EditTags
+                if !self.marked.is_empty() =>
+            {
+                self.on_marked_action(action, now)?
             }
             Action::TagFilter => {
                 let mut items = vec![PickItem::new("All to-dos", "", PickValue::Tag(None))];
@@ -968,7 +1101,10 @@ impl App {
     fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
         if let PromptKind::Tags(task) = kind {
             let names: Vec<String> = text.split(',').map(|n| n.trim().to_string()).collect();
-            return self.store.set_task_tags(task, &names);
+            for id in self.targets(task) {
+                self.store.set_task_tags(id, &names)?;
+            }
+            return Ok(());
         }
         if text.is_empty() {
             return Ok(());

@@ -175,6 +175,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             match (app.status(), app.new_todo_preview()) {
                 (Some(message), _) => spans.push(Span::styled(message.to_string(), Style::new().fg(theme.yellow))),
                 (None, Some(preview)) => spans.push(Span::styled(preview, Style::new().fg(theme.green))),
+                (None, None) if name.is_empty() && !app.marked().is_empty() => spans.push(Span::styled(
+                    format!("{} selected · Esc clears", app.marked().len()),
+                    Style::new().fg(theme.accent),
+                )),
                 (None, None) => spans.push(dim(hint.to_string())),
             }
         }

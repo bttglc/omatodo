@@ -136,6 +136,16 @@ fn status_bar_previews_a_new_todos_destination() {
 }
 
 #[test]
+fn marked_rows_show_in_the_gutter_and_status() {
+    let mut app = seeded();
+    keys(&mut app, "1ggv");
+    let screen = render(&app, 90, 16);
+    let line = screen.lines().find(|l| l.contains("Buy milk")).unwrap();
+    assert!(line.contains("▌"), "{screen}");
+    assert!(screen.contains("1 selected"), "{screen}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();

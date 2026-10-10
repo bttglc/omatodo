@@ -238,11 +238,13 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         };
         (icons::checkbox(icon_set, task.status), color)
     };
-    let mut spans = vec![
-        Span::raw(" ".repeat(INDENT)),
-        Span::styled(checkbox, Style::new().fg(checkbox_color)),
-        Span::raw(" "),
-    ];
+    // A marked row (multi-select) carries a bar in the gutter.
+    let gutter = if app.marked().contains(&task.id) {
+        Span::styled(format!("▌{}", " ".repeat(INDENT - 1)), Style::new().fg(theme.accent))
+    } else {
+        Span::raw(" ".repeat(INDENT))
+    };
+    let mut spans = vec![gutter, Span::styled(checkbox, Style::new().fg(checkbox_color)), Span::raw(" ")];
     let mut used = INDENT + text::width(checkbox) + 1;
 
     // Today items carry a star (or a moon for This Evening) outside the Today list.

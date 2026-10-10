@@ -776,6 +776,105 @@ fn new_todo_preview_shows_where_it_goes() {
     assert_eq!(app.new_todo_preview(), None);
 }
 
+fn shift(app: &mut App, code: KeyCode, now: DateTime<Local>) {
+    app.handle(AppEvent::Key(KeyEvent::new(code, KeyModifiers::SHIFT)), now);
+}
+
+fn marked_titles(app: &App) -> Vec<String> {
+    let mut titles: Vec<String> =
+        app.marked().iter().map(|id| app.tasks().iter().find(|t| t.id == *id).unwrap().title.clone()).collect();
+    titles.sort();
+    titles
+}
+
+#[test]
+fn v_marks_and_actions_apply_to_all() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjjv", now);
+    assert_eq!(marked_titles(&app), ["A", "C"]);
+    keys(&mut app, "x", now);
+    let status = |app: &App, t: &str| find(app, t).status;
+    assert_eq!((status(&app, "A"), status(&app, "B"), status(&app, "C")), (Status::Completed, Status::Open, Status::Completed));
+    keys(&mut app, "x", now);
+    assert_eq!((status(&app, "A"), status(&app, "C")), (Status::Open, Status::Open), "all done: x reopens all");
+    keys(&mut app, "kv", now);
+    assert_eq!(marked_titles(&app), ["A", "B", "C"]);
+    keys(&mut app, "v", now);
+    assert_eq!(marked_titles(&app), ["A", "C"], "v again unmarks");
+}
+
+#[test]
+fn shift_arrows_extend_marks() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nnD\ngg", now);
+    shift(&mut app, KeyCode::Down, now);
+    shift(&mut app, KeyCode::Down, now);
+    assert_eq!(marked_titles(&app), ["A", "B", "C"]);
+    assert_eq!(app.selected_task().unwrap().title, "C");
+}
+
+#[test]
+fn esc_clears_marks_before_filter() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nApple\nnAvocado\nnBean\n/a\nv", now);
+    assert_eq!(marked_titles(&app).len(), 1);
+    keys(&mut app, "\x1b", now);
+    assert!(app.marked().is_empty());
+    assert_eq!(app.filter(), "a", "the filter stays for the next Esc");
+    keys(&mut app, "\x1b", now);
+    assert_eq!(app.filter(), "");
+}
+
+#[test]
+fn one_undo_for_a_marked_batch() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjjvd", now);
+    assert_eq!(task_titles(&app), ["B"]);
+    keys(&mut app, "u", now);
+    assert_eq!(task_titles(&app), ["A", "B", "C"]);
+}
+
+#[test]
+fn marks_drop_rows_that_leave_and_clear_on_place_change() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjv", now);
+    assert_eq!(marked_titles(&app), ["A", "B"]);
+    keys(&mut app, "t", now);
+    assert_eq!(task_titles(&app), ["C"], "both went to Today");
+    assert!(app.marked().is_empty(), "rows that left the view are unmarked");
+    keys(&mut app, "v2", now);
+    assert!(app.marked().is_empty(), "changing lists clears marks");
+}
+
+#[test]
+fn prompts_apply_to_every_marked_row() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nTwork, home\nnB\nTwork\nnC\nggvjv", now);
+    keys(&mut app, "T", now);
+    match app.mode() {
+        Mode::Prompt(_, editor) => assert_eq!(editor.text(), "work", "prefilled with the shared tags"),
+        other => panic!("{other:?}"),
+    }
+    keys(&mut app, ", urgent\n", now);
+    let tags = |app: &App, t: &str| {
+        let id = find(app, t).id;
+        app.world().tags_of(id).iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(tags(&app, "A"), ["work", "urgent"]);
+    assert_eq!(tags(&app, "B"), ["work", "urgent"]);
+    assert!(tags(&app, "C").is_empty());
+    keys(&mut app, "wtomorrow\n", now);
+    let tomorrow = crate::domain::day::from_text("2026-10-11");
+    assert_eq!((find(&app, "A").start_date, find(&app, "B").start_date), (tomorrow, tomorrow));
+    assert_eq!(find(&app, "C").start_date, None);
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
