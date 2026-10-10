@@ -435,6 +435,39 @@ fn due_reminders_once_per_day() {
 }
 
 #[test]
+fn repeating_reminders_carry_to_each_instance() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap();
+    let id = new(&store, "Standup");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_reminder(id, Some(nine), 2).unwrap();
+    store.set_repeat(id, Some(&rule("daily")), today, 3).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    assert_eq!(get(&store, template).reminder, Some(nine), "the template keeps the time");
+
+    let tomorrow = d("2026-10-11");
+    store.run_repeats(tomorrow, 4).unwrap();
+    let due: Vec<_> = store.due_reminders(tomorrow.and_time(nine)).unwrap();
+    assert_eq!(due.iter().map(|t| (t.title.as_str(), t.repeat_template)).collect::<Vec<_>>(), [("Standup", Some(template))]);
+}
+
+#[test]
+fn reminder_set_on_a_repeating_todo_applies_to_later_ones() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let id = new(&store, "Standup");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_repeat(id, Some(&rule("daily")), today, 2).unwrap();
+    let half_past = chrono::NaiveTime::from_hms_opt(9, 30, 0).unwrap();
+    store.set_reminder(id, Some(half_past), 3).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    assert_eq!(get(&store, template).reminder, Some(half_past));
+    store.set_reminder(id, None, 4).unwrap();
+    assert_eq!(get(&store, template).reminder, None, "clearing it stops later reminders too");
+}
+
+#[test]
 fn snapshot_round_trip_restores_everything() {
     let store = Store::in_memory().unwrap();
     let area = store.insert_area("Home").unwrap();

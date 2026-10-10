@@ -220,6 +220,8 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     let now = clock.now();
+    // The app may be closed: make today's repeating to-dos first, so their reminders can fire.
+    store.run_repeats(now.date_naive(), now.timestamp())?;
     for task in store.due_reminders(now.naive_local())? {
         let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
         if omagtd::notify::send(&task.title, &format!("Reminder · {time}")) {

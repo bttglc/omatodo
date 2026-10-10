@@ -412,8 +412,8 @@ impl Store {
                 let tx = self.conn.unchecked_transaction()?;
                 tx.execute(
                     "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
-                                       idx, repeat_rule, created, modified)
-                     SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, ?3, ?4, ?4
+                                       idx, reminder, repeat_rule, created, modified)
+                     SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, reminder, ?3, ?4, ?4
                      FROM task WHERE id = ?1",
                     params![id, next_text, text, now],
                 )?;
@@ -429,6 +429,22 @@ impl Store {
     /// Creates the due instance of every fixed-schedule template whose next date has come (one per
     /// template; missed occurrences are skipped) and advances the templates. Returns how many were made.
     pub fn run_repeats(&self, today: Day, now: i64) -> Result<usize> {
+        // IMMEDIATE takes the write lock before reading, so the app and the reminder timer can't
+        // both decide an instance is missing and create it twice.
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        match self.run_repeats_locked(today, now) {
+            Ok(created) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(created)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    fn run_repeats_locked(&self, today: Day, now: i64) -> Result<usize> {
         let mut created = 0;
         let tasks = self.all_tasks()?;
         // Repeats inside a trashed or closed project pause until the project is active again.
@@ -456,7 +472,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !exists {
-                self.create_instance(template.id, occurrence, now)?;
+                insert_instance(&self.conn, template.id, occurrence, now)?;
                 created += 1;
             }
             self.exec("UPDATE task SET start_date = ?2 WHERE id = ?1", params![template.id, day::to_text(next)])?;
@@ -488,22 +504,16 @@ impl Store {
 
     fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<i64> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
-                               idx, repeat_template_id, created, modified)
-             SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, id, ?3, ?3
-             FROM task WHERE id = ?1",
-            params![template, day::to_text(date), now],
-        )?;
-        let instance = tx.last_insert_rowid();
-        copy_extras(&tx, template, instance)?;
+        let instance = insert_instance(&tx, template, date, now)?;
         tx.commit()?;
         Ok(instance)
     }
 
+    /// Sets a to-do's reminder time; on a repeating to-do it also applies to the ones still to come.
     pub fn set_reminder(&self, id: i64, time: Option<NaiveTime>, now: i64) -> Result<()> {
         self.exec(
-            "UPDATE task SET reminder = ?2, reminded_on = NULL, modified = ?3 WHERE id = ?1",
+            "UPDATE task SET reminder = ?2, reminded_on = NULL, modified = ?3
+             WHERE id = ?1 OR id = (SELECT repeat_template_id FROM task WHERE id = ?1)",
             params![id, time.map(|t| t.format("%H:%M").to_string()), now],
         )
     }
@@ -655,6 +665,19 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
 }
 
 /// Copies tags and checklist items (unchecked) from one task to another.
+fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
+                           idx, reminder, repeat_template_id, created, modified)
+         SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, reminder, id, ?3, ?3
+         FROM task WHERE id = ?1",
+        params![template, day::to_text(date), now],
+    )?;
+    let instance = conn.last_insert_rowid();
+    copy_extras(conn, template, instance)?;
+    Ok(instance)
+}
+
 fn copy_extras(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO task_tag (task_id, tag_id) SELECT ?2, tag_id FROM task_tag WHERE task_id = ?1",

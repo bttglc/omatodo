@@ -55,6 +55,35 @@ fn notify_without_due_reminders_is_quiet() {
 }
 
 #[test]
+fn notify_creates_the_days_repeating_todos() {
+    // The timer runs even when the app is closed; a repeating to-do's reminder needs its instance.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 10).unwrap();
+    {
+        let store = omagtd::store::Store::open(&db).unwrap();
+        let task = omagtd::store::NewTask { title: "Water plants".into(), now: 1, ..Default::default() };
+        let id = store.insert(task).unwrap();
+        let place = omagtd::domain::when::placement(omagtd::domain::when::When::Today, today);
+        store.apply_placement(id, &place, 1).unwrap();
+        let rule = omagtd::domain::repeat::parse_rule("daily").unwrap().unwrap();
+        store.set_repeat(id, Some(&rule), today, 2).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_omagtd"))
+        .args(["--db", db.to_str().unwrap(), "notify"])
+        .env("OMAGTD_NOW", "2026-10-11T08:00")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let tasks = omagtd::store::Store::open(&db).unwrap().all_tasks().unwrap();
+    let tomorrow = today.succ_opt();
+    assert!(
+        tasks.iter().any(|t| !t.is_template() && t.title == "Water plants" && t.start_date == tomorrow),
+        "{tasks:?}"
+    );
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");
