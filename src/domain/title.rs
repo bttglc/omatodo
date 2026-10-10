@@ -58,6 +58,17 @@ pub struct Schedule {
     pub repeat: Option<Rule>,
 }
 
+/// A `+project`, `%area` or `#tag` in the line that names nothing yet; created with the to-do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewName {
+    pub kind: SpanKind,
+    pub name: String,
+    /// The words it was read from, sign included.
+    pub range: Range<usize>,
+    /// The closest existing name of its kind, and the words it would replace (Tab).
+    pub suggestion: Option<(String, Range<usize>)>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedTitle {
     pub title: String,
@@ -70,6 +81,8 @@ pub struct ParsedTitle {
     pub notes: Vec<String>,
     /// Byte ranges of the line that were recognized, for coloring.
     pub spans: Vec<(Range<usize>, SpanKind)>,
+    /// Names the line gives that don't exist yet (their words are not in the title).
+    pub new_names: Vec<NewName>,
 }
 
 /// What a new to-do line can say, shown before anything is recognized.
@@ -110,28 +123,42 @@ const MAX_SCHEDULE_WORDS: usize = 10;
 /// Reads a typed line: markers anywhere (outside quotes), then the longest run of words at the
 /// end that is entirely schedule, leaving at least one word of title.
 pub fn parse(line: &str, places: &Places, today: Day, order: DateOrder) -> ParsedTitle {
-    parse_with(line, places, Some((today, order)))
+    parse_with(line, places, Some((today, order)), true)
+}
+
+/// Like `parse`, but a marker naming nothing stays text (with a note), as before new names.
+pub fn parse_keeping_text(line: &str, places: &Places, today: Day, order: DateOrder) -> ParsedTitle {
+    parse_with(line, places, Some((today, order)), false)
 }
 
 /// Markers only, no schedule: for `omagtd add --when`, where the schedule is given apart.
 pub fn parse_markers(line: &str, places: &Places) -> ParsedTitle {
-    parse_with(line, places, None)
+    parse_with(line, places, None, true)
 }
 
-fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>) -> ParsedTitle {
+/// Punctuation that ends a name and is never part of one.
+const NAME_END: [char; 6] = [',', ';', ':', '.', '!', '?'];
+
+/// The most words a name (existing or new) is read from.
+const MAX_NAME_WORDS: usize = 4;
+
+fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, allow_new: bool) -> ParsedTitle {
     let words = split_words(line);
     let mut out = ParsedTitle::default();
-    let (mut project, mut area) = (None, None);
+    // The last project and area that name something win; markers of each kind are counted.
+    let (mut project, mut area): (Option<i64>, Option<i64>) = (None, None);
+    let (mut projects, mut areas) = (0, 0);
+    let mut unknown: Vec<(usize, Marker, String)> = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < words.len() {
         let word = &words[i];
         if let Some((kind, first)) = Marker::of(word.text).filter(|(_, first)| !word.literal && !first.is_empty()) {
             match resolve_marker(&words, i, kind, first, places) {
-                Ok((id, span)) => {
+                Resolved::Found(id, span) => {
                     match kind {
-                        Marker::Project => project = Some(id),
-                        Marker::Area => area = Some(id),
+                        Marker::Project => (project, projects) = (Some(id), projects + 1),
+                        Marker::Area => (area, areas) = (Some(id), areas + 1),
                         Marker::Tag if !out.tags.contains(&id) => out.tags.push(id),
                         Marker::Tag => {}
                     }
@@ -139,34 +166,118 @@ fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>) -> P
                     i += span;
                     continue;
                 }
-                Err(note) => out.notes.push(note),
+                Resolved::Unknown(note) if allow_new && could_be_new(first) => {
+                    match kind {
+                        Marker::Project => projects += 1,
+                        Marker::Area => areas += 1,
+                        Marker::Tag => {}
+                    }
+                    unknown.push((i, kind, note));
+                }
+                Resolved::Unknown(note) | Resolved::Ambiguous(note) => out.notes.push(note),
             }
         }
         kept.push(i);
         i += 1;
     }
-
-    let normalized: Vec<String> = kept.iter().map(|&k| normalize(words[k].text)).collect();
-    let after_quotes = kept.iter().rposition(|&k| words[k].literal).map_or(0, |p| p + 1);
-    let lowest = after_quotes.max(1).max(kept.len().saturating_sub(MAX_SCHEDULE_WORDS));
-    let mut title_words = kept.len();
-    for start in (lowest..kept.len()).filter(|_| dates.is_some()) {
-        let (today, order) = dates.expect("filtered");
-        if let Some(schedule) = read_schedule(&normalized[start..], today, order, true) {
-            out.schedule = schedule;
-            title_words = start;
-            for &k in &kept[start..] {
-                push_schedule_span(&mut out.spans, line, words[k].range.clone());
-            }
-            break;
+    let existing_project = project;
+    // A new name counts when the line is clear: tags always; a project or an area only when it is
+    // the line's only one of its kind, and an area only without an existing project (whose own
+    // area wins). The others stay text, as before.
+    let mut new: Vec<(usize, Marker)> = Vec::new();
+    for (at, kind, note) in unknown {
+        let counts = match kind {
+            Marker::Tag => true,
+            Marker::Project => projects == 1,
+            Marker::Area => areas == 1 && existing_project.is_none(),
+        };
+        if counts {
+            new.push((at, kind));
+        } else {
+            out.notes.push(note);
         }
     }
 
-    let title: Vec<&str> = kept[..title_words].iter().map(|&k| words[k].text).collect();
+    // The schedule is read from the words that are neither markers nor new names: first to bound
+    // the names, then again without the names' words, as the line reads once they exist.
+    let plain: Vec<usize> = kept.iter().copied().filter(|k| !new.iter().any(|(at, _)| at == k)).collect();
+    let read = |without: &[usize]| -> (Vec<usize>, Vec<usize>, Schedule) {
+        let plain: Vec<usize> = plain.iter().copied().filter(|k| !without.contains(k)).collect();
+        let normalized: Vec<String> = plain.iter().map(|&k| normalize(words[k].text)).collect();
+        let after_quotes = plain.iter().rposition(|&k| words[k].literal).map_or(0, |p| p + 1);
+        let lowest = after_quotes.max(1).max(plain.len().saturating_sub(MAX_SCHEDULE_WORDS));
+        if let Some((today, order)) = dates {
+            for start in lowest..plain.len() {
+                if let Some(schedule) = read_schedule(&normalized[start..], today, order, true) {
+                    return (plain[..start].to_vec(), plain[start..].to_vec(), schedule);
+                }
+            }
+        }
+        (plain, Vec::new(), Schedule::default())
+    };
+    let (mut title, mut scheduled, mut schedule) = read(&[]);
+
+    if !new.is_empty() {
+        // A new name runs over the title words that follow it, up to the next marker, quoted
+        // word, schedule or a word ending in punctuation; tags are one word.
+        let bound = title.clone();
+        let run = |at: usize, kind: Marker| {
+            let mut run = vec![at];
+            while kind != Marker::Tag && run.len() < MAX_NAME_WORDS {
+                let last = run[run.len() - 1];
+                let next = last + 1;
+                let ends = words[last].text.ends_with(NAME_END);
+                if ends || !bound.contains(&next) || words[next].literal || looks_like_marker(words[next].text) {
+                    break;
+                }
+                run.push(next);
+            }
+            run
+        };
+        let full: Vec<(Vec<usize>, Marker)> = new.iter().map(|&(at, kind)| (run(at, kind), kind)).collect();
+        let one_word: Vec<(Vec<usize>, Marker)> = new.iter().map(|&(at, kind)| (vec![at], kind)).collect();
+        // The title keeps at least one word and the schedule keeps its words: otherwise names
+        // shrink to their first word, or stay text.
+        let settled = [full, one_word].into_iter().find_map(|runs| {
+            let used: Vec<usize> = runs.iter().flat_map(|(r, _)| r[1..].iter().copied()).collect();
+            let (title, after, schedule) = read(&used);
+            let keeps_schedule = scheduled.iter().all(|k| after.contains(k));
+            (!title.is_empty() && keeps_schedule).then_some((runs, title, after, schedule))
+        });
+        let Some((runs, settled_title, settled_scheduled, settled_schedule)) = settled else {
+            return parse_with(line, places, dates, false);
+        };
+        (title, scheduled, schedule) = (settled_title, settled_scheduled, settled_schedule);
+        for (run, kind) in runs {
+            let text_of = |n: usize| {
+                let words: Vec<&str> = run[..n].iter().map(|&k| words[k].text).collect();
+                words.join(" ")[1..].trim_end_matches(NAME_END).to_string()
+            };
+            let range_of = |n: usize| words[run[0]].range.start..words[run[n - 1]].range.end;
+            let existing: Vec<&str> = names(kind, places).into_iter().map(|(_, name)| name).collect();
+            let suggestion = (1..=run.len())
+                .filter_map(|n| closest(&text_of(n), &existing).map(|(name, distance)| (distance, n, name)))
+                .min_by_key(|&(distance, n, _)| (distance, std::cmp::Reverse(n)))
+                .map(|(_, n, name)| (name, range_of(n)));
+            out.spans.push((range_of(run.len()), kind.span()));
+            let name = text_of(run.len());
+            // The same new name twice (`#urgent … #urgent`) is one name.
+            if !out.new_names.iter().any(|n| n.kind == kind.span() && n.name.to_lowercase() == name.to_lowercase()) {
+                out.new_names.push(NewName { kind: kind.span(), name, range: range_of(run.len()), suggestion });
+            }
+        }
+    }
+    out.schedule = schedule;
+    for &k in &scheduled {
+        push_schedule_span(&mut out.spans, line, words[k].range.clone());
+    }
+
+    let title: Vec<&str> = title.iter().map(|&k| words[k].text).collect();
     out.title = title.join(" ").trim_end_matches([',', ';', ':']).to_string();
-    out.project = project;
-    out.area = if project.is_some() { None } else { area };
-    if let (Some(p), Some(wanted)) = (project, area)
+    out.project = existing_project;
+    let existing_area = area;
+    out.area = if existing_project.is_some() { None } else { existing_area };
+    if let (Some(p), Some(wanted)) = (existing_project, existing_area)
         && let Some((_, name, own)) = places.projects.iter().find(|(id, _, _)| *id == p)
         && *own != Some(wanted)
     {
@@ -178,6 +289,59 @@ fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>) -> P
     }
     out.spans.sort_by_key(|(range, _)| range.start);
     out
+}
+
+/// A marker that names nothing can name something new when it starts with a letter (`+1` and `#123`
+/// stay text) and holds no other marker sign (`+Kitchen%Home` stays text).
+fn could_be_new(first: &str) -> bool {
+    first.chars().next().is_some_and(char::is_alphabetic) && !first.contains(['+', '%', '#'])
+}
+
+fn looks_like_marker(word: &str) -> bool {
+    Marker::of(word).is_some_and(|(_, rest)| !rest.is_empty())
+}
+
+/// The existing name closest to `name` (a typo of it), if one is close enough.
+pub fn suggestion(name: &str, existing: &[&str]) -> Option<String> {
+    closest(name, existing).map(|(name, _)| name)
+}
+
+/// The closest existing name and its distance: case-insensitive edits (a swap counts once), at
+/// most 1 for names up to 5 letters and 2 for longer; nothing for names under 3 letters.
+fn closest(name: &str, existing: &[&str]) -> Option<(String, usize)> {
+    let wanted: Vec<char> = name.to_lowercase().chars().collect();
+    let most = match wanted.len() {
+        0..=2 => return None,
+        3..=5 => 1,
+        _ => 2,
+    };
+    existing
+        .iter()
+        .map(|candidate| (*candidate, edit_distance(&wanted, &candidate.to_lowercase().chars().collect::<Vec<_>>())))
+        .filter(|&(_, distance)| distance > 0 && distance <= most)
+        .min_by_key(|&(_, distance)| distance)
+        .map(|(name, distance)| (name.to_string(), distance))
+}
+
+/// Edits (insert, delete, replace, swap of neighbors) turning `a` into `b`.
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
 }
 
 /// A whole text read as a schedule (the When prompt): `fri 9am`, `9am friday`, `every monday 7am`.
@@ -372,32 +536,42 @@ fn names(kind: Marker, places: &Places) -> Vec<(i64, &str)> {
 
 /// The name a marker at `words[at]` stands for, and how many words it takes: the longest run
 /// naming one exactly, else the longest run that begins exactly one name. Err explains why not.
-fn resolve_marker(words: &[Word], at: usize, kind: Marker, first: &str, places: &Places) -> Result<(i64, usize), String> {
+enum Resolved {
+    /// (id, words used)
+    Found(i64, usize),
+    /// Names nothing (the note says so).
+    Unknown(String),
+    /// Starts more than one name (the note lists them).
+    Ambiguous(String),
+}
+
+fn resolve_marker(words: &[Word], at: usize, kind: Marker, first: &str, places: &Places) -> Resolved {
     let names = names(kind, places);
-    let longest = 1 + words[at + 1..].iter().take(3).take_while(|w| !w.literal).count();
+    let longest = 1 + words[at + 1..].iter().take(MAX_NAME_WORDS - 1).take_while(|w| !w.literal).count();
     let phrase = |span: usize| {
-        std::iter::once(first).chain(words[at + 1..at + span].iter().map(|w| w.text)).collect::<Vec<_>>().join(" ").to_lowercase()
+        let text = std::iter::once(first).chain(words[at + 1..at + span].iter().map(|w| w.text)).collect::<Vec<_>>().join(" ");
+        text.trim_end_matches(NAME_END).to_lowercase()
     };
     for span in (1..=longest).rev() {
         let wanted = phrase(span);
         if let Some((id, _)) = names.iter().find(|(_, name)| name.to_lowercase() == wanted) {
-            return Ok((*id, span));
+            return Resolved::Found(*id, span);
         }
     }
     for span in (1..=longest).rev() {
         let wanted = phrase(span);
         let hits: Vec<&(i64, &str)> = names.iter().filter(|(_, name)| name.to_lowercase().starts_with(&wanted)).collect();
         if let [(id, _)] = hits[..] {
-            return Ok((*id, span));
+            return Resolved::Found(*id, span);
         }
     }
-    let wanted = first.to_lowercase();
+    let wanted = first.trim_end_matches(NAME_END).to_lowercase();
     let hits: Vec<&str> = names.iter().filter(|(_, name)| name.to_lowercase().starts_with(&wanted)).map(|(_, n)| *n).collect();
-    Err(if hits.is_empty() {
-        format!("no {} \"{first}\"", kind.noun())
+    if hits.is_empty() {
+        Resolved::Unknown(format!("no {} \"{first}\"", kind.noun()))
     } else {
-        format!("\"{}\" matches {}", words[at].text, hits.join(", "))
-    })
+        Resolved::Ambiguous(format!("\"{}\" matches {}", words[at].text, hits.join(", ")))
+    }
 }
 
 // ----- schedule -----
@@ -899,6 +1073,234 @@ mod tests {
         let tom = read("Call Tom fri 9am");
         assert_eq!((tom.title.as_str(), tom.schedule.when), ("Call Tom", date("2026-10-16")));
         assert_eq!(read("tomorrow").title, "tomorrow");
+    }
+
+    fn when_text(when: Option<When>) -> String {
+        match when {
+            Some(When::Date(d)) => d.to_string(),
+            Some(When::Today) => "Today".to_string(),
+            Some(When::Evening) => "Evening".to_string(),
+            Some(other) => format!("{other:?}"),
+            None => "-".to_string(),
+        }
+    }
+
+    fn sigil_of(kind: SpanKind) -> char {
+        match kind {
+            SpanKind::Project => '+',
+            SpanKind::Area => '%',
+            _ => '#',
+        }
+    }
+
+    /// "title | new names | existing places | when"
+    fn read_new(line: &str, places: &Places) -> String {
+        let p = parse(line, places, today(), YMD);
+        let new: Vec<String> = p.new_names.iter().map(|n| format!("{}{}", sigil_of(n.kind), n.name)).collect();
+        let mut existing: Vec<String> = Vec::new();
+        existing.extend(p.project.and_then(|id| places.projects.iter().find(|(p, _, _)| *p == id)).map(|(_, n, _)| format!("+{n}")));
+        existing.extend(p.area.and_then(|id| places.areas.iter().find(|(a, _)| *a == id)).map(|(_, n)| format!("%{n}")));
+        existing.extend(p.tags.iter().filter_map(|id| places.tags.iter().find(|(t, _)| t == id)).map(|(_, n)| format!("#{n}")));
+        let or_dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.join(" ") };
+        format!("{} | {} | {} | {}", p.title, or_dash(new), or_dash(existing), when_text(p.schedule.when))
+    }
+
+    #[test]
+    fn new_names_read_as_agreed() {
+        let cases: &[(&str, &str)] = &[
+            // the name runs to the next thing omagtd recognizes
+            ("Fix fence +Garden work tomorrow at 9am", "Fix fence | +Garden work | - | 2026-10-11"),
+            ("Fix fence +Garden tomorrow", "Fix fence | +Garden | - | 2026-10-11"),
+            ("Fix fence +Garden", "Fix fence | +Garden | - | -"),
+            ("Fix fence +Garden work", "Fix fence | +Garden work | - | -"),
+            ("Buy +Garden seeds tomorrow", "Buy | +Garden seeds | - | 2026-10-11"),
+            ("Water +Plants every 3 days", "Water | +Plants | - | Today"),
+            ("Do it +One two three four five", "Do it five | +One two three four | - | -"),
+            ("Fix fence +garden work tomorrow", "Fix fence | +garden work | - | 2026-10-11"),
+            ("Café +Ésprit friday", "Café | +Ésprit | - | 2026-10-16"),
+            ("Call +Friday", "Call | +Friday | - | -"),
+            // the title keeps a word
+            ("+Garden fix fence tomorrow", "fix fence | +Garden | - | 2026-10-11"),
+            ("+Garden fix fence", "fix fence | +Garden | - | -"),
+            ("+Garden", "+Garden | - | - | -"),
+            // punctuation and quotes end a name
+            ("Fix fence +Garden work, tomorrow", "Fix fence | +Garden work | - | 2026-10-11"),
+            ("Call +Mom, then shop", "Call then shop | +Mom | - | -"),
+            ("Fix fence +Garden \"work\" tomorrow", "Fix fence \"work\" | +Garden | - | 2026-10-11"),
+            ("Read \"+Garden\" tonight", "Read \"+Garden\" | - | - | Evening"),
+            // markers end a name; areas; several new names
+            ("Fix fence +Garden work %Home tomorrow", "Fix fence | +Garden work | %Home | 2026-10-11"),
+            ("Fix fence %Home +Garden work", "Fix fence | +Garden work | %Home | -"),
+            ("Paint +Garden shed %Outdoor friday", "Paint | +Garden shed %Outdoor | - | 2026-10-16"),
+            ("Plan trip %Travel", "Plan trip | %Travel | - | -"),
+            ("Plan trip %Travel plans friday", "Plan trip | %Travel plans | - | 2026-10-16"),
+            ("Fix fence +Garden work tomorrow at 9am #outdoor", "Fix fence | +Garden work #outdoor | - | 2026-10-11"),
+            // tags are one word
+            ("Buy milk #groceries for mom", "Buy milk for mom | #groceries | - | -"),
+            ("Buy milk #groceries tomorrow", "Buy milk | #groceries | - | 2026-10-11"),
+            ("#urgent Call Anna", "Call Anna | #urgent | - | -"),
+            ("Call Anna #phone #urgent", "Call Anna | #urgent | #phone | -"),
+            // two projects (or areas) with a new one: nothing new, read as before
+            ("Plan +Garden +Kitchen", "Plan +Garden | - | +Kitchen | -"),
+            ("Plan +Kitchen +Garden", "Plan +Garden | - | +Kitchen | -"),
+            ("Plan +Garden +Orchard", "Plan +Garden +Orchard | - | - | -"),
+            ("Plan %Outdoor it %Outdoor", "Plan %Outdoor it %Outdoor | - | - | -"),
+            ("Plan +Kitchen %Outdoor", "Plan %Outdoor | - | +Kitchen | -"),
+            ("Plan #urgent it #urgent", "Plan it | #urgent | - | -"),
+            // typos are still new names (the suggestion is separate)
+            ("Buy +Kitchn paint tomorrow", "Buy | +Kitchn paint | - | 2026-10-11"),
+            // not new names: digits, other signs, ambiguous prefixes, existing names
+            ("Call +1 for this", "Call +1 for this | - | - | -"),
+            ("Fix bug #123 tomorrow", "Fix bug #123 | - | - | 2026-10-11"),
+            ("Email +Kitchen%Home", "Email +Kitchen%Home | - | - | -"),
+            ("Buy cake +ki", "Buy cake +ki | - | - | -"),
+            ("+Kitchen buy paint", "buy paint | - | +Kitchen | -"),
+            ("Ask +Kids party about cake tomorrow", "Ask about cake | - | +Kids party | 2026-10-11"),
+            ("Note +Monday tomorrow", "Note | - | +Monday | 2026-10-11"),
+            ("Prep +Next week", "Prep | - | +Next week prep | -"),
+            ("Buy paint +Kitchen, tomorrow", "Buy paint | - | +Kitchen | 2026-10-11"),
+        ];
+        let mut failures = Vec::new();
+        for (line, expected) in cases {
+            let got = read_new(line, &places());
+            if got != *expected {
+                failures.push(format!("{line:?}\n   expected {expected}\n        got {got}"));
+            }
+        }
+        assert!(failures.is_empty(), "{} of {} lines:\n{}", failures.len(), cases.len(), failures.join("\n"));
+    }
+
+    /// Lines built from markers in every position, with and without a schedule and quotes.
+    fn generated_lines() -> Vec<String> {
+        let markers = ["", "+Kitchen", "+kids party", "%Home", "#errands", "+Garden", "+Garden work", "%Outdoor", "#urgent", "+Kitchn", "+1", "#123"];
+        let schedules = ["", "tomorrow", "friday 9am", "every monday", "by oct 20", "tomorrow at 9am"];
+        let titles = [["Fix", "fence"], ["Buy", "seeds,"], ["\"Read\"", "it"]];
+        let mut lines = Vec::new();
+        for title in titles {
+            for first in markers {
+                for second in markers {
+                    for schedule in schedules {
+                        for layout in 0..4 {
+                            let parts: Vec<&str> = match layout {
+                                0 => vec![first, title[0], title[1], second, schedule],
+                                1 => vec![title[0], first, title[1], schedule, second],
+                                2 => vec![title[0], title[1], first, second, schedule],
+                                _ => vec![first, second, title[0], title[1], schedule],
+                            };
+                            lines.push(parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "));
+                        }
+                    }
+                }
+            }
+        }
+        lines.sort();
+        lines.dedup();
+        lines
+    }
+
+    #[test]
+    fn every_word_is_used_once() {
+        let lines = generated_lines();
+        assert!(lines.len() > 1000, "{} lines", lines.len());
+        for line in &lines {
+            let p = parse(line, &places(), today(), YMD);
+            let words = split_words(line);
+            let mut uncovered = Vec::new();
+            for word in &words {
+                let covering = p.spans.iter().filter(|(r, _)| r.start <= word.range.start && word.range.end <= r.end).count();
+                let partial = p.spans.iter().any(|(r, _)| r.start < word.range.end && word.range.start < r.end && !(r.start <= word.range.start && word.range.end <= r.end));
+                assert!(covering <= 1 && !partial, "{line:?}: {:?} covered {covering} times", word.text);
+                if covering == 0 {
+                    uncovered.push(word.text);
+                }
+            }
+            let title = uncovered.join(" ");
+            assert_eq!(p.title, title.trim_end_matches([',', ';', ':']), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn created_names_resolve_on_reread() {
+        let mut checked = 0;
+        for line in generated_lines() {
+            let first = parse(&line, &places(), today(), YMD);
+            if first.new_names.is_empty() {
+                continue;
+            }
+            // Create them as the app does: areas, then projects in the line's area, then tags.
+            let mut places = places();
+            let mut next = 100;
+            let mut new_area = None;
+            for n in first.new_names.iter().filter(|n| n.kind == SpanKind::Area) {
+                places.areas.push((next, n.name.clone()));
+                new_area = Some(next);
+                next += 1;
+            }
+            let mut new_project = None;
+            for n in first.new_names.iter().filter(|n| n.kind == SpanKind::Project) {
+                places.projects.push((next, n.name.clone(), new_area.or(first.area)));
+                new_project = Some(next);
+                next += 1;
+            }
+            let mut new_tags = Vec::new();
+            for n in first.new_names.iter().filter(|n| n.kind == SpanKind::Tag) {
+                places.tags.push((next, n.name.clone()));
+                new_tags.push(next);
+                next += 1;
+            }
+            let again = parse(&line, &places, today(), YMD);
+            assert!(again.new_names.is_empty(), "{line:?}: still new {:?}", again.new_names);
+            assert_eq!((&again.title, &again.schedule), (&first.title, &first.schedule), "{line:?}");
+            if let Some(project) = new_project {
+                assert_eq!(again.project, Some(project), "{line:?}");
+            } else if let Some(area) = new_area {
+                assert_eq!(again.area, Some(area), "{line:?}");
+            }
+            assert!(new_tags.iter().all(|t| again.tags.contains(t)), "{line:?}");
+            checked += 1;
+        }
+        assert!(checked > 300, "{checked} lines with new names");
+    }
+
+    #[test]
+    fn keeping_text_reads_new_names_as_text() {
+        for line in generated_lines() {
+            let new = parse(&line, &places(), today(), YMD);
+            let kept = parse_keeping_text(&line, &places(), today(), YMD);
+            assert!(kept.new_names.is_empty(), "{line:?}");
+            if new.new_names.is_empty() {
+                assert_eq!(new, kept, "{line:?}: without new names both readings agree");
+            }
+        }
+        let kept = parse_keeping_text("Fix fence +Garden work tomorrow", &places(), today(), YMD);
+        assert_eq!((kept.title.as_str(), kept.notes.as_slice()), ("Fix fence +Garden work", &["no project \"Garden\"".to_string()][..]));
+    }
+
+    #[test]
+    fn typo_suggestions() {
+        let existing = ["Kitchen", "Kids party", "Home", "Work", "errands"];
+        let cases: &[(&str, Option<&str>)] = &[
+            ("Kitchn", Some("Kitchen")),
+            ("Ktichen", Some("Kitchen")),
+            ("Kitchenn", Some("Kitchen")),
+            ("kITCHN", Some("Kitchen")),
+            ("Kids prty", Some("Kids party")),
+            ("Hom", Some("Home")),
+            ("Wrk", Some("Work")),
+            ("errnads", Some("errands")),
+            ("Kichn", None),
+            ("Garden", None),
+            ("Hm", None),
+            ("Wo", None),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(suggestion(name, &existing).as_deref(), *expected, "{name:?}");
+        }
+        let p = parse("Buy +Kitchn paint tomorrow", &places(), today(), YMD);
+        let (suggested, range) = p.new_names[0].suggestion.clone().expect("a suggestion");
+        assert_eq!((suggested.as_str(), &"Buy +Kitchn paint tomorrow"[range]), ("Kitchen", "+Kitchn"));
+        assert_eq!(parse("Buy #errnads", &places(), today(), YMD).new_names[0].suggestion.as_ref().map(|s| s.0.as_str()), Some("errands"));
+        assert_eq!(parse("Fix fence +Garden", &places(), today(), YMD).new_names[0].suggestion, None);
     }
 
     #[test]
