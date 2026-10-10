@@ -155,9 +155,9 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             if !editor.text().trim().is_empty() {
                 // Same parser as Enter: the When prompt takes a reminder time, a deadline doesn't.
                 let parsed = if matches!(app.mode(), Mode::When(..)) {
-                    parse_when_time(editor.text(), app.ctx().today)
+                    parse_when_time(editor.text(), app.ctx().today, app.config().date_order)
                 } else {
-                    parse_when(editor.text(), app.ctx().today).map(|when| (when, None))
+                    parse_when(editor.text(), app.ctx().today, app.config().date_order).map(|when| (when, None))
                 };
                 match parsed {
                     Ok(scheduled) => spans.push(Span::styled(

@@ -97,6 +97,25 @@ fn without_a_terminal_it_explains_instead_of_crashing() {
 }
 
 #[test]
+fn add_reads_the_date_format_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    std::fs::create_dir_all(dir.path().join("omagtd")).unwrap();
+    std::fs::write(dir.path().join("omagtd/config.toml"), "date_format = \"DD-MM-YYYY\"\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_omagtd"))
+        .args(["--db", db.to_str().unwrap(), "add", "Pay", "rent", "20-10-2026"])
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("OMAGTD_NOW", "2026-10-10T10:00")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Tue, Oct 20"), "{}", String::from_utf8_lossy(&out.stdout));
+    let tasks = omagtd::store::Store::open(&db).unwrap().all_tasks().unwrap();
+    assert_eq!(tasks[0].title, "Pay rent");
+    assert_eq!(tasks[0].start_date, chrono::NaiveDate::from_ymd_opt(2026, 10, 20));
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");

@@ -2,7 +2,7 @@
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Weekday};
 
-use super::day::{from_text, Day};
+use super::day::Day;
 use super::when::When;
 
 const WEEKDAYS: [(Weekday, &str, &str); 7] = [
@@ -30,13 +30,62 @@ const MONTHS: [(&str, &str); 12] = [
     ("dec", "december"),
 ];
 
-pub fn parse_when(input: &str, today: Day) -> Result<When, String> {
-    let text = input.trim().to_lowercase();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    parse_normalized(&text, today).ok_or_else(|| format!("Unrecognized date: {}", input.trim()))
+/// How numeric dates are written (`date_format` in config.toml). Year-first dates are always
+/// understood; the setting decides between day-first and month-first ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DateOrder {
+    #[default]
+    YearMonthDay,
+    DayMonthYear,
+    MonthDayYear,
 }
 
-fn parse_normalized(text: &str, today: Day) -> Option<When> {
+/// A day written in `order`, as the deadline prompt shows it.
+pub fn format_date(day: Day, order: DateOrder) -> String {
+    let pattern = match order {
+        DateOrder::YearMonthDay => "%Y-%m-%d",
+        DateOrder::DayMonthYear => "%d-%m-%Y",
+        DateOrder::MonthDayYear => "%m-%d-%Y",
+    };
+    day.format(pattern).to_string()
+}
+
+/// `2026-10-20` in any order; `20-10-2026` or `10-20-2026` as `order` says. `-`, `/` and `.`
+/// separate; day and month may have one digit, the year has four.
+fn numeric_date(text: &str, order: DateOrder) -> Option<Day> {
+    let parts: Vec<&str> = text.split(['-', '/', '.']).collect();
+    let [a, b, c] = parts[..] else { return None };
+    if !parts.iter().all(|p| !p.is_empty() && p.chars().all(|ch| ch.is_ascii_digit())) {
+        return None;
+    }
+    let (year, month, day) = match (a.len(), c.len(), order) {
+        (4, 1..=2, _) => (a, b, c),
+        (1..=2, 4, DateOrder::DayMonthYear) => (c, b, a),
+        (1..=2, 4, DateOrder::MonthDayYear) => (c, a, b),
+        _ => return None,
+    };
+    if month.len() > 2 {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)
+}
+
+pub fn parse_when(input: &str, today: Day, order: DateOrder) -> Result<When, String> {
+    let text = input.trim().to_lowercase();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    parse_normalized(&text, today, order).ok_or_else(|| {
+        let day_or_month_first = [DateOrder::DayMonthYear, DateOrder::MonthDayYear]
+            .into_iter()
+            .any(|o| numeric_date(&text, o).is_some());
+        if order == DateOrder::YearMonthDay && day_or_month_first {
+            format!("{} needs date_format = \"DD-MM-YYYY\" or \"MM-DD-YYYY\" in config.toml", input.trim())
+        } else {
+            format!("Unrecognized date: {}", input.trim())
+        }
+    })
+}
+
+fn parse_normalized(text: &str, today: Day, order: DateOrder) -> Option<When> {
     let date = |d: Day| Some(When::Date(d));
     match text {
         "today" | "tod" => return Some(When::Today),
@@ -55,7 +104,7 @@ fn parse_normalized(text: &str, today: Day) -> Option<When> {
     if let Some(days) = relative_days(text) {
         return date(today + Duration::days(days));
     }
-    if let Some(d) = from_text(text) {
+    if let Some(d) = numeric_date(text, order) {
         return date(d);
     }
     month_day(text, today).map(When::Date)
@@ -63,13 +112,13 @@ fn parse_normalized(text: &str, today: Day) -> Option<When> {
 
 /// Like `parse_when`, plus an optional time of day for a reminder: `tomorrow 9:00`, `fri at 6pm`,
 /// `2026-10-20@07:15`, or just `9am` (today).
-pub fn parse_when_time(input: &str, today: Day) -> Result<(When, Option<NaiveTime>), String> {
+pub fn parse_when_time(input: &str, today: Day, order: DateOrder) -> Result<(When, Option<NaiveTime>), String> {
     let text = input.trim().to_lowercase();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let (date_part, time) = split_time(&text);
-    let Some(time) = time else { return parse_when(input, today).map(|w| (w, None)) };
+    let Some(time) = time else { return parse_when(input, today, order).map(|w| (w, None)) };
     let time = time.ok_or_else(|| format!("Unrecognized time in: {}", input.trim()))?;
-    let when = if date_part.is_empty() { When::Today } else { parse_when(date_part, today)? };
+    let when = if date_part.is_empty() { When::Today } else { parse_when(date_part, today, order)? };
     match when {
         When::Today | When::Evening | When::Date(_) => Ok((when, Some(time))),
         _ => Err("A reminder needs a day (today, tomorrow, fri, oct 20…)".to_string()),
@@ -81,14 +130,14 @@ pub type Scheduled = (When, Option<NaiveTime>);
 
 /// Pulls a When phrase off the end of a new to-do's title (Todoist-style): `Pay rent tomorrow`,
 /// `Call mom friday 9am`. Only unambiguous phrases count, so `Call Tom` or `Check inbox` stay titles.
-pub fn split_title_when(title: &str, today: Day) -> (String, Option<Scheduled>) {
+pub fn split_title_when(title: &str, today: Day, order: DateOrder) -> (String, Option<Scheduled>) {
     let words: Vec<&str> = title.split_whitespace().collect();
     for n in (1..words.len().min(6)).rev() {
         let phrase = words[words.len() - n..].join(" ");
         if !safe_in_title(&phrase) {
             continue;
         }
-        if let Ok((when, time)) = parse_when_time(&phrase, today)
+        if let Ok((when, time)) = parse_when_time(&phrase, today, order)
             && !matches!(when, When::Inbox | When::Anytime)
         {
             return (words[..words.len() - n].join(" "), Some((when, time)));
@@ -248,14 +297,14 @@ mod tests {
             ("  Tomorrow  ", When::Date(d("2026-10-10"))),
         ];
         for (input, expected) in cases {
-            assert_eq!(parse_when(input, today()), Ok(*expected), "input {input:?}");
+            assert_eq!(parse_when(input, today(), DateOrder::default()), Ok(*expected), "input {input:?}");
         }
     }
 
     #[test]
     fn rejects_garbage() {
         for input in ["blurp", "2026-13-01", "", "feb 30", "in x days"] {
-            let err = parse_when(input, today()).unwrap_err();
+            let err = parse_when(input, today(), DateOrder::default()).unwrap_err();
             assert!(err.starts_with("Unrecognized date"), "{input:?} -> {err}");
         }
     }
@@ -276,10 +325,47 @@ mod tests {
             ("oct 20", When::Date(d("2026-10-20")), None),
         ];
         for (input, when, time) in cases {
-            assert_eq!(parse_when_time(input, today()), Ok((*when, *time)), "{input:?}");
+            assert_eq!(parse_when_time(input, today(), DateOrder::default()), Ok((*when, *time)), "{input:?}");
         }
-        assert!(parse_when_time("tomorrow 25:00", today()).is_err());
-        assert!(parse_when_time("someday 9am", today()).is_err(), "times need a day");
+        assert!(parse_when_time("tomorrow 25:00", today(), DateOrder::default()).is_err());
+        assert!(parse_when_time("someday 9am", today(), DateOrder::default()).is_err(), "times need a day");
+    }
+
+    #[test]
+    fn numeric_dates_follow_the_chosen_order() {
+        use DateOrder::*;
+        let date = |text: &str, order| parse_when(text, today(), order);
+        let oct20 = Ok(When::Date(d("2026-10-20")));
+        for text in ["20-10-2026", "20/10/2026", "20.10.2026"] {
+            assert_eq!(date(text, DayMonthYear), oct20, "{text}");
+        }
+        assert_eq!(date("5-3-2027", DayMonthYear), Ok(When::Date(d("2027-03-05"))), "one-digit day and month");
+        assert_eq!(date("10/20/2026", MonthDayYear), oct20);
+        assert!(date("20/10/2026", MonthDayYear).is_err(), "there is no month 20");
+        for order in [YearMonthDay, DayMonthYear, MonthDayYear] {
+            assert_eq!(date("2026-10-20", order), oct20, "year-first is never ambiguous");
+            assert_eq!(date("2026/10/20", order), oct20);
+        }
+        assert!(date("31-02-2026", DayMonthYear).is_err(), "no February 31st");
+        let hint = date("20-10-2026", YearMonthDay).unwrap_err();
+        assert!(hint.contains("date_format"), "points at the setting: {hint}");
+
+        let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0);
+        assert_eq!(parse_when_time("20/10/2026 9am", today(), DayMonthYear), Ok((When::Date(d("2026-10-20")), nine)));
+        assert_eq!(
+            parse_when_time("20.10.2026@07:15", today(), DayMonthYear),
+            Ok((When::Date(d("2026-10-20")), chrono::NaiveTime::from_hms_opt(7, 15, 0)))
+        );
+        assert_eq!(
+            split_title_when("Pay rent 20-10-2026", today(), DayMonthYear),
+            ("Pay rent".to_string(), Some((When::Date(d("2026-10-20")), None)))
+        );
+        assert_eq!(split_title_when("Pay rent 20-10-2026", today(), YearMonthDay), ("Pay rent 20-10-2026".to_string(), None));
+        assert_eq!(split_title_when("Read chapters 3-4", today(), DayMonthYear), ("Read chapters 3-4".to_string(), None));
+
+        assert_eq!(format_date(d("2026-03-05"), YearMonthDay), "2026-03-05");
+        assert_eq!(format_date(d("2026-03-05"), DayMonthYear), "05-03-2026");
+        assert_eq!(format_date(d("2026-03-05"), MonthDayYear), "03-05-2026");
     }
 
     #[test]
@@ -303,7 +389,7 @@ mod tests {
             ("Pagare il caffè", "Pagare il caffè", None),
         ];
         for (input, title, when) in cases {
-            assert_eq!(split_title_when(input, today()), (title.to_string(), *when), "{input:?}");
+            assert_eq!(split_title_when(input, today(), DateOrder::default()), (title.to_string(), *when), "{input:?}");
         }
     }
 }

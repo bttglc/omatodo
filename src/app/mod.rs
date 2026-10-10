@@ -10,7 +10,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
-use crate::domain::parse::{parse_when, parse_when_time, split_title_when};
+use crate::domain::parse::{format_date, parse_when, parse_when_time, split_title_when};
 use crate::domain::repeat;
 use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
 use crate::domain::sections::SectionKey;
@@ -563,7 +563,7 @@ impl App {
                     Ok(())
                 }
                 EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today) {
+                EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today, self.config.date_order) {
                     Ok((when, time)) => {
                         self.apply_when(id, when, now)?;
                         if time.is_some() {
@@ -611,7 +611,7 @@ impl App {
                     if trimmed.is_empty() || trimmed == "none" {
                         return self.store.set_deadline(id, None, now.timestamp());
                     }
-                    let day = match parse_when(&text, self.ctx.today) {
+                    let day = match parse_when(&text, self.ctx.today, self.config.date_order) {
                         Ok(When::Date(d)) => Ok(d),
                         Ok(When::Today | When::Evening) => Ok(self.ctx.today),
                         Ok(_) => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
@@ -925,7 +925,7 @@ impl App {
                 self.mode = Mode::Repeat(LineEditor::new(&rule.unwrap_or_default()), task.id);
             }
             Action::Deadline => {
-                let current = task.deadline.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+                let current = task.deadline.map(|d| format_date(d, self.config.date_order)).unwrap_or_default();
                 self.mode = Mode::Deadline(LineEditor::new(&current), task.id);
             }
             Action::EditTitle => self.mode = Mode::EditTitle(LineEditor::new(&task.title), Target::Existing(task.id)),
@@ -1271,7 +1271,7 @@ impl App {
 
     fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
         let today = self.ctx.today;
-        let (title, when) = split_title_when(title, today);
+        let (title, when) = split_title_when(title, today, self.config.date_order);
         let title = title.as_str();
         let selected = self.selected_task().cloned();
         let key = self.selected_key().cloned();

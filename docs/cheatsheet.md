@@ -168,7 +168,9 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `+3, 3d, +3d, in 3 days` | In 3 days |
 | `2w, +2w, in 2 weeks` | In 2 weeks |
 | `oct 20, 20 oct, october 20` | This year, or next if it has passed |
-| `2026-10-20` | That exact day |
+| `2026-10-20, 2026/10/20` | That day, whatever the date format |
+| `20-10-2026, 20/10/2026, 20.10.2026` | That day, with date_format = "DD-MM-YYYY" |
+| `10-20-2026, 10/20/2026` | That day, with date_format = "MM-DD-YYYY" |
 | `anytime, someday, inbox` | No date: that list |
 
 ## Dates with a reminder (`w`)
@@ -199,6 +201,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `Pay rent tomorrow` | “Pay rent”, tomorrow |
 | `Call mom friday 9am` | “Call mom”, Friday, reminder at 09:00 |
 | `Review PR in 3 days` | “Review PR”, in 3 days |
+| `Pay rent 20-10-2026` | “Pay rent”, Oct 20 (with date_format = "DD-MM-YYYY") |
 | `Call Tom` | Stays “Call Tom”: short forms like tom, fri, +3 or 3d never schedule from a title |
 
 ## From the shell
@@ -213,3 +216,5 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
 
 A deadline (`!`) takes the same dates, except anytime, someday and inbox; leave it empty or type `none` to remove it.
+
+Pick how you write numeric dates in `~/.config/omagtd/config.toml`: `date_format = "DD-MM-YYYY"` (or `"MM-DD-YYYY"`; the default is `"YYYY-MM-DD"`). Restart omagtd after changing it.

@@ -799,6 +799,22 @@ fn pasted_text_is_text_not_commands() {
     assert_eq!(find(&app, "Call the bank about fees").notes, "line one\nline two", "notes keep lines");
 }
 
+#[test]
+fn titles_and_deadlines_use_the_chosen_date_format() {
+    let now = at(10, 10);
+    let config = Config { date_order: crate::domain::parse::DateOrder::DayMonthYear, ..Config::default() };
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap();
+    keys(&mut app, "1nPay rent 20-10-2026\n", now);
+    assert_eq!(find(&app, "Pay rent").start_date, crate::domain::day::from_text("2026-10-20"));
+    keys(&mut app, "nTaxes\n!31/12/2026\n", now);
+    assert_eq!(find(&app, "Taxes").deadline, crate::domain::day::from_text("2026-12-31"));
+    keys(&mut app, "!", now);
+    match app.mode() {
+        Mode::Deadline(editor, _) => assert_eq!(editor.text(), "31-12-2026", "shown the way it is typed"),
+        other => panic!("{other:?}"),
+    }
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
@@ -816,7 +832,7 @@ fn undo_never_deletes_what_another_window_added() {
     let mut app = file_app(&path, now);
     keys(&mut app, "1nBuy milk\n", now);
     // The quick-entry window (another process) adds a to-do while the app is open.
-    crate::capture::add(&Store::open(&path).unwrap(), "Call mom", "", None, now).unwrap();
+    crate::capture::add(&Store::open(&path).unwrap(), "Call mom", "", None, now, Default::default()).unwrap();
     app.handle(AppEvent::Tick, now);
     keys(&mut app, "u", now);
     let titles = |app: &App| app.tasks().iter().map(|t| t.title.clone()).collect::<Vec<_>>();

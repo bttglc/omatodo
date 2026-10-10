@@ -163,8 +163,9 @@ fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Res
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     let now = clock.now();
-    let (shown, _) = omagtd::capture::resolve(title, when, now.date_naive())?;
-    let destination = omagtd::capture::add(&store, title, notes, when, now)?;
+    let order = Config::load().0.date_order;
+    let (shown, _) = omagtd::capture::resolve(title, when, now.date_naive(), order)?;
+    let destination = omagtd::capture::add(&store, title, notes, when, now, order)?;
     println!("Added \u{201c}{shown}\u{201d} → {destination}");
     Ok(())
 }
@@ -177,7 +178,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let store = open_store(db)?;
     require_terminal()?;
     let (theme, _) = Theme::load();
-    let mut quick = Quick::default();
+    let mut quick = Quick { order: Config::load().0.date_order, ..Quick::default() };
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
     let result = (|| -> Result<()> {

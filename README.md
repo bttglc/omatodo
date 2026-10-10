@@ -51,7 +51,7 @@ until they're logged (at midnight by default).
 | `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards) |
 | `x` / `X` | complete / cancel (again to reopen) |
 | `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
-| `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20` — add a time for a reminder: `fri 9am` |
+| `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20`, `20-10-2026` (see `date_format`) — add a time for a reminder: `fri 9am` |
 | `!` | deadline |
 | `R` | repeat: `daily`, `every 2 weeks`, `every mon,thu`, `weekdays`, `after 3 days`, `none` |
 | `T` / `#` | tags (comma-separated) / filter by tag |
@@ -86,8 +86,9 @@ omagtd notify                             # send due reminders (the systemd time
 `~/.config/omagtd/config.toml` (optional):
 
 ```toml
-logbook = "daily"   # immediately | daily | manual
-icons = "nerd"      # nerd (Omarchy's default font) | ascii
+logbook = "daily"           # immediately | daily | manual
+icons = "nerd"              # nerd (Omarchy's default font) | ascii
+date_format = "YYYY-MM-DD"  # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
 ```
 
 Data lives in `~/.local/share/omagtd/omagtd.db` (SQLite); `--db PATH` uses another file.

@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::app::editor::{EditOutcome, LineEditor};
 use crate::domain::day::Day;
-use crate::domain::parse::{parse_when_time, split_title_when, Scheduled};
+use crate::domain::parse::{parse_when_time, split_title_when, DateOrder, Scheduled};
 use crate::domain::when::{placement, When};
 use crate::store::{NewTask, Store};
 
@@ -29,17 +29,24 @@ pub fn describe(scheduled: Option<Scheduled>) -> String {
 }
 
 /// The title and schedule a capture line resolves to.
-pub fn resolve(title: &str, when: Option<&str>, today: Day) -> Result<(String, Option<Scheduled>)> {
+pub fn resolve(title: &str, when: Option<&str>, today: Day, order: DateOrder) -> Result<(String, Option<Scheduled>)> {
     match when {
-        Some(text) => Ok((title.trim().to_string(), Some(parse_when_time(text, today).map_err(|e| anyhow!(e))?))),
-        None => Ok(split_title_when(title, today)),
+        Some(text) => Ok((title.trim().to_string(), Some(parse_when_time(text, today, order).map_err(|e| anyhow!(e))?))),
+        None => Ok(split_title_when(title, today, order)),
     }
 }
 
 /// Adds a to-do (Inbox unless scheduled) and returns where it went.
-pub fn add(store: &Store, title: &str, notes: &str, when: Option<&str>, now: DateTime<Local>) -> Result<String> {
+pub fn add(
+    store: &Store,
+    title: &str,
+    notes: &str,
+    when: Option<&str>,
+    now: DateTime<Local>,
+    order: DateOrder,
+) -> Result<String> {
     let today = now.date_naive();
-    let (title, scheduled) = resolve(title, when, today)?;
+    let (title, scheduled) = resolve(title, when, today, order)?;
     if title.is_empty() {
         return Err(anyhow!("the to-do needs a title"));
     }
@@ -67,12 +74,14 @@ pub enum QuickOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct Quick {
     pub editor: LineEditor,
+    /// How numeric dates in the line are read.
+    pub order: DateOrder,
 }
 
 impl Quick {
     /// "Title → where it goes", for the live preview line.
     pub fn preview(&self, today: Day) -> String {
-        let (title, scheduled) = split_title_when(self.editor.text(), today);
+        let (title, scheduled) = split_title_when(self.editor.text(), today, self.order);
         format!("{title} → {}", describe(scheduled))
     }
 
@@ -83,8 +92,8 @@ impl Quick {
         match self.editor.handle(key) {
             EditOutcome::Submit(text) if text.trim().is_empty() => Ok(QuickOutcome::Quit),
             EditOutcome::Submit(text) => {
-                let (title, _) = split_title_when(&text, now.date_naive());
-                let destination = add(store, &text, "", None, now)?;
+                let (title, _) = split_title_when(&text, now.date_naive(), self.order);
+                let destination = add(store, &text, "", None, now, self.order)?;
                 Ok(QuickOutcome::Saved(format!("Added \u{201c}{title}\u{201d} → {destination}")))
             }
             EditOutcome::Cancel => Ok(QuickOutcome::Quit),
@@ -107,12 +116,12 @@ mod tests {
     #[test]
     fn add_returns_destination() {
         let store = Store::in_memory().unwrap();
-        assert_eq!(add(&store, "Buy milk", "", None, now()).unwrap(), "Inbox");
-        assert_eq!(add(&store, "Pay rent tomorrow", "", None, now()).unwrap(), "Sun, Oct 11");
-        assert_eq!(add(&store, "Read", "", Some("tonight 9pm"), now()).unwrap(), "This Evening at 21:00");
+        assert_eq!(add(&store, "Buy milk", "", None, now(), DateOrder::default()).unwrap(), "Inbox");
+        assert_eq!(add(&store, "Pay rent tomorrow", "", None, now(), DateOrder::default()).unwrap(), "Sun, Oct 11");
+        assert_eq!(add(&store, "Read", "", Some("tonight 9pm"), now(), DateOrder::default()).unwrap(), "This Evening at 21:00");
         let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(titles, ["Buy milk", "Pay rent", "Read"]);
-        assert!(add(&store, "x", "", Some("blurp"), now()).is_err());
+        assert!(add(&store, "x", "", Some("blurp"), now(), DateOrder::default()).is_err());
     }
 
     #[test]

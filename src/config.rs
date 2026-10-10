@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::domain::parse::DateOrder;
 use crate::domain::rules::LogbookMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +16,8 @@ pub enum Icons {
 pub struct Config {
     pub logbook: LogbookMode,
     pub icons: Icons,
+    /// How numeric dates are typed: `date_format = "DD-MM-YYYY"`.
+    pub date_order: DateOrder,
 }
 
 impl Config {
@@ -31,6 +34,14 @@ impl Config {
                 ("icons", "nerd") => config.icons = Icons::Nerd,
                 ("icons", "ascii") => config.icons = Icons::Ascii,
                 ("icons", other) => return Err(format!("icons must be nerd or ascii (got {other:?})")),
+                ("date_format", other) => {
+                    config.date_order = match other.to_uppercase().as_str() {
+                        "YYYY-MM-DD" => DateOrder::YearMonthDay,
+                        "DD-MM-YYYY" => DateOrder::DayMonthYear,
+                        "MM-DD-YYYY" => DateOrder::MonthDayYear,
+                        _ => return Err(format!("date_format must be YYYY-MM-DD, DD-MM-YYYY or MM-DD-YYYY (got {other:?})")),
+                    }
+                }
                 (other, _) => return Err(format!("unknown setting `{other}`")),
             }
         }
@@ -86,5 +97,16 @@ mod tests {
         let (config, warning) = Config::load_from(std::path::Path::new("/nonexistent/omagtd/config.toml"));
         assert_eq!(config, Config::default());
         assert_eq!(warning, None);
+    }
+
+    #[test]
+    fn date_format_setting() {
+        use crate::domain::parse::DateOrder;
+        let order = |text: &str| Config::parse(text).map(|c| c.date_order);
+        assert_eq!(order(""), Ok(DateOrder::YearMonthDay));
+        assert_eq!(order("date_format = \"DD-MM-YYYY\""), Ok(DateOrder::DayMonthYear));
+        assert_eq!(order("date_format = \"mm-dd-yyyy\""), Ok(DateOrder::MonthDayYear));
+        assert_eq!(order("date_format = \"YYYY-MM-DD\""), Ok(DateOrder::YearMonthDay));
+        assert!(order("date_format = \"DD/MM/YY\"").unwrap_err().contains("DD-MM-YYYY"));
     }
 }
