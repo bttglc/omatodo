@@ -498,6 +498,9 @@ fn new_row_line_wraps() {
     keys(&mut app, "1n");
     let joined = |app: &App| screen_text(&render_buffer(app, 80, 24)).iter().map(|r| r.trim().to_string()).collect::<Vec<_>>().join(" ");
     assert!(joined(&app).contains("\"quotes\" keep text"), "the legend is whole: {}", joined(&app));
+    let rows = screen_text(&render_buffer(&app, 80, 24));
+    let list_pane = |r: &String| r.split_once('│').map_or(r.clone(), |(_, list)| list.to_string());
+    assert!(!rows.iter().any(|r| list_pane(r).trim_start().starts_with('·')), "a wrapped line never starts with a separator:\n{}", rows.join("\n"));
     keys(&mut app, "Fix fence +Garden work %Outdoor tomorrow\n");
     assert!(joined(&app).contains("Create project \"Garden work\" and area \"Outdoor\"?"), "{}", joined(&app));
     assert!(!joined(&app).contains("Enter yes"), "the key bar says the keys");

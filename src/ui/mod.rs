@@ -210,7 +210,12 @@ pub(crate) fn help_lines(theme: &Theme, help: &title::Help, indent: usize, width
         _ => Style::new().fg(theme.dim),
     };
     let room = width.saturating_sub(indent).max(1);
-    let mut lines = text::wrap_text(help.text(), room);
+    // A wrapped line never starts with a separator: "·  \"quotes\" keep text" → "\"quotes\" keep text".
+    let mut lines: Vec<String> = text::wrap_text(help.text(), room)
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| if i == 0 { line } else { line.trim_start().trim_start_matches('·').trim_start().to_string() })
+        .collect();
     if lines.len() > max_lines.max(1) {
         lines.truncate(max_lines.max(1));
         let last = lines.pop().unwrap_or_default();
