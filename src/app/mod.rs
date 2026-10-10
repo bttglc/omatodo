@@ -116,6 +116,12 @@ pub enum AppEvent {
 /// Delivers a reminder: (title, body).
 pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
 
+/// A tick reloads only when another window wrote (`data_version` moved) or a new minute began
+/// (reminders come due, midnight rolls Today over); otherwise it costs one cheap query.
+fn should_reload(seen_version: i64, version: i64, seen_minute: i64, minute: i64) -> bool {
+    version != seen_version || minute != seen_minute
+}
+
 pub struct App {
     store: Store,
     config: Config,
@@ -148,6 +154,9 @@ pub struct App {
     tab_cycle: Option<(usize, Vec<String>, usize)>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
+    /// `data_version` and minute (unix minutes) at the last reload, for ticks.
+    seen_version: i64,
+    seen_minute: i64,
 }
 
 impl App {
@@ -177,6 +186,8 @@ impl App {
             undo_version: 0,
             tab_cycle: None,
             marked: Vec::new(),
+            seen_version: 0,
+            seen_minute: 0,
         };
         app.undo_version = app.store.data_version()?;
         app.reload(now)?;
@@ -204,7 +215,13 @@ impl App {
                 self.on_paste(&text);
                 Ok(())
             }
-            AppEvent::Tick | AppEvent::Resize => Ok(()),
+            AppEvent::Tick => match self.store.data_version() {
+                Ok(version) if !should_reload(self.seen_version, version, self.seen_minute, now.timestamp().div_euclid(60)) => {
+                    return;
+                }
+                _ => Ok(()),
+            },
+            AppEvent::Resize => Ok(()),
         };
         if let Err(e) = result.and_then(|_| self.reload(now)) {
             self.status = Some(format!("Error: {e:#}"));
@@ -509,6 +526,8 @@ impl App {
             .and_then(|m| m.and_local_timezone(Local).earliest())
             .map_or(now.timestamp(), |m| m.timestamp());
         let cutoff = log_cutoff(self.config.logbook, now.timestamp(), midnight, manual).max(manual.unwrap_or(i64::MIN));
+        self.seen_version = self.store.data_version()?;
+        self.seen_minute = now.timestamp().div_euclid(60);
         self.ctx = Ctx { today, now: now.timestamp(), log_cutoff: cutoff };
         self.offset = *now.offset();
         self.sidebar = sidebar_entries(&self.world, &self.ctx);

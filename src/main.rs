@@ -42,8 +42,8 @@ Config: $XDG_CONFIG_HOME/omagtd/config.toml (logbook = immediately|daily|manual,
 Press ? inside omagtd for keys.
 ";
 
-/// How often to re-check the day (midnight rollover, daily Logbook).
-const TICK: Duration = Duration::from_secs(30);
+/// How often to look for changes from other windows (and the minute and day rolling over).
+const TICK: Duration = Duration::from_secs(1);
 
 enum Command {
     Run { db: Option<PathBuf> },

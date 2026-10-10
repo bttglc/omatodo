@@ -905,6 +905,26 @@ fn undo_never_deletes_what_another_window_added() {
 }
 
 #[test]
+fn a_tick_shows_what_another_window_added() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let mut app = file_app(&path, now);
+    keys(&mut app, "1", now);
+    let entry = crate::capture::Entry { title: "From quick entry", ..Default::default() };
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
+    app.handle(AppEvent::Tick, now + Duration::seconds(1));
+    assert_eq!(task_titles(&app), ["From quick entry"]);
+}
+
+#[test]
+fn ticks_reload_only_when_something_changed() {
+    assert!(!should_reload(5, 5, 100, 100), "same data, same minute");
+    assert!(should_reload(5, 6, 100, 100), "another window wrote");
+    assert!(should_reload(5, 5, 100, 101), "a new minute (reminders, midnight)");
+}
+
+#[test]
 fn a_reminder_timer_with_nothing_to_do_keeps_undo() {
     let now = at(10, 10);
     let dir = tempfile::tempdir().unwrap();
