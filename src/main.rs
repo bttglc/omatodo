@@ -152,12 +152,20 @@ fn require_terminal() -> Result<()> {
     }
 }
 
+fn db_path(db: Option<PathBuf>) -> Result<PathBuf> {
+    match db {
+        Some(path) => Ok(path),
+        None => default_db_path(),
+    }
+}
+
 fn open_store(db: Option<PathBuf>) -> Result<Store> {
-    let path = match db {
-        Some(path) => path,
-        None => default_db_path()?,
-    };
-    Store::open(&path)
+    Store::open(&db_path(db)?)
+}
+
+/// Today's backup, if it isn't there yet; problems are reported, never fatal.
+fn backup(store: &Store, path: &std::path::Path, today: chrono::NaiveDate) -> Option<String> {
+    omagtd::backup::backup_if_due(store, path, today).err().map(|e| format!("Backup failed: {e:#}"))
 }
 
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
@@ -204,8 +212,12 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
 /// Sends due reminders once and exits.
 fn notify(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     let now = clock.now();
+    if let Some(problem) = backup(&store, &path, now.date_naive()) {
+        eprintln!("omagtd: {problem}");
+    }
     // The app may be closed: make today's repeating to-dos first, so their reminders can fire.
     store.run_repeats(now.date_naive(), now.timestamp())?;
     omagtd::notify::deliver(&store, &Config::load().0, now.naive_local(), omagtd::notify::send)?;
@@ -214,15 +226,17 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
 
 fn run(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     require_terminal()?;
+    let backup_problem = backup(&store, &path, clock.now().date_naive());
     let (config, config_warning) = Config::load();
     let (theme, theme_warning) = Theme::load_choice(config.theme.as_deref());
     let mut app = App::new(store, config, theme, clock.now())?;
     if let Some(path) = omagtd::config::config_path() {
         app.set_config_path(path);
     }
-    app.set_status(config_warning.or(theme_warning));
+    app.set_status(config_warning.or(theme_warning).or(backup_problem));
     app.set_notifier(Box::new(omagtd::notify::send));
 
     let (tx, rx) = mpsc::channel();

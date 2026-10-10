@@ -167,6 +167,12 @@ impl Store {
         Ok(rows.into_iter().filter_map(|(d, name)| day::from_text(&d).map(|d| (d, name))).collect())
     }
 
+    /// Writes a consistent copy of the whole database to `path` (which must not exist).
+    pub fn vacuum_into(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
     pub fn schema_version(&self) -> Result<i64> {
         schema::version(&self.conn)
     }
