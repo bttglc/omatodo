@@ -234,7 +234,9 @@ pub fn hint(before_cursor: &str, places: &Places) -> Option<String> {
 pub fn pasted_titles(text: &str) -> Vec<String> {
     text.lines()
         .map(|line| {
-            let mut line = line.trim();
+            // A trailing space lets a bare marker (`-`, `- [ ]`, `1.`) strip down to nothing.
+            let padded = format!("{} ", line.trim());
+            let mut line = padded.as_str();
             if let Some(rest) = ["- ", "* ", "• ", "+ "].iter().find_map(|m| line.strip_prefix(m)) {
                 line = rest.trim_start();
             } else if let Some((number, rest)) = line.split_once([')', '.'])
@@ -247,7 +249,7 @@ pub fn pasted_titles(text: &str) -> Vec<String> {
             if let Some(rest) = ["[ ] ", "[x] ", "[X] "].iter().find_map(|m| line.strip_prefix(m)) {
                 line = rest.trim_start();
             }
-            line.to_string()
+            line.trim().to_string()
         })
         .filter(|line| !line.is_empty())
         .collect()

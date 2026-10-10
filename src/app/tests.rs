@@ -1101,6 +1101,32 @@ fn timed_todos_sort_first_by_time() {
     assert!(at("Gym") < at("Dentist") && at("Dentist") < at("Buy bread"), "on an Upcoming day too: {titles:?}");
 }
 
+#[test]
+fn a_paste_that_adds_nothing_says_nothing() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1", now);
+    app.handle(AppEvent::Paste("\n   \r\n-\n- [ ]\n* \n1.\n".to_string()), now);
+    assert!(app.tasks().is_empty(), "bare list markers are not to-dos");
+    assert_eq!(app.status(), None);
+}
+
+#[test]
+fn moving_against_the_time_order_says_why() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    let why = Some("Timed to-dos stay in time order · w changes the time");
+    keys(&mut app, "2nRead\nnStandup 9am\n", now);
+    assert_eq!(task_titles(&app), ["Standup", "Read"]);
+    assert_eq!(app.selected_task().unwrap().title, "Standup");
+    keys(&mut app, "J", now);
+    assert_eq!((task_titles(&app), app.status()), (vec!["Standup".to_string(), "Read".to_string()], why), "a timed to-do");
+    keys(&mut app, "jK", now);
+    assert_eq!(app.status(), why, "an untimed one against a timed neighbor");
+    keys(&mut app, "nWrite\nK", now);
+    assert_eq!((task_titles(&app), app.status()), (vec!["Standup".to_string(), "Write".to_string(), "Read".to_string()], None), "untimed ones still reorder");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

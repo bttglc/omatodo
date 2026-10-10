@@ -1681,6 +1681,12 @@ impl App {
         let Some(pos) = ids.iter().position(|&id| id == task.id) else { return Ok(()) };
         let other = if up { pos.checked_sub(1) } else { Some(pos + 1).filter(|&p| p < ids.len()) };
         if let Some(other) = other {
+            // Today and Upcoming show timed to-dos by their time, whatever their order says.
+            let timed = |id: i64| self.world.task(id).is_some_and(|t| t.reminder.is_some());
+            if matches!(self.place, Place::List(ListId::Today | ListId::Upcoming)) && (timed(task.id) || timed(ids[other])) {
+                self.status = Some("Timed to-dos stay in time order · w changes the time".to_string());
+                return Ok(());
+            }
             ids.swap(pos, other);
             self.store.reorder(&ids, self.order_field())?;
         }
@@ -1724,6 +1730,9 @@ impl App {
             }
         }
         let skipped = titles.len().saturating_sub(MAX_PASTED);
+        if added == 0 && skipped == 0 {
+            return Ok(());
+        }
         let noun = if added == 1 { "to-do" } else { "to-dos" };
         self.status = Some(match skipped {
             0 => format!("Added {added} {noun}"),
