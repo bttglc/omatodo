@@ -193,10 +193,9 @@ impl Quick {
     }
 
     /// The line under the input: a hint at the cursor, what the line means, or the legend.
-    pub fn help(&self, today: Day) -> Option<title::Help> {
-        let text = self.editor.text();
-        let meaning = (!text.trim().is_empty()).then(|| self.preview(today));
-        title::Help::pick(text, self.editor.before_cursor(), &self.places, meaning)
+    pub fn help(&self, today: Day) -> title::Help {
+        let meaning = (!self.editor.text().trim().is_empty()).then(|| self.preview(today));
+        title::Help::pick(self.editor.before_cursor(), &self.places, meaning)
     }
 
     /// The recognized parts of the input, for coloring.

@@ -653,10 +653,10 @@ impl App {
     }
 
     /// The line under the new to-do being typed: a hint at the cursor, what the line means, or
-    /// the legend while it is empty.
+    /// the legend until something is recognized.
     pub fn new_todo_help(&self) -> Option<title::Help> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        title::Help::pick(editor.text(), editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview())
+        Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview()))
     }
 
     /// The recognized parts of the new to-do being typed, for coloring.

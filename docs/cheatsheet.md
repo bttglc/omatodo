@@ -247,7 +247,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `omagtd --db ~/test.db` | Use another database |
 | `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
 
-While you type a new to-do, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; before you type, it shows what you can write.
+While you type a new to-do, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
 
 A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time ahead of the rest of its day.
 

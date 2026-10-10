@@ -90,8 +90,8 @@ Standup +Work #calls weekdays 9:30 by fri
 - Text in quotes is always text: `Read "Tomorrow and tomorrow"`.
 
 While you type, what omagtd recognized is colored and the line under it says what it understood
-(`→ Work · Weekdays at 09:30 from Mon, Oct 12 · due Fri, Oct 16 · #calls`); before you type, it shows
-what you can write. Quick entry and `omagtd add` read lines the same way.
+(`→ Work · Weekdays at 09:30 from Mon, Oct 12 · due Fri, Oct 16 · #calls`); until it recognizes
+something, it shows what you can write. Quick entry and `omagtd add` read lines the same way.
 
 A to-do with a day and a time reads like an appointment: the time comes first (`09:30  Standup`) and it
 sorts by time ahead of the rest of its day in Today and Upcoming.

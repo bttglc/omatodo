@@ -332,7 +332,10 @@ fn hint_line_shows_legend_then_meaning() {
     keys(&mut app, "1n");
     let screen = render(&app, 100, 20);
     assert!(screen.contains("+project  %area  #tag"), "the legend before anything is typed:\n{screen}");
-    keys(&mut app, "Buy tiles +k");
+    keys(&mut app, "Buy tiles ");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("+project  %area  #tag"), "and while nothing is recognized:\n{screen}");
+    keys(&mut app, "+k");
     let screen = render(&app, 100, 20);
     assert!(screen.contains("+Kitchen"), "matching names after a marker:\n{screen}");
     keys(&mut app, "itchen tomorrow 9am");

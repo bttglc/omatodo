@@ -87,15 +87,12 @@ pub enum Help {
 }
 
 impl Help {
-    /// The hint at the cursor wins; then the meaning; an empty line shows the legend.
-    pub fn pick(line: &str, before_cursor: &str, places: &Places, meaning: Option<String>) -> Option<Help> {
-        if let Some(hint) = hint(before_cursor, places) {
-            return Some(Help::Hint(hint));
-        }
-        match meaning {
-            Some(meaning) => Some(Help::Meaning(meaning)),
-            None if line.trim().is_empty() => Some(Help::Legend),
-            None => None,
+    /// The hint at the cursor wins; then the meaning; until something is recognized, the legend.
+    pub fn pick(before_cursor: &str, places: &Places, meaning: Option<String>) -> Help {
+        match (hint(before_cursor, places), meaning) {
+            (Some(hint), _) => Help::Hint(hint),
+            (None, Some(meaning)) => Help::Meaning(meaning),
+            (None, None) => Help::Legend,
         }
     }
 

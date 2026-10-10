@@ -90,10 +90,8 @@ pub fn draw_quick(frame: &mut Frame, quick: &crate::capture::Quick, theme: &Them
     frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
     let cursor = 3 + text::width(before) as u16;
     frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
-    if let Some(help) = quick.help(today) {
-        let line = help_line(theme, &help, 3, area.width as usize);
-        frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2, area.width, 1));
-    }
+    let line = help_line(theme, &quick.help(today), 3, area.width as usize);
+    frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2, area.width, 1));
 }
 
 /// `text` (which starts at byte `offset` of the typed line) split into styled pieces: recognized
