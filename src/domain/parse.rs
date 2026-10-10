@@ -103,9 +103,9 @@ fn safe_in_title(phrase: &str) -> bool {
     phrase.split_whitespace().all(|word| {
         let word = word.to_lowercase();
         let compact_relative = word.starts_with('+')
-            || (word.len() > 1
-                && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit())
-                && (word.ends_with('d') || word.ends_with('w')));
+            || word
+                .strip_suffix(['d', 'w'])
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
         !AMBIGUOUS.contains(&word.as_str()) && !compact_relative
     })
 }
@@ -299,6 +299,8 @@ mod tests {
             ("Buy 2 apples", "Buy 2 apples", None),
             ("Enjoy the sun", "Enjoy the sun", None),
             ("tomorrow", "tomorrow", None),
+            ("Call José", "Call José", None),
+            ("Pagare il caffè", "Pagare il caffè", None),
         ];
         for (input, title, when) in cases {
             assert_eq!(split_title_when(input, today()), (title.to_string(), *when), "{input:?}");
