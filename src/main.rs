@@ -384,15 +384,17 @@ impl InputGate {
 fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, notes: &str) -> Result<String> {
     let file = std::env::temp_dir().join(format!("omagtd-notes-{}.md", std::process::id()));
     std::fs::write(&file, notes)?;
+    let mut command = editor_command();
+    let program = command.remove(0);
+    // Nothing between pause and resume may return early, or omagtd would stop reading keys.
     input.pause();
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
-    let mut command = editor_command();
-    let program = command.remove(0);
     let status = std::process::Command::new(&program).args(&command).arg(&file).status();
+    // A fresh terminal redraws everything on its first frame. (Terminal::clear would first ask
+    // the terminal for the cursor position, which can time out.)
     *terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
-    terminal.clear()?;
     input.resume();
     let status = status.with_context(|| format!("could not run {program}"))?;
     let edited = std::fs::read_to_string(&file);
