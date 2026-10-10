@@ -423,3 +423,18 @@ fn quick_entry_asks_before_creating() {
     let garden = tasks.iter().find(|t| t.title == "Garden").unwrap();
     assert_eq!(tasks.iter().find(|t| t.title == "Fix fence").unwrap().project, Some(garden.id));
 }
+
+#[test]
+fn question_is_bold() {
+    let mut app = seeded();
+    keys(&mut app, "1nFix fence +Garden\n");
+    let buffer = render_buffer(&app, 100, 20);
+    let (x, y) = (0..buffer.area.height)
+        .find_map(|y| {
+            let row: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_string()).collect();
+            row.find("Create project").map(|at| (row[..at].chars().count() as u16, y))
+        })
+        .expect("the question is on screen");
+    assert!(buffer[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD), "it stands out without relying on color");
+    assert_eq!(buffer[(x, y)].fg, ratatui::style::Color::Yellow, "in the theme's own yellow");
+}

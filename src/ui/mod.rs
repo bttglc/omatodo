@@ -130,7 +130,12 @@ pub(crate) fn help_line(theme: &Theme, help: &title::Help, indent: usize, width:
         _ => theme.dim,
     };
     let text = text::fit(help.text(), width.saturating_sub(indent));
-    Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(text, Style::new().fg(color))])
+    let style = match help {
+        // The question also stands out without relying on the theme's yellow.
+        title::Help::Question(_) => Style::new().fg(color).add_modifier(Modifier::BOLD),
+        _ => Style::new().fg(color),
+    };
+    Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(text, style)])
 }
 
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
