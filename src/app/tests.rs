@@ -1236,6 +1236,16 @@ fn paste_asks_once_for_new_names() {
     assert!(!app.tasks().iter().any(|t| t.title.contains("Rake")), "any other key cancels the paste");
 }
 
+#[test]
+fn idle_ticks_ask_for_no_redraw() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    app.handle(AppEvent::Tick, now);
+    assert!(!app.handle(AppEvent::Tick, now), "nothing changed: no redraw (it would reset the cursor blink)");
+    assert!(app.handle(AppEvent::Tick, now + chrono::Duration::minutes(1)), "a new minute redraws");
+    assert!(app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), now), "keys redraw");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

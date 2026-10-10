@@ -374,20 +374,25 @@ fn run(db: Option<PathBuf>) -> Result<()> {
 
     let mut ui_state = UiState::default();
     let result = (|| -> Result<()> {
+        let mut dirty = true;
         loop {
-            terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
+            if std::mem::take(&mut dirty) {
+                terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
+            }
             let Ok(event) = rx.recv() else { return Ok(()) };
-            app.handle(event, clock.now());
+            dirty |= app.handle(event, clock.now());
             // Drain whatever else is queued before redrawing (key repeat, paste).
             while let Ok(event) = rx.try_recv() {
-                app.handle(event, clock.now());
+                dirty |= app.handle(event, clock.now());
             }
             if let Some(url) = app.take_open_url()
                 && let Err(e) = omagtd::links::open(&url)
             {
                 app.set_status(Some(e));
+                dirty = true;
             }
             if let Some(notes) = app.take_external_edit() {
+                dirty = true;
                 match edit_in_editor(&mut terminal, &input, &notes) {
                     Ok(edited) => app.finish_external_edit(edited),
                     Err(e) => app.set_status(Some(format!("Editor: {e:#}"))),

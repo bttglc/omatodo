@@ -248,7 +248,9 @@ impl App {
         Ok(app)
     }
 
-    pub fn handle(&mut self, event: AppEvent, now: DateTime<Local>) {
+    /// Handles one event; returns whether the screen needs drawing again (an idle tick doesn't:
+    /// redrawing would only restart the terminal's cursor blink).
+    pub fn handle(&mut self, event: AppEvent, now: DateTime<Local>) -> bool {
         let result = match event {
             AppEvent::Key(key) if self.mode == Mode::Normal && matches!(action_for(key), Some(Action::Undo | Action::Redo)) => {
                 self.status = None;
@@ -288,7 +290,7 @@ impl App {
             },
             AppEvent::Tick => match self.store.data_version() {
                 Ok(version) if !should_reload(self.seen_version, version, self.seen_minute, now.timestamp().div_euclid(60)) => {
-                    return;
+                    return false;
                 }
                 _ => Ok(()),
             },
@@ -297,6 +299,7 @@ impl App {
         if let Err(e) = result.and_then(|_| self.reload(now)) {
             self.status = Some(format!("Error: {e:#}"));
         }
+        true
     }
 
     /// Runs a user action; if it wrote anything, the state before it becomes an undo step.
