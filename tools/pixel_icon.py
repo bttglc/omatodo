@@ -36,12 +36,17 @@ def runs(grid):
             yield start, y, x - start
 
 
+# The Omarchy launcher draws app icons 18 px square (twice that on HiDPI) and prefers the SVG.
+# Framing the 15-cell grid in 18 units, one cell from the top left, puts every cell on a whole
+# screen pixel there, so the art stays sharp instead of being smoothed.
+SVG_FRAME = 18
+
+
 def svg(grid):
-    n = len(grid)
-    rects = "\n    ".join(f'<rect x="{x}" y="{y}" width="{w}" height="1"/>' for x, y, w in runs(grid))
+    rects = "\n    ".join(f'<rect x="{x + 1}" y="{y + 1}" width="{w}" height="1"/>' for x, y, w in runs(grid))
     color = "#%02x%02x%02x" % COLOR
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="256" height="256" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SVG_FRAME} {SVG_FRAME}" width="256" height="256" '
         f'shape-rendering="crispEdges">\n  <g fill="{color}">\n    {rects}\n  </g>\n</svg>\n'
     )
 
