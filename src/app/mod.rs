@@ -446,11 +446,15 @@ impl App {
         self.fetch_missing_holidays();
     }
 
+    /// Saves settings to config.toml (edited in place; see `Config::save`).
     fn save_config(&mut self) {
-        if let Some(path) = &self.config_path
-            && let Err(e) = self.config.save(path)
-        {
-            self.status = Some(format!("Could not save settings: {e}"));
+        let Some(path) = &self.config_path else { return };
+        match self.config.save(path) {
+            Ok(None) => {}
+            Ok(Some(backup)) => {
+                self.status = Some(format!("config.toml couldn't be edited, so it was rewritten; your old file is {}", backup.display()));
+            }
+            Err(e) => self.status = Some(format!("Could not save settings: {e}")),
         }
     }
 
@@ -1075,11 +1079,7 @@ impl App {
             self.theme = theme;
             self.status = warning;
         }
-        if let Some(path) = &self.config_path
-            && let Err(e) = self.config.save(path)
-        {
-            self.status = Some(format!("Could not save settings: {e}"));
-        }
+        self.save_config();
         Ok(())
     }
 

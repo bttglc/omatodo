@@ -90,8 +90,9 @@ omagtd --db new.db import backup.json     # into an empty database
 
 ## Settings
 
-Press `,` in omagtd. Changes apply at once and are saved to `~/.config/omagtd/config.toml`
-(hand-editable too):
+Press `,` in omagtd. Changes apply at once and are saved to `~/.config/omagtd/config.toml`.
+You can edit that file by hand too: saving from omagtd changes only the settings you changed and
+keeps your comments, blank lines and order (a file it can't read is kept as `config.toml.bak`).
 
 ```toml
 logbook = "daily"            # immediately | daily | manual
