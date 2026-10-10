@@ -1,0 +1,159 @@
+//! Fuzzy matching for every picker, fzf-style: the letters typed must appear in order, apart or
+//! together; case and accents don't matter; matches at word starts and letters that run together
+//! score higher.
+
+/// How `query` matches `text`: a score (higher is better) and the character positions matched, for
+/// highlighting. Each word of the query must match on its own; nothing typed matches everything.
+pub fn find(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
+    let original: Vec<char> = text.chars().collect();
+    let folded: Vec<char> = original.iter().map(|&c| fold_char(c)).collect();
+    let mut total = 0;
+    let mut highlights = Vec::new();
+    for word in query.split_whitespace() {
+        let word: Vec<char> = word.chars().map(fold_char).collect();
+        let (score, positions) = find_word(&word, &original, &folded)?;
+        total += score;
+        highlights.extend(positions);
+    }
+    highlights.sort_unstable();
+    highlights.dedup();
+    Some((total, highlights))
+}
+
+/// `text` as matching sees it: lowercase, without accents (one character for one character).
+pub fn fold(text: &str) -> String {
+    text.chars().map(fold_char).collect()
+}
+
+fn fold_char(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ą' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'ď' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => 'e',
+        'ğ' => 'g',
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' => 'i',
+        'ł' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
+        'ř' => 'r',
+        'ś' | 'š' | 'ş' => 's',
+        'ť' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
+}
+
+/// One word: the earliest place it fits, tightened backwards to the shortest window, then scored.
+fn find_word(word: &[char], original: &[char], folded: &[char]) -> Option<(i32, Vec<usize>)> {
+    if word.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let mut k = 0;
+    let mut end = None;
+    for (i, &c) in folded.iter().enumerate() {
+        if c == word[k] {
+            k += 1;
+            if k == word.len() {
+                end = Some(i);
+                break;
+            }
+        }
+    }
+    let end = end?;
+    let (mut k, mut start) = (word.len(), end);
+    for i in (0..=end).rev() {
+        if folded[i] == word[k - 1] {
+            k -= 1;
+            if k == 0 {
+                start = i;
+                break;
+            }
+        }
+    }
+    let mut positions = Vec::with_capacity(word.len());
+    for (i, &c) in folded.iter().enumerate().take(end + 1).skip(start) {
+        if positions.len() < word.len() && c == word[positions.len()] {
+            positions.push(i);
+        }
+    }
+    Some((score(&positions, original), positions))
+}
+
+/// Each letter counts; a letter at a word start (the first one most) or right after the previous one
+/// counts more; gaps cost a little; the very start of the text counts most.
+fn score(positions: &[usize], text: &[char]) -> i32 {
+    let mut total = 0;
+    for (j, &p) in positions.iter().enumerate() {
+        total += 16;
+        let word_start = p == 0 || !text[p - 1].is_alphanumeric() || (text[p - 1].is_lowercase() && text[p].is_uppercase());
+        if word_start {
+            // The first letter at a word start counts double: "Kids…" for "kit" over "Pick it".
+            total += if j == 0 { 16 } else { 8 };
+        }
+        if j > 0 {
+            let gap = (p - positions[j - 1] - 1) as i32;
+            total += if gap == 0 { 6 } else { -(3 + (gap - 1).min(10)) };
+        }
+    }
+    if positions.first() == Some(&0) {
+        total += 4;
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subsequence_case_and_accents() {
+        assert!(find("bnkfee", "Call the bank about fees").is_some());
+        assert!(find("BNK", "call the bank").is_some());
+        assert!(find("jose", "Coffee with José").is_some());
+        assert!(find("café", "Cafe run").is_some(), "accents fold both ways");
+        assert!(find("zz", "Call the bank").is_none());
+        assert_eq!(find("", "anything"), Some((0, Vec::new())), "nothing typed matches everything");
+    }
+
+    #[test]
+    fn several_words_each_match() {
+        let (_, highlights) = find("bank fee", "Call the bank about fees").expect("both words");
+        assert_eq!(highlights, [9, 10, 11, 12, 20, 21, 22]);
+        assert!(find("bank zz", "Call the bank about fees").is_none(), "every word must match");
+    }
+
+    #[test]
+    fn ranking_prefers_word_starts_and_runs() {
+        let score = |text: &str| find("kit", text).unwrap_or_else(|| panic!("{text}")).0;
+        assert!(score("Kitchen") > score("Kids party tickets"), "a run beats letters apart");
+        assert!(score("Buy kitchen tiles") > score("Pick it up"), "a word start beats the middle of a word");
+        assert!(score("Kitchen") > score("Buy kitchen tiles"), "the very start is best");
+    }
+
+    #[test]
+    fn highlights_are_character_positions() {
+        assert_eq!(find("cafe", "🎂 Café").map(|(_, h)| h), Some(vec![2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn matches_unicode_safely() {
+        for text in ["日本語のタスク", "Ğüçlü gün", "e\u{301}clair", "🎂🎂🎂", "", " "] {
+            for query in ["本", "gun", "eclair", "🎂", "x", "é"] {
+                let _ = find(query, text);
+            }
+        }
+        assert_eq!(find("本", "日本語").map(|(_, h)| h), Some(vec![1]));
+    }
+
+    #[test]
+    fn scores_ten_thousand_items_quickly() {
+        let items: Vec<String> = (0..10_000).map(|n| format!("Task number {n} about the quarterly report and fees")).collect();
+        let start = std::time::Instant::now();
+        let found = items.iter().filter(|t| find("qrtfee", t).is_some()).count();
+        assert_eq!(found, 10_000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+}

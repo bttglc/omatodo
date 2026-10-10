@@ -635,3 +635,19 @@ fn tags_prompt_lists_tags_matching_the_word() {
     let bar = key_bar(&app);
     assert!(bar.contains("errands · work") && !bar.contains("· shopping"), "a new word: the ones not typed yet: {bar}");
 }
+
+#[test]
+fn matched_letters_are_highlighted() {
+    let mut app = seeded();
+    keys(&mut app, "1nCall the bank about fees\nFbnkfee");
+    let buffer = render_buffer(&app, 121, 34);
+    let rows = screen_text(&buffer);
+    let y = rows.iter().position(|r| r.contains("│ Call the bank about fees")).expect("the result row in the search box");
+    let x = rows[y].chars().collect::<Vec<_>>();
+    let at = |needle: &str| x.windows(needle.chars().count()).position(|w| w.iter().collect::<String>() == needle).unwrap() as u16;
+    let bank = at("bank");
+    assert_eq!(buffer[(bank, y as u16)].fg, ratatui::style::Color::Blue, "the matched b is in the accent color");
+    assert_eq!(buffer[(bank + 2, y as u16)].fg, ratatui::style::Color::Blue, "and the n");
+    assert_ne!(buffer[(bank + 1, y as u16)].fg, ratatui::style::Color::Blue, "the a wasn't typed");
+    assert_ne!(buffer[(at("Call"), y as u16)].fg, ratatui::style::Color::Blue, "an unmatched letter is not");
+}

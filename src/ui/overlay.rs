@@ -257,14 +257,19 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
 
     let visible = (inner.height - 1) as usize;
     let first = picker.selected.saturating_sub(visible.saturating_sub(1));
-    for (row, (i, item)) in matches.iter().enumerate().skip(first).take(visible).enumerate() {
+    for (row, (i, found)) in matches.iter().enumerate().skip(first).take(visible).enumerate() {
+        let item = found.item;
         let hint = if item.hint.is_empty() { String::new() } else { format!("  {}", item.hint) };
         let label = text::fit(&item.label, (inner.width as usize).saturating_sub(text::width(&hint) + 2));
-        let line = Line::from(vec![
-            Span::raw(" "),
-            Span::styled(label, Style::new().fg(theme.fg)),
-            Span::styled(hint, Style::new().fg(theme.dim)),
-        ]);
+        // Matched letters in the accent color, so it's clear why a row is there.
+        let base = Style::new().fg(if item.muted { theme.dim } else { theme.fg });
+        let lit = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+        let mut spans = vec![Span::raw(" ")];
+        for (n, c) in label.chars().enumerate() {
+            spans.push(Span::styled(c.to_string(), if found.highlights.contains(&n) { lit } else { base }));
+        }
+        spans.push(Span::styled(hint, Style::new().fg(theme.dim)));
+        let line = Line::from(spans);
         let style = if i == picker.selected { selection_style(theme) } else { Style::new() };
         frame.render_widget(Paragraph::new(line).style(style), Rect::new(inner.x, inner.y + 1 + row as u16, inner.width, 1));
     }

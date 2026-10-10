@@ -1163,7 +1163,7 @@ impl App {
                 }
                 PickOutcome::Cancel => Ok(()),
                 PickOutcome::Chosen(value) => {
-                    let label = picker.matches().get(picker.selected).map(|i| i.label.clone()).unwrap_or_default();
+                    let label = picker.matches().get(picker.selected).map(|m| m.item.label.clone()).unwrap_or_default();
                     if let PickValue::Destination(destination) = value {
                         // The picker offers what fits the cursor's kind; marked rows of another kind stay.
                         let kind = self.world.task(id).map(|t| t.kind);
