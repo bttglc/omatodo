@@ -460,3 +460,18 @@ fn snapshot_round_trip_restores_everything() {
     let fresh = new(&store, "After");
     assert!(fresh > id, "ids are not reused after a restore");
 }
+
+#[test]
+fn repeats_pause_while_their_project_is_closed() {
+    let store = Store::in_memory().unwrap();
+    let project = new_kind(&store, "Garden", Kind::Project, None, None, None);
+    let id = new_kind(&store, "Water", Kind::Todo, Some(project), None, None);
+    store.set_repeat(id, Some(&rule("daily")), d("2026-10-10"), 1).unwrap();
+    store.set_trashed(project, true, 2).unwrap();
+    assert_eq!(store.run_repeats(d("2026-10-12"), 3).unwrap(), 0, "trashed project");
+    store.set_trashed(project, false, 4).unwrap();
+    store.set_status(project, Status::Completed, 5).unwrap();
+    assert_eq!(store.run_repeats(d("2026-10-13"), 6).unwrap(), 0, "completed project");
+    store.set_status(project, Status::Open, 7).unwrap();
+    assert_eq!(store.run_repeats(d("2026-10-14"), 8).unwrap(), 1, "resumes when the project is active again");
+}

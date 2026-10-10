@@ -430,7 +430,14 @@ impl Store {
     /// template; missed occurrences are skipped) and advances the templates. Returns how many were made.
     pub fn run_repeats(&self, today: Day, now: i64) -> Result<usize> {
         let mut created = 0;
-        for template in self.all_tasks()?.into_iter().filter(|t| t.is_template() && !t.trashed) {
+        let tasks = self.all_tasks()?;
+        // Repeats inside a trashed or closed project pause until the project is active again.
+        let paused = |t: &Task| {
+            t.project
+                .and_then(|p| tasks.iter().find(|q| q.id == p))
+                .is_some_and(|p| p.trashed || p.status != Status::Open)
+        };
+        for template in tasks.iter().filter(|t| t.is_template() && !t.trashed && !paused(t)) {
             let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
                 continue;
             };
