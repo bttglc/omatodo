@@ -263,7 +263,7 @@ impl Quick {
         let entry = Entry { title: self.editor.text(), ..Entry::default() };
         let names = plan(&entry, &self.places, today, self.order).map(|p| p.parsed.new_names).unwrap_or_default();
         if self.asking && !names.is_empty() {
-            return title::Help::Question(format!("{}  Enter yes · Esc edit", question(&names)));
+            return title::Help::Question(question(&names));
         }
         let meaning = (!self.editor.text().trim().is_empty()).then(|| self.preview(today));
         title::Help::pick(self.editor.before_cursor(), &self.places, meaning)

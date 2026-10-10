@@ -23,7 +23,7 @@ enum Kind {
     Selected,
     /// The row being typed into; the cursor goes `prefix + text before cursor` columns in.
     Editing { cursor_col: usize },
-    /// The line under a new row: kept in view with it.
+    /// A line under a new row: kept in view with it.
     Help,
 }
 
@@ -100,7 +100,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     let focus_line = lines.iter().position(|(_, k)| matches!(k, Kind::Selected | Kind::Editing { .. }));
     let height = body.height as usize;
     if let Some(s) = focus_line {
-        let last = if matches!(lines.get(s + 1), Some((_, Kind::Help))) { s + 1 } else { s };
+        // The lines under a new to-do stay in view with it.
+        let last = s + lines[s + 1..].iter().take_while(|(_, k)| matches!(k, Kind::Help)).count();
         if s < state.list_offset {
             state.list_offset = s;
         } else if last >= state.list_offset + height {
@@ -142,7 +143,9 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
         lines.push(editing_line(theme, icon_set, editor, width, &new_spans));
         if let Some(help) = app.new_todo_help() {
             let indent = INDENT + text::width(icons::checkbox(icon_set, Status::Open)) + 1;
-            lines.push((super::help_line(theme, &help, indent, width), Kind::Help));
+            for line in super::help_lines(theme, &help, indent, width, 3) {
+                lines.push((line, Kind::Help));
+            }
         }
     };
 

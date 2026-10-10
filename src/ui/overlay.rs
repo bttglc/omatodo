@@ -14,7 +14,7 @@ use crate::app::{App, ChecklistState};
 use crate::domain::task::Status;
 use crate::theme::Theme;
 
-const HELP: &[(&str, &[(&str, &str)])] = &[
+pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
     ("Move", &[
         ("j k  ↓ ↑", "Next / previous"),
         ("g G", "Top / bottom"),
@@ -78,45 +78,65 @@ fn frame_block(theme: &Theme, title: String) -> Block<'static> {
         .title(Span::styled(title, Style::new().fg(theme.bright).add_modifier(Modifier::BOLD)))
 }
 
-fn help_lines(theme: &Theme, groups: &[(&str, &[(&str, &str)])]) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    for (group, keys) in groups {
-        if !lines.is_empty() {
-            lines.push(Line::raw(""));
-        }
-        lines.push(Line::styled(group.to_string(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
-        for (key, what) in keys.iter() {
+/// The width of a help entry's key column.
+const HELP_KEY: usize = 15;
+/// The narrowest a help column may be before help falls back to one column.
+const HELP_COLUMN: usize = 40;
+
+/// A group of help entries as lines `width` wide, descriptions wrapped under their key.
+fn help_group(theme: &Theme, group: &str, entries: &[(&str, &str)], width: usize) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::styled(group.to_string(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD))];
+    for (key, what) in entries {
+        for (i, part) in text::wrap_text(what, width.saturating_sub(HELP_KEY).max(8)).into_iter().enumerate() {
+            let key = if i == 0 { format!("  {key:<w$}", w = HELP_KEY - 2) } else { " ".repeat(HELP_KEY) };
             lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<13}"), Style::new().fg(theme.bright)),
-                Span::styled(what.to_string(), Style::new().fg(theme.fg)),
+                Span::styled(key, Style::new().fg(theme.bright)),
+                Span::styled(part, Style::new().fg(theme.fg)),
             ]));
         }
     }
     lines
 }
 
-/// Key reference in two columns (one when the terminal is narrow).
-pub fn help(frame: &mut Frame, area: Rect, theme: &Theme) {
-    let split = 3;
-    let (left, right) = HELP.split_at(split);
-    let two_columns = area.width >= 76;
-    let (left_lines, right_lines) = if two_columns {
-        (help_lines(theme, left), help_lines(theme, right))
+/// Key reference over the list's pane: two columns when there is room, else one; it scrolls
+/// (`scroll`, clamped) instead of cutting, and tells `max_scroll` how far it can go.
+pub fn help(frame: &mut Frame, area: Rect, theme: &Theme, scroll: usize, max_scroll: &std::cell::Cell<usize>) {
+    let rect = if area.width > 6 && area.height > 4 {
+        Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
     } else {
-        (help_lines(theme, HELP), Vec::new())
+        area
     };
-    let height = left_lines.len().max(right_lines.len()) as u16 + 2;
-    let rect = centered(area, if two_columns { 92 } else { 48 }, height);
+    let inner_width = (rect.width as usize).saturating_sub(4);
+    let columns = if inner_width >= 2 * HELP_COLUMN + 3 { 2 } else { 1 };
+    let column_width = if columns == 2 { (inner_width - 3) / 2 } else { inner_width };
+    let groups: Vec<Vec<Line<'static>>> =
+        HELP.iter().map(|(group, entries)| help_group(theme, group, entries, column_width)).collect();
+    // Groups fill the left column until it holds about half, then the right one.
+    let total: usize = groups.iter().map(|g| g.len() + 1).sum();
+    let (mut left, mut right): (Vec<Line<'static>>, Vec<Line<'static>>) = (Vec::new(), Vec::new());
+    for group in groups {
+        let target = if columns == 2 && left.len() >= total / 2 { &mut right } else { &mut left };
+        if !target.is_empty() {
+            target.push(Line::raw(""));
+        }
+        target.extend(group);
+    }
+    let visible = (rect.height as usize).saturating_sub(2);
+    let max = left.len().max(right.len()).saturating_sub(visible);
+    max_scroll.set(max);
+    let scroll = scroll.min(max) as u16;
     frame.render_widget(Clear, rect);
-    let block = frame_block(theme, " Keys ".to_string()).title_bottom(Span::styled(" any key closes ", Style::new().fg(theme.dim)));
+    let more = if (scroll as usize) < max { " ↓ more · j/k scroll · Esc closes " } else { " Esc closes " };
+    let block = frame_block(theme, " Keys ".to_string()).title_bottom(Span::styled(more, Style::new().fg(theme.dim)));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    if two_columns {
-        let half = inner.width / 2;
-        frame.render_widget(Paragraph::new(left_lines), Rect::new(inner.x + 1, inner.y, half - 1, inner.height));
-        frame.render_widget(Paragraph::new(right_lines), Rect::new(inner.x + half, inner.y, inner.width - half, inner.height));
-    } else {
-        frame.render_widget(Paragraph::new(left_lines), Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(1), inner.height));
+    let column = |i: u16| {
+        let x = inner.x + 1 + i * (column_width as u16 + 3);
+        Rect::new(x, inner.y, (column_width as u16).min(inner.right().saturating_sub(x)), inner.height)
+    };
+    frame.render_widget(Paragraph::new(left).scroll((scroll, 0)), column(0));
+    if columns == 2 {
+        frame.render_widget(Paragraph::new(right).scroll((scroll, 0)), column(1));
     }
 }
 
@@ -125,7 +145,7 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     frame.render_widget(Clear, rect);
     let title = format!(" Notes · {} ", text::fit(task_title, (rect.width as usize).saturating_sub(12)));
     let block = frame_block(theme, title)
-        .title_bottom(Span::styled(" Ctrl-S save · Esc Esc discard · Ctrl-O $EDITOR ", Style::new().fg(theme.dim)));
+;
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     if inner.width == 0 || inner.height == 0 {
@@ -188,7 +208,7 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
     let rect = centered(area, 60.min(area.width), ROWS.len() as u16 + 4);
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, " Settings ".to_string())
-        .title_bottom(Span::styled(" j/k move · h/l change · Esc close ", Style::new().fg(theme.dim)));
+;
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     if inner.height == 0 || inner.width < 10 {
@@ -216,7 +236,8 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
 
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     let matches = picker.matches();
-    let rect = centered(area, 56.min(area.width), (matches.len() as u16 + 4).clamp(6, 20));
+    let width = (area.width * 8 / 10).max(40).min(area.width);
+    let rect = centered(area, width, (matches.len() as u16 + 4).clamp(6, 20));
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, format!(" {} ", picker.title));
     let inner = block.inner(rect);
@@ -258,7 +279,7 @@ pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistStat
     let rect = centered(area, 60.min(area.width), (rows as u16 + 2).clamp(5, 24));
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, format!(" Checklist · {} ", text::fit(&title, 40)))
-        .title_bottom(Span::styled(" n add · x check · i edit · d delete · Esc close ", Style::new().fg(theme.dim)));
+;
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     if inner.height == 0 || inner.width < 6 {

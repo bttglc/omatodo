@@ -183,6 +183,9 @@ pub struct App {
     asking: bool,
     /// Pasted text waiting for the answer to "Create …?".
     pending_paste: Option<String>,
+    /// How far the help is scrolled, and how far it can go (set by the screen that draws it).
+    help_scroll: usize,
+    help_max: std::cell::Cell<usize>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -231,6 +234,8 @@ impl App {
             tab_cycle: None,
             asking: false,
             pending_paste: None,
+            help_scroll: 0,
+            help_max: std::cell::Cell::new(0),
             marked: Vec::new(),
             config_path: None,
             jobs: None,
@@ -675,6 +680,16 @@ impl App {
         Some(format!("→ {}", parts.join(" · ")))
     }
 
+    /// How far the help is scrolled.
+    pub fn help_scroll(&self) -> usize {
+        self.help_scroll
+    }
+
+    /// Where the screen tells how far the help can scroll at its current size.
+    pub fn help_max(&self) -> &std::cell::Cell<usize> {
+        &self.help_max
+    }
+
     /// Whether the new to-do's line is waiting for the answer to "Create …?".
     pub fn asking(&self) -> bool {
         self.asking
@@ -686,7 +701,7 @@ impl App {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
         let names = self.parse_title(editor.text()).new_names;
         if self.asking && !names.is_empty() {
-            return Some(title::Help::Question(format!("{}  Enter yes · Esc edit", crate::capture::question(&names))));
+            return Some(title::Help::Question(crate::capture::question(&names)));
         }
         Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview()))
     }
@@ -879,7 +894,23 @@ impl App {
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         match mode {
             Mode::Normal => self.on_normal_key(key, now),
-            Mode::Help => Ok(()),
+            Mode::Help => {
+                let max = self.help_max.get();
+                let page = 10;
+                self.help_scroll = match key.code {
+                    // These close it (the mode is already back to Normal).
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?' | 'q') => return Ok(()),
+                    KeyCode::Char('j') | KeyCode::Down => (self.help_scroll + 1).min(max),
+                    KeyCode::Char('k') | KeyCode::Up => self.help_scroll.saturating_sub(1),
+                    KeyCode::Char('g') | KeyCode::Home => 0,
+                    KeyCode::Char('G') | KeyCode::End => max,
+                    KeyCode::PageDown | KeyCode::Char(' ') => (self.help_scroll + page).min(max),
+                    KeyCode::PageUp => self.help_scroll.saturating_sub(page),
+                    _ => self.help_scroll,
+                };
+                self.mode = Mode::Help;
+                Ok(())
+            }
             Mode::Settings(cursor) => self.on_settings_key(cursor, key),
             Mode::HolidayPrompt => {
                 match key.code {
@@ -1222,7 +1253,10 @@ impl App {
         }
         match action {
             Action::Quit => self.quit = true,
-            Action::Help => self.mode = Mode::Help,
+            Action::Help => {
+                self.help_scroll = 0;
+                self.mode = Mode::Help;
+            }
             Action::FocusSidebar => self.focus = Focus::Sidebar,
             Action::FocusList => self.focus = Focus::List,
             Action::ToggleFocus => {

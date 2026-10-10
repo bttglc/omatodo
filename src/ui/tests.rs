@@ -92,7 +92,8 @@ fn help_overlay_lists_keys() {
 fn help_fits_the_floating_window() {
     let mut app = seeded();
     keys(&mut app, "?");
-    let screen = render(&app, 100, 28);
+    // omagtd's floating window on Omarchy, as measured: 121×34.
+    let screen = render(&app, 121, 34);
     for expected in ["Search everything", "This help / quit", "Clear the marks", "Complete +name"] {
         assert!(screen.contains(expected), "cut off: {expected:?}\n{screen}");
     }
@@ -394,7 +395,7 @@ fn line_says_new_and_asks() {
     assert!(screen.contains("new project \"Garden work\" · Sat, Oct 10"), "{screen}");
     keys(&mut app, "\n");
     let screen = render(&app, 100, 20);
-    assert!(screen.contains("Create project \"Garden work\"?  Enter yes · Esc edit"), "{screen}");
+    assert!(screen.contains("Create project \"Garden work\"?"), "{screen}");
 }
 
 #[test]
@@ -437,4 +438,75 @@ fn question_is_bold() {
         .expect("the question is on screen");
     assert!(buffer[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD), "it stands out without relying on color");
     assert_eq!(buffer[(x, y)].fg, ratatui::style::Color::Yellow, "in the theme's own yellow");
+}
+
+fn screen_text(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+    (0..buffer.area.height).map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_string()).collect()).collect()
+}
+
+#[test]
+fn overlays_never_cover_the_sidebar() {
+    let mut app = project_world();
+    keys(&mut app, "1");
+    let sidebar = |app: &App| -> Vec<String> {
+        screen_text(&render_buffer(app, 121, 34)).iter().take(33).map(|row| row.chars().take(25).collect()).collect()
+    };
+    let plain = sidebar(&app);
+    let esc = |app: &mut App| app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), now());
+    for (open, name) in [("?", "help"), ("N", "notes"), ("F", "search"), ("m", "move"), ("#", "tags"), (",", "settings"), ("c", "checklist")] {
+        keys(&mut app, open);
+        assert_eq!(sidebar(&app), plain, "{name} covers the sidebar");
+        esc(&mut app);
+        esc(&mut app);
+    }
+}
+
+#[test]
+fn help_scrolls_to_every_entry() {
+    let mut app = seeded();
+    keys(&mut app, "?");
+    let mut seen = String::new();
+    let mut last = Vec::new();
+    for _ in 0..80 {
+        let rows = screen_text(&render_buffer(&app, 80, 24));
+        seen.push_str(&rows.join("\n"));
+        last = rows;
+        keys(&mut app, "j");
+    }
+    for (_, entries) in crate::ui::overlay::HELP {
+        for (key, what) in *entries {
+            let words: Vec<&str> = what.split_whitespace().collect();
+            assert!(seen.contains(key.trim()), "{key} never shown");
+            assert!(words.iter().all(|w| seen.contains(w)), "{what:?} never shown whole");
+        }
+    }
+    keys(&mut app, "k");
+    assert_ne!(screen_text(&render_buffer(&app, 80, 24)), last, "one k moves back at once from the end");
+    keys(&mut app, "x");
+    assert!(matches!(app.mode(), Mode::Help), "only Esc, ? or q close help");
+    keys(&mut app, "q");
+    assert!(!matches!(app.mode(), Mode::Help));
+    let mut wide = seeded();
+    keys(&mut wide, "?");
+    let rows = screen_text(&render_buffer(&wide, 121, 34));
+    assert!(!rows.iter().any(|r| r.contains("more")), "the real window shows it all at once:\n{}", rows.join("\n"));
+}
+
+#[test]
+fn new_row_line_wraps() {
+    let mut app = seeded();
+    keys(&mut app, "1n");
+    let joined = |app: &App| screen_text(&render_buffer(app, 80, 24)).iter().map(|r| r.trim().to_string()).collect::<Vec<_>>().join(" ");
+    assert!(joined(&app).contains("\"quotes\" keep text"), "the legend is whole: {}", joined(&app));
+    keys(&mut app, "Fix fence +Garden work %Outdoor tomorrow\n");
+    assert!(joined(&app).contains("Create project \"Garden work\" and area \"Outdoor\"?"), "{}", joined(&app));
+    assert!(!joined(&app).contains("Enter yes"), "the key bar says the keys");
+}
+
+#[test]
+fn checklist_hints_only_in_the_key_bar() {
+    let mut app = seeded();
+    keys(&mut app, "c");
+    let rows = screen_text(&render_buffer(&app, 100, 24));
+    assert_eq!(rows.iter().filter(|r| r.contains("n add")).count(), 1, "{}", rows.join("\n"));
 }

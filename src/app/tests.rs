@@ -1147,7 +1147,7 @@ fn new_project_asks_then_creates_in_area() {
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "AHome\n1nFix fence +Garden work %Home tomorrow\n", now);
     assert!(!app.tasks().iter().any(|t| t.title.contains("Fix fence")), "nothing added before the answer");
-    assert_eq!(question(&app).as_deref(), Some("Create project \"Garden work\"?  Enter yes · Esc edit"));
+    assert_eq!(question(&app).as_deref(), Some("Create project \"Garden work\"?"));
     keys(&mut app, "\n", now);
     let garden = find_kind(&app, "Garden work", Kind::Project);
     let home = app.world().areas.iter().find(|a| a.title == "Home").unwrap().id;
@@ -1157,7 +1157,7 @@ fn new_project_asks_then_creates_in_area() {
     assert!(matches!(app.mode(), Mode::Normal));
 
     keys(&mut app, "1nCall Anna #urgent %Errands\n", now);
-    assert_eq!(question(&app).as_deref(), Some("Create area \"Errands\" and tag \"urgent\"?  Enter yes · Esc edit"));
+    assert_eq!(question(&app).as_deref(), Some("Create area \"Errands\" and tag \"urgent\"?"));
     keys(&mut app, "\n", now);
     let anna = find(&app, "Call Anna");
     assert_eq!(app.world().areas.iter().find(|a| Some(a.id) == anna.area).map(|a| a.title.as_str()), Some("Errands"));
@@ -1190,7 +1190,7 @@ fn a_paste_during_the_question_asks_again() {
     assert_eq!((editing_text(&app).as_deref(), question(&app)), (Some("Fix fence +Gardens"), None), "the paste goes into the line");
     keys(&mut app, "\n", now);
     assert!(app.tasks().is_empty(), "the changed line is not created without asking");
-    assert_eq!(question(&app).as_deref(), Some("Create project \"Gardens\"?  Enter yes · Esc edit"));
+    assert_eq!(question(&app).as_deref(), Some("Create project \"Gardens\"?"));
 }
 
 #[test]

@@ -54,19 +54,25 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
     list::draw(frame, list_area, app, state, !show_sidebar);
     status_bar(frame, status, app);
 
+    // Overlays sit over the list's pane, never over the sidebar.
+    let pane = if show_sidebar {
+        Rect::new(main.x + SIDEBAR_WIDTH + 1, main.y, main.width - SIDEBAR_WIDTH - 1, main.height)
+    } else {
+        main
+    };
     match app.mode() {
-        Mode::Help => overlay::help(frame, main, app.theme()),
+        Mode::Help => overlay::help(frame, pane, app.theme(), app.help_scroll(), app.help_max()),
         Mode::EditNotes(editor, id) => {
             let title = app.tasks().iter().find(|t| t.id == *id).map_or("", |t| t.title.as_str());
-            overlay::notes(frame, main, app.theme(), title, editor);
+            overlay::notes(frame, pane, app.theme(), title, editor);
         }
         Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) => {
-            overlay::picker(frame, main, app.theme(), picker)
+            overlay::picker(frame, pane, app.theme(), picker)
         }
-        Mode::Checklist(state) => overlay::checklist(frame, main, app, state),
-        Mode::Settings(cursor) => overlay::settings(frame, main, app, *cursor),
-        Mode::HolidayPrompt => overlay::holiday_prompt(frame, main, app.theme()),
-        Mode::Countries(picker) | Mode::Links(picker) => overlay::picker(frame, main, app.theme(), picker),
+        Mode::Checklist(state) => overlay::checklist(frame, pane, app, state),
+        Mode::Settings(cursor) => overlay::settings(frame, pane, app, *cursor),
+        Mode::HolidayPrompt => overlay::holiday_prompt(frame, pane, app.theme()),
+        Mode::Countries(picker) | Mode::Links(picker) => overlay::picker(frame, pane, app.theme(), picker),
         _ => {}
     }
 }
@@ -90,8 +96,19 @@ pub fn draw_quick(frame: &mut Frame, quick: &crate::capture::Quick, theme: &Them
     frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
     let cursor = 3 + text::width(before) as u16;
     frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
-    let line = help_line(theme, &quick.help(today), 3, area.width as usize);
-    frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2, area.width, 1));
+    // The line under the input wraps over the rows left; the last row says the keys.
+    let keys_row = area.bottom() - 1;
+    let room = keys_row.saturating_sub(area.y + 2).max(1) as usize;
+    for (i, line) in help_lines(theme, &quick.help(today), 3, area.width as usize, room).into_iter().enumerate() {
+        frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2 + i as u16, area.width, 1));
+    }
+    if keys_row > area.y + 2 {
+        let keys = if quick.asking { "Enter creates · Esc back to the line" } else { "Enter adds · Esc closes" };
+        frame.render_widget(
+            Paragraph::new(Line::styled(format!("   {keys}"), Style::new().fg(theme.dim))),
+            Rect::new(area.x, keys_row, area.width, 1),
+        );
+    }
 }
 
 /// `text` (which starts at byte `offset` of the typed line) split into styled pieces: recognized
@@ -121,21 +138,24 @@ pub(crate) fn recognized(theme: &Theme, text: &str, offset: usize, spans: &[(std
     out
 }
 
-/// The line under a to-do being typed, indented by `indent` columns: the meaning in green, the
-/// question before creating something in yellow, a hint or the legend dim.
-pub(crate) fn help_line(theme: &Theme, help: &title::Help, indent: usize, width: usize) -> Line<'static> {
-    let color = match help {
-        title::Help::Meaning(_) => theme.green,
-        title::Help::Question(_) => theme.yellow,
-        _ => theme.dim,
-    };
-    let text = text::fit(help.text(), width.saturating_sub(indent));
+/// The line under a to-do being typed, indented by `indent` columns and wrapped over at most
+/// `max_lines`: the meaning in green, the question before creating something in yellow and bold, a
+/// hint or the legend dim.
+pub(crate) fn help_lines(theme: &Theme, help: &title::Help, indent: usize, width: usize, max_lines: usize) -> Vec<Line<'static>> {
     let style = match help {
+        title::Help::Meaning(_) => Style::new().fg(theme.green),
         // The question also stands out without relying on the theme's yellow.
-        title::Help::Question(_) => Style::new().fg(color).add_modifier(Modifier::BOLD),
-        _ => Style::new().fg(color),
+        title::Help::Question(_) => Style::new().fg(theme.yellow).add_modifier(Modifier::BOLD),
+        _ => Style::new().fg(theme.dim),
     };
-    Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(text, style)])
+    let room = width.saturating_sub(indent).max(1);
+    let mut lines = text::wrap_text(help.text(), room);
+    if lines.len() > max_lines.max(1) {
+        lines.truncate(max_lines.max(1));
+        let last = lines.pop().unwrap_or_default();
+        lines.push(text::fit(&format!("{last} …"), room));
+    }
+    lines.into_iter().map(|line| Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(line, style)])).collect()
 }
 
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
@@ -204,8 +224,8 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
-                Mode::Help => ("HELP", "any key closes"),
-                Mode::Settings(_) => ("SETTINGS", "changes apply and are saved at once"),
+                Mode::Help => ("HELP", "j/k scroll · Esc closes"),
+                Mode::Settings(_) => ("SETTINGS", "j/k move · h/l change · Esc close · changes are saved at once"),
                 Mode::HolidayPrompt => ("HOLIDAYS", "Enter pick a country · n not now · d don't ask again"),
                 Mode::Countries(..) => ("HOLIDAYS", "type to filter · ↑↓ choose · Enter pick · Esc cancel"),
                 Mode::Links(..) => ("LINKS", "type to filter · ↑↓ choose · Enter open · Esc cancel"),

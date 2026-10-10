@@ -70,6 +70,13 @@ pub fn wrap(text: &str, max: usize) -> Vec<(usize, usize)> {
     lines
 }
 
+/// `text` broken into display lines of at most `max` columns (see `wrap`), without the spaces
+/// that end a line.
+pub fn wrap_text(text: &str, max: usize) -> Vec<String> {
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    wrap(text, max).into_iter().map(|(start, end)| graphemes[start..end].concat().trim_end().to_string()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
