@@ -740,6 +740,19 @@ fn filtering_upcoming_hides_empty_days() {
     assert_eq!(titles(&app), ["(No matches)"]);
 }
 
+#[test]
+fn repeating_todos_appear_once_in_their_project_and_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\nnWater plants\nRdaily\n", now);
+    assert_eq!(task_titles(&app), ["Water plants"], "the hidden repeat template is not a row");
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    assert_eq!(crate::domain::rules::progress(app.world(), kitchen), (0, 1));
+    keys(&mut app, "AHome\nnFeed cat\nRweekly\n", now);
+    assert!(matches!(app.place(), Place::Area(_)), "{:?}", app.place());
+    assert_eq!(task_titles(&app), ["Feed cat"]);
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

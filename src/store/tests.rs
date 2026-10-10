@@ -251,6 +251,18 @@ fn complete_project_completes_open_children() {
 }
 
 #[test]
+fn completing_a_project_leaves_its_repeat_templates_alone() {
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let project = new_kind(&store, "Garden", Kind::Project, None, None, None);
+    let water = new_kind(&store, "Water", Kind::Todo, Some(project), None, None);
+    store.set_repeat(water, Some(&rule("daily")), today, 1).unwrap();
+    let template = get(&store, water).repeat_template.unwrap();
+    assert_eq!(store.set_status_with_children(project, Status::Completed, 100).unwrap(), 1, "only the real to-do");
+    assert_eq!(get(&store, template).status, Status::Open, "templates aren't to-dos; reopening resumes them");
+}
+
+#[test]
 fn delete_area_trashes_contents() {
     let store = Store::in_memory().unwrap();
     let area = store.insert_area("Old job").unwrap();

@@ -1169,7 +1169,7 @@ impl App {
                     .world
                     .tasks
                     .iter()
-                    .filter(|t| t.kind == like.kind && t.area == Some(area) && is_live(t, &self.ctx))
+                    .filter(|t| t.kind == like.kind && !t.is_template() && t.area == Some(area) && is_live(t, &self.ctx))
                     .collect();
                 members.sort_by_key(|t| (t.index, t.id));
                 ids(members)

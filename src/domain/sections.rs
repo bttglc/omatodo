@@ -211,7 +211,7 @@ pub fn area_sections(world: &World, area: i64, ctx: &Ctx) -> Vec<Section> {
     let mut todos: Vec<Task> = world
         .tasks
         .iter()
-        .filter(|t| t.kind == Kind::Todo && t.area == Some(area) && is_live(t, ctx))
+        .filter(|t| t.kind == Kind::Todo && !t.is_template() && t.area == Some(area) && is_live(t, ctx))
         .cloned()
         .collect();
     todos.sort_by_key(|t| (t.index, t.id));

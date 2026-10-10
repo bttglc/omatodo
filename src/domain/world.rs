@@ -84,10 +84,13 @@ impl World {
             .and_then(|id| self.area(id))
     }
 
-    /// To-dos of a project (any status), in manual order.
+    /// To-dos of a project (any status), in manual order. Hidden repeat templates are not to-dos.
     pub fn children(&self, project: i64) -> Vec<&Task> {
-        let mut children: Vec<&Task> =
-            self.tasks.iter().filter(|t| t.kind == Kind::Todo && t.project == Some(project)).collect();
+        let mut children: Vec<&Task> = self
+            .tasks
+            .iter()
+            .filter(|t| t.kind == Kind::Todo && !t.is_template() && t.project == Some(project))
+            .collect();
         children.sort_by_key(|t| (t.index, t.id));
         children
     }

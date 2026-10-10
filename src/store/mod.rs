@@ -229,7 +229,7 @@ impl Store {
         if status != Status::Open {
             changed = tx.execute(
                 "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
-                 WHERE project_id = ?1 AND kind = 0 AND status = 0",
+                 WHERE project_id = ?1 AND kind = 0 AND status = 0 AND repeat_rule IS NULL",
                 params![id, status.code(), now],
             )?;
             tx.execute(
@@ -672,7 +672,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     })
 }
 
-/// Copies tags and checklist items (unchecked) from one task to another.
+/// Adds one instance of a repeat template, dated `date`, with the template's tags and checklist.
 fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
@@ -686,6 +686,7 @@ fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rus
     Ok(instance)
 }
 
+/// Copies tags and checklist items (unchecked) from one task to another.
 fn copy_extras(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO task_tag (task_id, tag_id) SELECT ?2, tag_id FROM task_tag WHERE task_id = ?1",
