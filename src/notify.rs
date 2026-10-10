@@ -45,7 +45,7 @@ enum Sent {
 }
 
 /// The `setting` key holding the day the deadline notification was last sent.
-const DEADLINES_SENT_ON: &str = "deadline_notified_on";
+const DEADLINES_SENT_ON: &str = crate::store::NOTICE_SENT_KEY;
 
 /// What is due now, as the settings allow: each reminder whose time has come, and once a day
 /// (at or after `deadline_time`) one notice listing open to-dos due today or earlier.

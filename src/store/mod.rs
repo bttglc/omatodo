@@ -26,6 +26,9 @@ pub struct Snapshot {
     tables: Vec<(&'static str, Vec<Vec<rusqlite::types::Value>>)>,
 }
 
+/// The `setting` key recording the day the deadline notice went out (kept across undo).
+pub const NOTICE_SENT_KEY: &str = "deadline_notified_on";
+
 /// Tables a snapshot covers (everything the user can change).
 const SNAPSHOT_TABLES: [&str; 6] = ["task", "area", "tag", "task_tag", "checklist_item", "setting"];
 
@@ -114,6 +117,9 @@ impl Store {
             .prepare("SELECT id, reminded_on FROM task WHERE reminded_on IS NOT NULL")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        let notice_sent: Option<String> = tx
+            .query_row("SELECT value FROM setting WHERE key = ?1", [NOTICE_SENT_KEY], |row| row.get(0))
+            .optional()?;
         for (table, rows) in &snapshot.tables {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
             let Some(first) = rows.first() else { continue };
@@ -125,6 +131,12 @@ impl Store {
         }
         for (id, day) in sent {
             tx.execute("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day])?;
+        }
+        if let Some(day) = notice_sent {
+            tx.execute(
+                "INSERT INTO setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![NOTICE_SENT_KEY, day],
+            )?;
         }
         tx.commit()?;
         Ok(())

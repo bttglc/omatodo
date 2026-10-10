@@ -581,6 +581,11 @@ fn undo_never_resends_a_reminder() {
     store.restore(&before).unwrap();
     assert_eq!(get(&store, id).reminded_on, Some(today));
     assert!(store.due_reminders(today.and_hms_opt(18, 5, 0).unwrap()).unwrap().is_empty());
+    // The same holds for the daily deadline notice.
+    let before = store.snapshot().unwrap();
+    store.set_setting("deadline_notified_on", "2026-10-10").unwrap();
+    store.restore(&before).unwrap();
+    assert_eq!(store.get_setting("deadline_notified_on").unwrap().as_deref(), Some("2026-10-10"));
 }
 
 #[test]
