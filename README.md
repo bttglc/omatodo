@@ -48,7 +48,7 @@ until they're logged (at midnight by default).
 | `1` … `7` | Inbox, Today, Upcoming, Anytime, Someday, Logbook, Trash |
 | `Enter` / `Backspace` | open project/area (or edit a to-do) / go back |
 | `n` `o` `Space` / `O` | new to-do below / above — a trailing date schedules it: `Pay rent tomorrow`, `Call mom fri 9am` |
-| `i` / `N` | edit title / notes (`Ctrl-S` saves notes) |
+| `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards) |
 | `x` / `X` | complete / cancel (again to reopen) |
 | `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
 | `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20` — add a time for a reminder: `fri 9am` |
@@ -67,6 +67,9 @@ until they're logged (at midnight by default).
 
 The mouse works too: click a list or a to-do to select it, click a checkbox to complete it,
 double-click to open or edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+Pasted text goes into whatever you are typing; it never runs as keys.
+
+Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/cheatsheet.md).
 
 ## Command line
 
