@@ -116,8 +116,8 @@ pub enum AppEvent {
     Resize,
 }
 
-/// Delivers a reminder: (title, body).
-pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
+/// Shows a notification (title, body); returns whether it was shown.
+pub type Notifier = Box<dyn Fn(&str, &str) -> bool + Send>;
 
 /// A tick reloads only when another window wrote (`data_version` moved) or a new minute began
 /// (reminders come due, midnight rolls Today over); otherwise it costs one cheap query.
@@ -525,11 +525,7 @@ impl App {
         self.store.run_repeats(today, now.timestamp())?;
         self.store.promote_due(today, now.timestamp())?;
         if let Some(notify) = &self.notifier {
-            for task in self.store.due_reminders(now.naive_local())? {
-                let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-                notify(&task.title, &format!("Reminder · {time}"));
-                self.store.mark_reminded(task.id, today)?;
-            }
+            crate::notify::deliver(&self.store, &self.config, now.naive_local(), |title, body| notify(title, body))?;
         }
         self.reload_world()?;
 

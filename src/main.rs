@@ -208,12 +208,7 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
     let now = clock.now();
     // The app may be closed: make today's repeating to-dos first, so their reminders can fire.
     store.run_repeats(now.date_naive(), now.timestamp())?;
-    for task in store.due_reminders(now.naive_local())? {
-        let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-        if omagtd::notify::send(&task.title, &format!("Reminder · {time}")) {
-            store.mark_reminded(task.id, now.date_naive())?;
-        }
-    }
+    omagtd::notify::deliver(&store, &Config::load().0, now.naive_local(), omagtd::notify::send)?;
     Ok(())
 }
 
@@ -228,9 +223,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         app.set_config_path(path);
     }
     app.set_status(config_warning.or(theme_warning));
-    app.set_notifier(Box::new(|title: &str, body: &str| {
-        omagtd::notify::send(title, body);
-    }));
+    app.set_notifier(Box::new(omagtd::notify::send));
 
     let (tx, rx) = mpsc::channel();
     spawn_input(tx.clone());

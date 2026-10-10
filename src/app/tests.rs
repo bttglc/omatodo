@@ -573,7 +573,10 @@ fn reminders_notify_once() {
     let mut app = app_with(LogbookMode::Daily, now);
     let sent: Arc<Mutex<Vec<String>>> = Arc::default();
     let sink = sent.clone();
-    app.set_notifier(Box::new(move |title: &str, _body: &str| sink.lock().unwrap().push(title.to_string())));
+    app.set_notifier(Box::new(move |title: &str, _body: &str| {
+        sink.lock().unwrap().push(title.to_string());
+        true
+    }));
     keys(&mut app, "1nCall mom\nwtoday 11:00\n", now);
     app.handle(AppEvent::Tick, now + Duration::minutes(30));
     assert!(sent.lock().unwrap().is_empty());
