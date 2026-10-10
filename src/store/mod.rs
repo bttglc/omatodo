@@ -417,6 +417,7 @@ impl Store {
             return Ok(());
         };
         let anchor = task.start_date.unwrap_or(today);
+        let rule = &repeat::anchored(rule, anchor);
         let next = (rule.mode == RepeatMode::Schedule).then(|| repeat::next_after(rule, anchor));
         let text = repeat::to_text(rule);
         let next_text = next.map(day::to_text);

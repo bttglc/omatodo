@@ -422,6 +422,20 @@ fn schedule_creates_one_instance_per_date() {
 }
 
 #[test]
+fn monthly_repeats_keep_their_day_of_month() {
+    // Rent on the 31st falls on Feb 28, then comes back to the 31st (not the 28th forever).
+    let store = Store::in_memory().unwrap();
+    let start = d("2026-01-31");
+    let id = new(&store, "Pay rent");
+    store.apply_placement(id, &placement(When::Today, start), 1).unwrap();
+    store.set_repeat(id, Some(&rule("monthly")), start, 2).unwrap();
+    let template = get(&store, id).repeat_template.unwrap();
+    assert_eq!(get(&store, template).start_date, Some(d("2026-02-28")));
+    store.run_repeats(d("2026-02-28"), 3).unwrap();
+    assert_eq!(get(&store, template).start_date, Some(d("2026-03-31")));
+}
+
+#[test]
 fn instances_copy_tags_checklist_and_container() {
     let store = Store::in_memory().unwrap();
     let area = store.insert_area("Home").unwrap();
