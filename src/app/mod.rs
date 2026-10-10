@@ -646,6 +646,19 @@ impl App {
         Some(format!("→ {}", parts.join(" · ")))
     }
 
+    /// The line under the new to-do being typed: a hint at the cursor, what the line means, or
+    /// the legend while it is empty.
+    pub fn new_todo_help(&self) -> Option<title::Help> {
+        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
+        title::Help::pick(editor.text(), editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview())
+    }
+
+    /// The recognized parts of the new to-do being typed, for coloring.
+    pub fn new_todo_spans(&self) -> Vec<(std::ops::Range<usize>, title::SpanKind)> {
+        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return Vec::new() };
+        self.parse_title(editor.text()).spans
+    }
+
     /// A typed title read against the current projects, areas and tags.
     fn parse_title(&self, line: &str) -> title::ParsedTitle {
         title::parse(line, &Places::from_world(&self.world), self.ctx.today, self.config.date_order)

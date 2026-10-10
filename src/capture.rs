@@ -192,6 +192,18 @@ impl Quick {
         }
     }
 
+    /// The line under the input: a hint at the cursor, what the line means, or the legend.
+    pub fn help(&self, today: Day) -> Option<title::Help> {
+        let text = self.editor.text();
+        let meaning = (!text.trim().is_empty()).then(|| self.preview(today));
+        title::Help::pick(text, self.editor.before_cursor(), &self.places, meaning)
+    }
+
+    /// The recognized parts of the input, for coloring.
+    pub fn spans(&self, today: Day) -> Vec<(std::ops::Range<usize>, title::SpanKind)> {
+        title::parse(self.editor.text(), &self.places, today, self.order).spans
+    }
+
     pub fn handle(&mut self, key: KeyEvent, store: &Store, now: DateTime<Local>) -> Result<QuickOutcome> {
         if key.code == KeyCode::Esc {
             return Ok(QuickOutcome::Quit);

@@ -289,3 +289,82 @@ fn renders_repeat_and_reminder_meta() {
     let screen = render(&app, 100, 14);
     assert!(screen.contains("Repeat ›"), "{screen}");
 }
+
+/// The foreground color of the first cell of `needle` on screen.
+fn fg_of(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<ratatui::style::Color> {
+    for y in 0..buffer.area.height {
+        let cells: Vec<(u16, String)> = (0..buffer.area.width).map(|x| (x, buffer[(x, y)].symbol().to_string())).collect();
+        let row: String = cells.iter().map(|(_, s)| s.as_str()).collect();
+        if let Some(at) = row.find(needle) {
+            let mut seen = 0;
+            for (x, symbol) in &cells {
+                if seen == at {
+                    return Some(buffer[(*x, y)].fg);
+                }
+                seen += symbol.len();
+            }
+        }
+    }
+    None
+}
+
+fn render_buffer(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| draw(frame, app, &mut UiState::default())).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+#[test]
+fn new_row_colors_recognized_parts() {
+    use ratatui::style::Color;
+    let mut app = project_world();
+    keys(&mut app, "Tcalls\n1nBuy tiles +kit #calls tomorrow 9am");
+    let buffer = render_buffer(&app, 100, 20);
+    assert_eq!(fg_of(&buffer, "Buy tiles"), Some(Color::White));
+    assert_eq!(fg_of(&buffer, "+kit"), Some(Color::Blue), "a project in the accent color");
+    assert_eq!(fg_of(&buffer, "#calls tomorrow"), Some(Color::Magenta), "a tag in magenta");
+    assert_eq!(fg_of(&buffer, "tomorrow 9am"), Some(Color::Green), "the schedule in green");
+}
+
+#[test]
+fn hint_line_shows_legend_then_meaning() {
+    let mut app = project_world();
+    keys(&mut app, "1n");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("+project  %area  #tag"), "the legend before anything is typed:\n{screen}");
+    keys(&mut app, "Buy tiles +k");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("+Kitchen"), "matching names after a marker:\n{screen}");
+    keys(&mut app, "itchen tomorrow 9am");
+    let screen = render(&app, 100, 20);
+    let lines: Vec<&str> = screen.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Buy tiles +kitchen tomorrow 9am")).expect("the new row");
+    assert!(lines[row + 1].contains("→ Kitchen · Sat, Oct 10 at 09:00"), "what it means, under the row:\n{screen}");
+    keys(&mut app, " every ");
+    assert!(render(&app, 100, 20).contains("weekday · mon,thu"), "repeat forms after every");
+}
+
+#[test]
+fn quick_entry_shows_colors_and_the_same_line() {
+    use ratatui::style::Color;
+    let draw = |quick: &crate::capture::Quick| {
+        let mut terminal = Terminal::new(TestBackend::new(80, 3)).unwrap();
+        terminal.draw(|frame| draw_quick(frame, quick, &Theme::ansi(), now().date_naive())).unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let places = crate::domain::title::Places { projects: vec![(1, "Kitchen".into(), None)], ..Default::default() };
+    let mut quick = crate::capture::Quick { places, ..Default::default() };
+    let line = |buffer: &ratatui::buffer::Buffer| (0..80).map(|x| buffer[(x, 2)].symbol().to_string()).collect::<String>();
+    assert!(line(&draw(&quick)).contains("+project  %area  #tag"));
+    for c in "Buy tiles +ki".chars() {
+        quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    assert!(line(&draw(&quick)).contains("+Kitchen"));
+    for c in "tchen tomorrow".chars() {
+        quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let buffer = draw(&quick);
+    assert!(line(&buffer).contains("Buy tiles → Kitchen · Sat, Oct 10"), "{}", line(&buffer));
+    assert_eq!(fg_of(&buffer, "+kitchen"), Some(Color::Blue));
+    assert_eq!(fg_of(&buffer, "tomorrow"), Some(Color::Green));
+}

@@ -83,22 +83,52 @@ pub fn draw_quick(frame: &mut Frame, quick: &crate::capture::Quick, theme: &Them
     let room = (area.width as usize).saturating_sub(4);
     let before = text::tail(quick.editor.before_cursor(), room);
     let shown_from = quick.editor.before_cursor().len() - before.len();
-    let input = Line::from(vec![
-        Span::styled(" › ", Style::new().fg(theme.accent)),
-        Span::styled(quick.editor.text()[shown_from..].to_string(), Style::new().fg(theme.bright)),
-    ]);
+    let mut input = vec![Span::styled(" › ", Style::new().fg(theme.accent))];
+    let shown = &quick.editor.text()[shown_from..];
+    input.extend(recognized(theme, shown, shown_from, &quick.spans(today), Style::new().fg(theme.bright)));
+    let input = Line::from(input);
     frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
     let cursor = 3 + text::width(before) as u16;
     frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
-    let preview = if quick.editor.text().trim().is_empty() {
-        "   Enter saves to the Inbox · end with a date to schedule (tomorrow, fri 9am) · Esc closes".to_string()
-    } else {
-        format!("   {}", quick.preview(today))
+    if let Some(help) = quick.help(today) {
+        let line = help_line(theme, &help, 3, area.width as usize);
+        frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2, area.width, 1));
+    }
+}
+
+/// `text` (which starts at byte `offset` of the typed line) split into styled pieces: recognized
+/// projects and areas in the accent color, tags in magenta, the schedule in green.
+pub(crate) fn recognized(theme: &Theme, text: &str, offset: usize, spans: &[(std::ops::Range<usize>, title::SpanKind)], base: Style) -> Vec<Span<'static>> {
+    let style_at = |at: usize| {
+        spans.iter().find(|(range, _)| range.contains(&at)).map_or(base, |(_, kind)| match kind {
+            title::SpanKind::Project | title::SpanKind::Area => base.fg(theme.accent),
+            title::SpanKind::Tag => base.fg(theme.magenta),
+            title::SpanKind::Schedule => base.fg(theme.green),
+        })
     };
-    frame.render_widget(
-        Paragraph::new(Line::styled(preview, Style::new().fg(theme.dim))),
-        Rect::new(area.x, area.y + 2, area.width, 1),
-    );
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut piece = String::new();
+    let mut piece_style = base;
+    for (i, c) in text.char_indices() {
+        let style = style_at(offset + i);
+        if style != piece_style && !piece.is_empty() {
+            out.push(Span::styled(std::mem::take(&mut piece), piece_style));
+        }
+        piece_style = style;
+        piece.push(c);
+    }
+    if !piece.is_empty() {
+        out.push(Span::styled(piece, piece_style));
+    }
+    out
+}
+
+/// The line under a to-do being typed, indented by `indent` columns: the meaning in green, a hint
+/// or the legend dim.
+pub(crate) fn help_line(theme: &Theme, help: &title::Help, indent: usize, width: usize) -> Line<'static> {
+    let color = if matches!(help, title::Help::Meaning(_)) { theme.green } else { theme.dim };
+    let text = text::fit(help.text(), width.saturating_sub(indent));
+    Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(text, Style::new().fg(color))])
 }
 
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
@@ -162,7 +192,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
         }
         mode => {
             let (name, hint) = match mode {
-                Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area"),
+                Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area #tag"),
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
@@ -181,14 +211,13 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 spans.push(label(name));
                 spans.push(Span::raw("  "));
             }
-            match (app.status(), app.new_todo_preview()) {
-                (Some(message), _) => spans.push(Span::styled(message.to_string(), Style::new().fg(theme.yellow))),
-                (None, Some(preview)) => spans.push(Span::styled(preview, Style::new().fg(theme.green))),
-                (None, None) if name.is_empty() && !app.marked().is_empty() => spans.push(Span::styled(
+            match app.status() {
+                Some(message) => spans.push(Span::styled(message.to_string(), Style::new().fg(theme.yellow))),
+                None if name.is_empty() && !app.marked().is_empty() => spans.push(Span::styled(
                     format!("{} selected · Esc clears", app.marked().len()),
                     Style::new().fg(theme.accent),
                 )),
-                (None, None) => spans.push(dim(hint.to_string())),
+                None => spans.push(dim(hint.to_string())),
             }
         }
     }

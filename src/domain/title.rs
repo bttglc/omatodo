@@ -72,6 +72,41 @@ pub struct ParsedTitle {
     pub spans: Vec<(Range<usize>, SpanKind)>,
 }
 
+/// What a new to-do line can say, shown before anything is recognized.
+pub const LEGEND: &str = "+project  %area  #tag  ·  fri 9am  ·  every monday  ·  \"quotes\" keep text";
+
+/// The line under a to-do being typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Help {
+    /// Nothing recognized yet: the legend.
+    Legend,
+    /// Names matching the marker at the cursor, or repeat forms after `every`.
+    Hint(String),
+    /// What the line means, in plain words.
+    Meaning(String),
+}
+
+impl Help {
+    /// The hint at the cursor wins; then the meaning; an empty line shows the legend.
+    pub fn pick(line: &str, before_cursor: &str, places: &Places, meaning: Option<String>) -> Option<Help> {
+        if let Some(hint) = hint(before_cursor, places) {
+            return Some(Help::Hint(hint));
+        }
+        match meaning {
+            Some(meaning) => Some(Help::Meaning(meaning)),
+            None if line.trim().is_empty() => Some(Help::Legend),
+            None => None,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Help::Legend => LEGEND,
+            Help::Hint(text) | Help::Meaning(text) => text,
+        }
+    }
+}
+
 /// The longest schedule read at the end of a title, in words.
 const MAX_SCHEDULE_WORDS: usize = 10;
 

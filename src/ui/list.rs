@@ -23,6 +23,8 @@ enum Kind {
     Selected,
     /// The row being typed into; the cursor goes `prefix + text before cursor` columns in.
     Editing { cursor_col: usize },
+    /// The line under a new row: kept in view with it.
+    Help,
 }
 
 /// Icon and color standing for a place.
@@ -98,10 +100,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     let focus_line = lines.iter().position(|(_, k)| matches!(k, Kind::Selected | Kind::Editing { .. }));
     let height = body.height as usize;
     if let Some(s) = focus_line {
+        let last = if matches!(lines.get(s + 1), Some((_, Kind::Help))) { s + 1 } else { s };
         if s < state.list_offset {
             state.list_offset = s;
-        } else if s >= state.list_offset + height {
-            state.list_offset = s + 1 - height;
+        } else if last >= state.list_offset + height {
+            state.list_offset = (last + 1).saturating_sub(height).min(s);
         }
     }
     state.list_offset = state.list_offset.min(lines.len().saturating_sub(height));
@@ -133,9 +136,14 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
     };
 
     let mut lines = Vec::new();
+    // The new row colors what it recognized, and the line under it says what that means.
+    let new_spans = app.new_todo_spans();
     let push_new_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
-        let (line, kind) = editing_line(theme, icon_set, editor, width);
-        lines.push((line, kind));
+        lines.push(editing_line(theme, icon_set, editor, width, &new_spans));
+        if let Some(help) = app.new_todo_help() {
+            let indent = INDENT + text::width(icons::checkbox(icon_set, Status::Open)) + 1;
+            lines.push((super::help_line(theme, &help, indent, width), Kind::Help));
+        }
     };
 
     for (i, row) in app.view().rows.iter().enumerate() {
@@ -157,7 +165,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                 if let (Some((id, editor)), Some(hid)) = (editing_existing, header_id)
                     && id == hid
                 {
-                    lines.push(editing_line(theme, icon_set, editor, width));
+                    lines.push(editing_line(theme, icon_set, editor, width, &[]));
                     continue;
                 }
                 let kind = if highlight { Kind::Selected } else { Kind::Plain };
@@ -167,7 +175,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                 if let Some((id, editor)) = editing_existing
                     && id == task.id
                 {
-                    lines.push(editing_line(theme, icon_set, editor, width));
+                    lines.push(editing_line(theme, icon_set, editor, width, &[]));
                 } else {
                     let kind = if highlight { Kind::Selected } else { Kind::Plain };
                     lines.push((task_line(app, theme, icon_set, task, key, width), kind));
@@ -387,18 +395,21 @@ fn meta_text(app: &App, task: &Task, key: &SectionKey) -> String {
     parts.join("  ")
 }
 
-fn editing_line(theme: &Theme, icon_set: Icons, editor: &crate::app::editor::LineEditor, width: usize) -> (Line<'static>, Kind) {
+fn editing_line(
+    theme: &Theme,
+    icon_set: Icons,
+    editor: &crate::app::editor::LineEditor,
+    width: usize,
+    spans: &[(std::ops::Range<usize>, crate::domain::title::SpanKind)],
+) -> (Line<'static>, Kind) {
     let checkbox = icons::checkbox(icon_set, Status::Open);
     let prefix = INDENT + text::width(checkbox) + 1;
     let room = width.saturating_sub(prefix + 1);
     let before = text::tail(editor.before_cursor(), room);
     let shown_start = editor.before_cursor().len() - before.len();
     let shown = text::fit(&editor.text()[shown_start..], room + 1);
-    let line = Line::from(vec![
-        Span::raw(" ".repeat(INDENT)),
-        Span::styled(checkbox, Style::new().fg(theme.accent)),
-        Span::raw(" "),
-        Span::styled(shown, Style::new().fg(theme.bright)),
-    ]);
+    let mut line = vec![Span::raw(" ".repeat(INDENT)), Span::styled(checkbox, Style::new().fg(theme.accent)), Span::raw(" ")];
+    line.extend(super::recognized(theme, &shown, shown_start, spans, Style::new().fg(theme.bright)));
+    let line = Line::from(line);
     (line, Kind::Editing { cursor_col: prefix + text::width(before) })
 }
