@@ -1013,6 +1013,37 @@ fn ctrl_o_hands_notes_to_the_editor_and_back() {
     assert_eq!(find(&app, "Plan trip").notes, "edited\nin nvim");
 }
 
+#[test]
+fn one_title_sets_repeat_time_tags_and_deadline() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PWork\n1nSeed\nTcalls\n", now);
+    keys(&mut app, "nStandup +work #calls weekdays 9:30 by oct 20\n", now);
+    let standup = find(&app, "Standup");
+    let day = |t: &str| crate::domain::day::from_text(t);
+    assert_eq!(standup.project, Some(find_kind(&app, "Work", Kind::Project).id));
+    assert_eq!(standup.start_date, day("2026-10-12"), "weekdays start on Monday (today is Saturday)");
+    assert_eq!(standup.reminder, chrono::NaiveTime::from_hms_opt(9, 30, 0));
+    assert_eq!(standup.deadline, day("2026-10-20"));
+    assert!(standup.repeat_template.is_some(), "it repeats");
+    let tags: Vec<String> = app.world().tags_of(standup.id).iter().map(|t| t.title.clone()).collect();
+    assert_eq!(tags, ["calls"]);
+    keys(&mut app, "1nCall mom 9am friday\n", now);
+    let call = find(&app, "Call mom");
+    assert_eq!((call.start_date, call.reminder), (day("2026-10-16"), chrono::NaiveTime::from_hms_opt(9, 0, 0)));
+}
+
+#[test]
+fn the_when_prompt_takes_any_order_and_repeats() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nGym\nw7am every mon,thu\n", now);
+    let gym = find(&app, "Gym");
+    assert_eq!(gym.start_date, crate::domain::day::from_text("2026-10-12"));
+    assert_eq!(gym.reminder, chrono::NaiveTime::from_hms_opt(7, 0, 0));
+    assert!(gym.repeat_template.is_some());
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

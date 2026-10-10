@@ -78,6 +78,15 @@ const MAX_SCHEDULE_WORDS: usize = 10;
 /// Reads a typed line: markers anywhere (outside quotes), then the longest run of words at the
 /// end that is entirely schedule, leaving at least one word of title.
 pub fn parse(line: &str, places: &Places, today: Day, order: DateOrder) -> ParsedTitle {
+    parse_with(line, places, Some((today, order)))
+}
+
+/// Markers only, no schedule: for `omagtd add --when`, where the schedule is given apart.
+pub fn parse_markers(line: &str, places: &Places) -> ParsedTitle {
+    parse_with(line, places, None)
+}
+
+fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>) -> ParsedTitle {
     let words = split_words(line);
     let mut out = ParsedTitle::default();
     let (mut project, mut area) = (None, None);
@@ -109,7 +118,8 @@ pub fn parse(line: &str, places: &Places, today: Day, order: DateOrder) -> Parse
     let after_quotes = kept.iter().rposition(|&k| words[k].literal).map_or(0, |p| p + 1);
     let lowest = after_quotes.max(1).max(kept.len().saturating_sub(MAX_SCHEDULE_WORDS));
     let mut title_words = kept.len();
-    for start in lowest..kept.len() {
+    for start in (lowest..kept.len()).filter(|_| dates.is_some()) {
+        let (today, order) = dates.expect("filtered");
         if let Some(schedule) = read_schedule(&normalized[start..], today, order, true) {
             out.schedule = schedule;
             title_words = start;
@@ -370,7 +380,8 @@ fn read_schedule(words: &[String], today: Day, order: DateOrder, strict: bool) -
         }
         i += used;
     }
-    if !sure || words.is_empty() {
+    let dayless = matches!(s.when, Some(When::Someday | When::Anytime | When::Inbox));
+    if !sure || words.is_empty() || (dayless && (s.time.is_some() || s.repeat.is_some())) {
         return None;
     }
     if s.when.is_none() && (s.repeat.is_some() || s.time.is_some()) {
@@ -740,6 +751,56 @@ mod tests {
         assert_eq!((weekly.when, weekly.repeat.map(|r| repeat::to_text(&r))), (date("2026-10-12"), Some("every mon".to_string())));
         assert!(schedule("blurp", today(), YMD).unwrap_err().contains("blurp"));
         assert!(schedule("friday tomorrow", today(), YMD).is_err(), "two dates");
+        assert!(schedule("someday 9am", today(), YMD).is_err(), "a time needs a day");
+        assert!(schedule("anytime every monday", today(), YMD).is_err(), "a repeat needs a day");
+        assert_eq!(parse_markers("Pay +Kitchen friday", &places()).title, "Pay friday");
+    }
+
+    #[test]
+    fn forms_of_the_old_parsers_still_read() {
+        use DateOrder::DayMonthYear;
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0);
+        let date = |text| Some(When::Date(from_text(text).unwrap()));
+        let prompt: &[(&str, Option<When>, Option<NaiveTime>)] = &[
+            ("tomorrow 9:00", date("2026-10-11"), t(9, 0)),
+            ("fri at 18:30", date("2026-10-16"), t(18, 30)),
+            ("today 8am", Some(When::Today), t(8, 0)),
+            ("tonight 9pm", Some(When::Evening), t(21, 0)),
+            ("2026-10-20@07:15", date("2026-10-20"), t(7, 15)),
+            ("oct 20 at 12pm", date("2026-10-20"), t(12, 0)),
+            ("12am", Some(When::Today), t(0, 0)),
+            ("someday", Some(When::Someday), None),
+        ];
+        for (text, when, time) in prompt {
+            let read = schedule(text, today(), YMD).unwrap();
+            assert_eq!((read.when, read.time), (*when, *time), "{text:?}");
+        }
+        assert!(schedule("tomorrow 25:00", today(), YMD).is_err());
+        let read = schedule("20.10.2026@07:15", today(), DayMonthYear).unwrap();
+        assert_eq!((read.when, read.time), (date("2026-10-20"), t(7, 15)));
+
+        let titles: &[(&str, &str, Option<When>, Option<NaiveTime>)] = &[
+            ("Pay rent tomorrow", "Pay rent", date("2026-10-11"), None),
+            ("Call mom friday 9am", "Call mom", date("2026-10-16"), t(9, 0)),
+            ("Learn guitar someday", "Learn guitar", Some(When::Someday), None),
+            ("Review PR in 3 days", "Review PR", date("2026-10-13"), None),
+            ("Dentist oct 20 at 9:00", "Dentist", date("2026-10-20"), t(9, 0)),
+            ("Read tonight", "Read", Some(When::Evening), None),
+            ("Plan trip next week", "Plan trip", date("2026-10-12"), None),
+            ("Call Tom", "Call Tom", None, None),
+            ("Check inbox", "Check inbox", None, None),
+            ("Buy 2 apples", "Buy 2 apples", None, None),
+            ("Enjoy the sun", "Enjoy the sun", None, None),
+            ("Call José", "Call José", None, None),
+            ("Pagare il caffè", "Pagare il caffè", None, None),
+            ("Read chapters 3-4", "Read chapters 3-4", None, None),
+        ];
+        for (line, title, when, time) in titles {
+            let read = parse(line, &places(), today(), YMD);
+            assert_eq!((read.title.as_str(), read.schedule.when, read.schedule.time), (*title, *when, *time), "{line:?}");
+        }
+        assert_eq!(parse("Pay rent 20-10-2026", &places(), today(), DayMonthYear).schedule.when, date("2026-10-20"));
+        assert_eq!(parse("Pay rent 20-10-2026", &places(), today(), YMD).title, "Pay rent 20-10-2026");
     }
 
     #[test]

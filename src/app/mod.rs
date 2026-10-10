@@ -12,8 +12,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
 use crate::domain::day::Day;
-use crate::domain::markers::{self, Places, Target as MarkerTarget};
-use crate::domain::parse::{format_date, parse_when, parse_when_time, split_title_when};
+use crate::domain::parse::{format_date, parse_when};
+use crate::domain::title::{self, Places};
 use crate::domain::repeat;
 use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
 use crate::domain::sections::SectionKey;
@@ -628,25 +628,27 @@ impl App {
     /// Where the new to-do being typed will go, when markers or a date say something.
     pub fn new_todo_preview(&self) -> Option<String> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        let marked = markers::resolve(editor.text(), &Places::from_world(&self.world));
-        let (_, when) = split_title_when(&marked.title, self.ctx.today, self.config.date_order);
-        if marked.target == MarkerTarget::None && when.is_none() && marked.notes.is_empty() {
+        let parsed = self.parse_title(editor.text());
+        let schedule = crate::capture::describe(&parsed.schedule);
+        let place = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
+        if place.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() {
             return None;
         }
         let mut parts = Vec::new();
-        match marked.target {
-            MarkerTarget::Project(id) | MarkerTarget::Area(id) if marked.target != MarkerTarget::None => {
-                let place = if matches!(marked.target, MarkerTarget::Project(_)) { Place::Project(id) } else { Place::Area(id) };
-                parts.push(self.place_title(place));
-            }
-            _ if when.is_none() => parts.push(self.place_title(self.place)),
-            _ => {}
+        match place {
+            Some(place) => parts.push(self.place_title(place)),
+            None if parsed.schedule.when.is_none() => parts.push(self.place_title(self.place)),
+            None => {}
         }
-        if let Some(scheduled) = when {
-            parts.push(crate::capture::describe(Some(scheduled)));
-        }
-        parts.extend(marked.notes);
+        parts.extend((!schedule.is_empty()).then_some(schedule));
+        parts.extend(parsed.tags.iter().filter_map(|t| self.world.tag(*t)).map(|t| format!("#{}", t.title)));
+        parts.extend(parsed.notes);
         Some(format!("→ {}", parts.join(" · ")))
+    }
+
+    /// A typed title read against the current projects, areas and tags.
+    fn parse_title(&self, line: &str) -> title::ParsedTitle {
+        title::parse(line, &Places::from_world(&self.world), self.ctx.today, self.config.date_order)
     }
 
     /// Index into `view.rows` of the cursor, if the view has anything selectable.
@@ -902,13 +904,10 @@ impl App {
                     Ok(())
                 }
                 EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today, self.config.date_order) {
-                    Ok((when, time)) => {
+                EditOutcome::Submit(text) => match title::schedule(&text, self.ctx.today, self.config.date_order) {
+                    Ok(schedule) => {
                         for target in self.targets(id) {
-                            self.apply_when(target, when, now)?;
-                            if time.is_some() {
-                                self.store.set_reminder(target, time, now.timestamp())?;
-                            }
+                            self.apply_schedule(target, &schedule, now)?;
                         }
                         Ok(())
                     }
@@ -1095,7 +1094,7 @@ impl App {
             return;
         }
         let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
-        let choices = markers::completions(&before[start..], &Places::from_world(&self.world));
+        let choices = title::completions(&before[start..], &Places::from_world(&self.world));
         if let Some(first) = choices.first() {
             editor.replace_before_cursor(start, first);
             self.tab_cycle = Some((start, choices, 0));
@@ -1605,6 +1604,14 @@ impl App {
         self.store.apply_placement(id, &place, now.timestamp())
     }
 
+    /// Everything a schedule says: the When day, then reminder, deadline and repeat.
+    fn apply_schedule(&mut self, id: i64, schedule: &title::Schedule, now: DateTime<Local>) -> Result<()> {
+        if let Some(when) = schedule.when {
+            self.apply_when(id, when, now)?;
+        }
+        crate::capture::apply_schedule_extras(&self.store, id, schedule, self.ctx.today, now.timestamp())
+    }
+
     /// Tasks that share a manual order with `like` in the current place, in display order.
     fn order_group(&self, like: &Task) -> Vec<i64> {
         let same_container = |t: &Task| t.project == like.project && t.area == like.area;
@@ -1674,9 +1681,8 @@ impl App {
 
     fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
         let today = self.ctx.today;
-        let marked = markers::resolve(title, &Places::from_world(&self.world));
-        let (title, when) = split_title_when(&marked.title, today, self.config.date_order);
-        let title = title.as_str();
+        let parsed = self.parse_title(title);
+        let title = parsed.title.as_str();
         if title.is_empty() {
             return Ok(());
         }
@@ -1725,12 +1731,9 @@ impl App {
             }
         }
         // Markers name the container outright; leaving the Inbox makes it Anytime (as `m` does).
-        match marked.target {
-            MarkerTarget::Project(project) => (new.project, new.area, new.heading) = (Some(project), None, None),
-            MarkerTarget::Area(area) => (new.project, new.area, new.heading) = (None, Some(area), None),
-            MarkerTarget::None => {}
-        }
-        if marked.target != MarkerTarget::None {
+        let marked = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
+        if marked.is_some() {
+            (new.project, new.area, new.heading) = (parsed.project, parsed.area, None);
             if new.start == Start::Inbox {
                 new.start = Start::Anytime;
             }
@@ -1739,8 +1742,14 @@ impl App {
         }
         let id = self.store.insert(new)?;
         // In a tag-filtered list the new to-do takes the tag, so it stays in view.
-        if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t)) {
-            self.store.set_task_tags(id, std::slice::from_ref(&tag.title))?;
+        let mut tags: Vec<String> = parsed.tags.iter().filter_map(|t| self.world.tag(*t)).map(|t| t.title.clone()).collect();
+        if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t))
+            && !tags.contains(&tag.title)
+        {
+            tags.push(tag.title.clone());
+        }
+        if !tags.is_empty() {
+            self.store.set_task_tags(id, &tags)?;
         }
 
         // Position it next to the selection within its ordering group.
@@ -1760,24 +1769,16 @@ impl App {
             self.store.reorder(&ids, self.order_field())?;
         }
         self.select_id = Some(id);
-        let destination = match marked.target {
-            MarkerTarget::Project(p) => Some(self.place_title(Place::Project(p))),
-            MarkerTarget::Area(a) => Some(self.place_title(Place::Area(a))),
-            MarkerTarget::None => None,
-        };
-        let mut notes = marked.notes;
-        if let Some(destination) = destination {
-            notes.insert(0, format!("Added to {destination}"));
+        let mut notes = parsed.notes.clone();
+        if let Some(place) = marked {
+            notes.insert(0, format!("Added to {}", self.place_title(place)));
         }
         if !notes.is_empty() {
             self.status = Some(notes.join(" · "));
         }
-        // A date at the end of the title schedules it ("Pay rent tomorrow").
-        if let Some((when, time)) = when {
-            self.apply_when(id, when, now)?;
-            if time.is_some() {
-                self.store.set_reminder(id, time, now.timestamp())?;
-            }
+        // A schedule at the end of the title applies too ("Standup weekdays 9:30 by fri").
+        if parsed.schedule != title::Schedule::default() {
+            self.apply_schedule(id, &parsed.schedule, now)?;
         }
         Ok(())
     }

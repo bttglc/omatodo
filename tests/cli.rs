@@ -172,6 +172,16 @@ fn export_then_import_into_a_fresh_database() {
 }
 
 #[test]
+fn add_explains_markers_left_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let out = omagtd(&["--db", db.to_str().unwrap(), "add", "Score", "+1", "for", "this"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Score +1 for this") && text.contains("no project \"1\""), "{text}");
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");

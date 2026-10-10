@@ -221,7 +221,10 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order)?;
-    println!("Added \u{201c}{}\u{201d} → {}", added.title, added.destination());
+    println!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination());
+    for note in &added.parsed.notes {
+        println!("  {note}");
+    }
     Ok(())
 }
 

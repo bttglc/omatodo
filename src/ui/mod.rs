@@ -13,7 +13,8 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{App, Mode};
-use crate::domain::parse::{parse_when, parse_when_time};
+use crate::domain::parse::parse_when;
+use crate::domain::title;
 use crate::theme::Theme;
 
 const SIDEBAR_WIDTH: u16 = 24;
@@ -118,13 +119,14 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             if !editor.text().trim().is_empty() {
                 // Same parser as Enter: the When prompt takes a reminder time, a deadline doesn't.
                 let parsed = if matches!(app.mode(), Mode::When(..)) {
-                    parse_when_time(editor.text(), app.ctx().today, app.config().date_order)
+                    title::schedule(editor.text(), app.ctx().today, app.config().date_order)
                 } else {
-                    parse_when(editor.text(), app.ctx().today, app.config().date_order).map(|when| (when, None))
+                    parse_when(editor.text(), app.ctx().today, app.config().date_order)
+                        .map(|when| title::Schedule { when: Some(when), ..title::Schedule::default() })
                 };
                 match parsed {
-                    Ok(scheduled) => spans.push(Span::styled(
-                        format!("   → {}", crate::capture::describe(Some(scheduled))),
+                    Ok(schedule) => spans.push(Span::styled(
+                        format!("   → {}", crate::capture::describe(&schedule)),
                         Style::new().fg(theme.green),
                     )),
                     Err(_) => spans.push(Span::styled("   ?", Style::new().fg(theme.dim))),

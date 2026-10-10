@@ -1,5 +1,6 @@
 //! Quick capture: add a to-do from a single line, from the shell (`omagtd add`) or the
-//! floating `omagtd quick` window. A trailing date in the title schedules it.
+//! floating `omagtd quick` window. The line is read like a title typed in the app: markers
+//! anywhere, a schedule at the end.
 
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
@@ -7,45 +8,46 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::app::editor::{EditOutcome, LineEditor};
 use crate::domain::day::Day;
-use crate::domain::markers::{self, Places, Target};
-use crate::domain::parse::{parse_when_time, split_title_when, DateOrder, Scheduled};
+use crate::domain::parse::DateOrder;
+use crate::domain::repeat;
 use crate::domain::task::Start;
-use crate::domain::world::World;
+use crate::domain::title::{self, ParsedTitle, Places, Schedule};
 use crate::domain::when::{placement, When};
+use crate::domain::world::World;
 use crate::store::{NewTask, Store};
 
-/// Where a capture lands, as shown to the user: "Inbox", "Today", "Fri, Oct 16 at 09:00".
-pub fn describe(scheduled: Option<Scheduled>) -> String {
-    let Some((when, time)) = scheduled else { return "Inbox".to_string() };
-    let mut text = match when {
+/// A schedule in plain words: "Fri, Oct 16 at 09:00", "Weekdays at 09:30 from Mon, Oct 12 · due
+/// Tue, Oct 20". Empty when the schedule says nothing.
+pub fn describe(schedule: &Schedule) -> String {
+    let day = schedule.when.map(|when| match when {
         When::Today => "Today".to_string(),
         When::Evening => "This Evening".to_string(),
         When::Date(d) => d.format("%a, %b %-d").to_string(),
         When::Anytime => "Anytime".to_string(),
         When::Someday => "Someday".to_string(),
         When::Inbox => "Inbox".to_string(),
-    };
-    if let Some(time) = time {
-        text.push_str(&time.format(" at %H:%M").to_string());
+    });
+    let time = schedule.time.map(|t| t.format(" at %H:%M").to_string()).unwrap_or_default();
+    let mut parts = Vec::new();
+    match (&schedule.repeat, day) {
+        (Some(rule), Some(day)) => parts.push(format!("{}{time} from {day}", repeat::describe(rule))),
+        (Some(rule), None) => parts.push(format!("{}{time}", repeat::describe(rule))),
+        (None, Some(day)) => parts.push(format!("{day}{time}")),
+        (None, None) => {}
     }
-    text
+    if let Some(deadline) = schedule.deadline {
+        parts.push(deadline.format("due %a, %b %-d").to_string());
+    }
+    parts.join(" · ")
 }
 
-/// The title and schedule a capture line resolves to.
-pub fn resolve(title: &str, when: Option<&str>, today: Day, order: DateOrder) -> Result<(String, Option<Scheduled>)> {
-    match when {
-        Some(text) => Ok((title.trim().to_string(), Some(parse_when_time(text, today, order).map_err(|e| anyhow!(e))?))),
-        None => Ok(split_title_when(title, today, order)),
-    }
-}
-
-/// One capture: a title that may carry `+Project` / `%Area` markers and a trailing date, plus
-/// what the command line can give explicitly instead.
+/// One capture: a title that may carry markers and a schedule, plus what the command line can
+/// give explicitly instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Entry<'a> {
     pub title: &'a str,
     pub notes: &'a str,
-    /// `--when`: the date, instead of one read off the title.
+    /// `--when`: the schedule, instead of one read off the title.
     pub when: Option<&'a str>,
     /// `--project` / `--area`: the container, instead of markers in the title.
     pub project: Option<&'a str>,
@@ -55,74 +57,105 @@ pub struct Entry<'a> {
 /// What a capture resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    pub title: String,
-    pub scheduled: Option<Scheduled>,
-    pub target: Target,
+    pub parsed: ParsedTitle,
     /// The project's or area's name, for messages.
     pub container: Option<String>,
+    /// Tag names, for messages.
+    pub tags: Vec<String>,
 }
 
 impl Plan {
-    /// "Kitchen · Sun, Oct 11", "Inbox", "Today at 09:00".
+    pub fn title(&self) -> &str {
+        &self.parsed.title
+    }
+
+    /// "Kitchen · Sun, Oct 11 · #errands", "Inbox", "Today at 09:00".
     pub fn destination(&self) -> String {
-        match (&self.container, self.scheduled) {
-            (Some(name), Some(scheduled)) => format!("{name} · {}", describe(Some(scheduled))),
-            (Some(name), None) => name.clone(),
-            (None, scheduled) => describe(scheduled),
+        let schedule = describe(&self.parsed.schedule);
+        let mut parts: Vec<String> = Vec::new();
+        match &self.container {
+            Some(name) => parts.push(name.clone()),
+            None if self.parsed.schedule.when.is_none() => parts.push("Inbox".to_string()),
+            None => {}
         }
+        parts.extend((!schedule.is_empty()).then_some(schedule));
+        parts.extend(self.tags.iter().map(|t| format!("#{t}")));
+        parts.join(" · ")
     }
 }
 
-/// Resolves markers (or the explicit project/area) first, then the date.
+/// Reads the line (or the explicit `--when` / `--project` / `--area`) into a plan.
 pub fn plan(entry: &Entry, places: &Places, today: Day, order: DateOrder) -> Result<Plan> {
-    let marked = markers::resolve(entry.title, places);
-    let mut target = marked.target;
+    let mut parsed = match entry.when {
+        Some(text) => {
+            let mut parsed = title::parse_markers(entry.title, places);
+            parsed.schedule = title::schedule(text, today, order).map_err(|e| anyhow!(e))?;
+            parsed
+        }
+        None => title::parse(entry.title, places, today, order),
+    };
     for (name, sigil, noun) in [(entry.area, '%', "area"), (entry.project, '+', "project")] {
         let Some(name) = name else { continue };
-        let found = markers::resolve(&format!("{sigil}{name}"), places);
-        if found.target == Target::None {
-            return Err(anyhow!("no {noun} named \u{201c}{name}\u{201d}"));
+        let found = title::parse_markers(&format!("{sigil}{name}"), places);
+        match (found.project, found.area) {
+            (Some(project), _) => (parsed.project, parsed.area) = (Some(project), None),
+            (None, Some(area)) => (parsed.project, parsed.area) = (None, Some(area)),
+            (None, None) => return Err(anyhow!("no {noun} named \u{201c}{name}\u{201d}")),
         }
-        target = found.target;
     }
-    let (title, scheduled) = resolve(&marked.title, entry.when, today, order)?;
-    let container = match target {
-        Target::Project(id) => places.projects.iter().find(|(p, _, _)| *p == id).map(|(_, name, _)| name.clone()),
-        Target::Area(id) => places.areas.iter().find(|(a, _)| *a == id).map(|(_, name)| name.clone()),
-        Target::None => None,
+    let container = match (parsed.project, parsed.area) {
+        (Some(id), _) => places.projects.iter().find(|(p, _, _)| *p == id).map(|(_, name, _)| name.clone()),
+        (None, Some(id)) => places.areas.iter().find(|(a, _)| *a == id).map(|(_, name)| name.clone()),
+        (None, None) => None,
     };
-    Ok(Plan { title, scheduled, target, container })
+    let tags = parsed.tags.iter().filter_map(|id| places.tags.iter().find(|(t, _)| t == id)).map(|(_, n)| n.clone()).collect();
+    Ok(Plan { parsed, container, tags })
 }
 
-/// The projects and areas markers can name, as the store holds them now.
+/// The projects, areas and tags markers can name, as the store holds them now.
 pub fn places(store: &Store) -> Result<Places> {
-    Ok(Places::from_world(&World::new(store.all_tasks()?, store.all_areas()?)))
+    let world = World::new(store.all_tasks()?, store.all_areas()?).with_tags(store.all_tags()?, Vec::new());
+    Ok(Places::from_world(&world))
 }
 
-/// Adds a to-do (Inbox unless markers or a date say otherwise) and returns what was added.
+/// Sets what a schedule says beyond the When day: reminder, deadline and repeat. The repeat is
+/// anchored on the task's start date, so call this after placing the task.
+pub fn apply_schedule_extras(store: &Store, id: i64, schedule: &Schedule, today: Day, now: i64) -> Result<()> {
+    if schedule.time.is_some() {
+        store.set_reminder(id, schedule.time, now)?;
+    }
+    if schedule.deadline.is_some() {
+        store.set_deadline(id, schedule.deadline, now)?;
+    }
+    if let Some(rule) = &schedule.repeat {
+        store.set_repeat(id, Some(rule), today, now)?;
+    }
+    Ok(())
+}
+
+/// Adds a to-do (Inbox unless markers or a schedule say otherwise) and returns what was added.
 pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder) -> Result<Plan> {
     let today = now.date_naive();
     let plan = plan(entry, &places(store)?, today, order)?;
-    if plan.title.is_empty() {
+    if plan.title().is_empty() {
         return Err(anyhow!("the to-do needs a title"));
     }
-    let mut new = NewTask { title: plan.title.clone(), now: now.timestamp(), ..NewTask::default() };
-    match plan.target {
-        Target::Project(id) => (new.project, new.start) = (Some(id), Start::Anytime),
-        Target::Area(id) => (new.area, new.start) = (Some(id), Start::Anytime),
-        Target::None => {}
+    let parsed = &plan.parsed;
+    let mut new = NewTask { title: parsed.title.clone(), now: now.timestamp(), ..NewTask::default() };
+    if parsed.project.is_some() || parsed.area.is_some() {
+        (new.project, new.area, new.start) = (parsed.project, parsed.area, Start::Anytime);
     }
     let id = store.insert(new)?;
-    let (notes, scheduled) = (entry.notes, plan.scheduled);
-    if !notes.is_empty() {
-        store.update_notes(id, notes, now.timestamp())?;
+    if !entry.notes.is_empty() {
+        store.update_notes(id, entry.notes, now.timestamp())?;
     }
-    if let Some((when, time)) = scheduled {
+    if !plan.tags.is_empty() {
+        store.set_task_tags(id, &plan.tags)?;
+    }
+    if let Some(when) = parsed.schedule.when {
         store.apply_placement(id, &placement(when, today), now.timestamp())?;
-        if time.is_some() {
-            store.set_reminder(id, time, now.timestamp())?;
-        }
     }
+    apply_schedule_extras(store, id, &parsed.schedule, today, now.timestamp())?;
     Ok(plan)
 }
 
@@ -139,7 +172,7 @@ pub struct Quick {
     pub editor: LineEditor,
     /// How numeric dates in the line are read.
     pub order: DateOrder,
-    /// Projects and areas the line's markers can name.
+    /// Projects, areas and tags the line's markers can name.
     pub places: Places,
 }
 
@@ -148,7 +181,13 @@ impl Quick {
     pub fn preview(&self, today: Day) -> String {
         let entry = Entry { title: self.editor.text(), ..Entry::default() };
         match plan(&entry, &self.places, today, self.order) {
-            Ok(plan) => format!("{} → {}", plan.title, plan.destination()),
+            Ok(plan) => {
+                let mut line = format!("{} → {}", plan.title(), plan.destination());
+                for note in &plan.parsed.notes {
+                    line.push_str(&format!(" · {note}"));
+                }
+                line
+            }
             Err(e) => e.to_string(),
         }
     }
@@ -161,7 +200,7 @@ impl Quick {
             EditOutcome::Submit(text) if text.trim().is_empty() => Ok(QuickOutcome::Quit),
             EditOutcome::Submit(text) => {
                 let added = add(store, &Entry { title: &text, ..Entry::default() }, now, self.order)?;
-                Ok(QuickOutcome::Saved(format!("Added \u{201c}{}\u{201d} → {}", added.title, added.destination())))
+                Ok(QuickOutcome::Saved(format!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination())))
             }
             EditOutcome::Cancel => Ok(QuickOutcome::Quit),
             EditOutcome::Continue => Ok(QuickOutcome::Continue),
