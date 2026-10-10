@@ -36,6 +36,8 @@ const INDEX_STEP: i64 = 10;
 const HISTORY: usize = 50;
 /// How many changes `u` can undo.
 const UNDO_LEVELS: usize = 50;
+/// The most to-dos one paste adds.
+const MAX_PASTED: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -258,8 +260,12 @@ impl App {
             }
             AppEvent::Paste(text) => {
                 self.status = None;
-                self.on_paste(&text);
-                Ok(())
+                if matches!(self.mode, Mode::Normal) {
+                    self.recording(|app| app.paste_todos(&text, now))
+                } else {
+                    self.on_paste(&text);
+                    Ok(())
+                }
             }
             AppEvent::CountriesFetched(result) => {
                 self.on_countries(result);
@@ -1140,8 +1146,7 @@ impl App {
                     editor.paste(text);
                 }
             }
-            Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
-            Mode::Confirm(_) | Mode::Help | Mode::Settings(_) | Mode::HolidayPrompt => {}
+            Mode::Normal | Mode::Confirm(_) | Mode::Help | Mode::Settings(_) | Mode::HolidayPrompt => {}
         }
     }
 
@@ -1693,16 +1698,61 @@ impl App {
     }
 
     fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
+        let selected = self.selected_task().cloned();
+        let key = self.selected_key().cloned();
+        let anchor = selected.as_ref().map(|t| t.id);
+        self.create_at(title, selected.as_ref(), key.as_ref(), anchor, above, now).map(|_| ())
+    }
+
+    /// Pasting in a list: one to-do per line, each after the one before, as one undo step.
+    fn paste_todos(&mut self, text: &str, now: DateTime<Local>) -> Result<()> {
+        if matches!(self.place, Place::List(ListId::Logbook | ListId::Trash)) {
+            self.status = Some(format!("Can't add to-dos to {}", self.place_title(self.place)));
+            return Ok(());
+        }
+        let titles = title::pasted_titles(text);
+        let selected = self.selected_task().cloned();
+        let key = self.selected_key().cloned();
+        let mut anchor = selected.as_ref().map(|t| t.id);
+        let mut added = 0;
+        for line in titles.iter().take(MAX_PASTED) {
+            if let Some((id, in_view)) = self.create_at(line, selected.as_ref(), key.as_ref(), anchor, false, now)? {
+                added += 1;
+                if in_view {
+                    anchor = Some(id);
+                }
+            }
+        }
+        let skipped = titles.len().saturating_sub(MAX_PASTED);
+        let noun = if added == 1 { "to-do" } else { "to-dos" };
+        self.status = Some(match skipped {
+            0 => format!("Added {added} {noun}"),
+            n => format!("Added {added} {noun} · {n} more lines skipped ({MAX_PASTED} at most)"),
+        });
+        self.focus = Focus::List;
+        Ok(())
+    }
+
+    /// Creates a to-do from a typed line next to `anchor` (below, or `above`), in the container
+    /// that `selected` and `key` stand for unless the line names one. Returns its id and whether
+    /// it joined the anchor's ordering group, or `None` when nothing was created.
+    fn create_at(
+        &mut self,
+        title: &str,
+        selected: Option<&Task>,
+        key: Option<&SectionKey>,
+        anchor: Option<i64>,
+        above: bool,
+        now: DateTime<Local>,
+    ) -> Result<Option<(i64, bool)>> {
         let today = self.ctx.today;
         let parsed = self.parse_title(title);
         let title = parsed.title.as_str();
         if title.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        let selected = self.selected_task().cloned();
-        let key = self.selected_key().cloned();
         let mut new = NewTask { title: title.to_string(), now: now.timestamp(), ..NewTask::default() };
-        let container_from_key = |new: &mut NewTask| match &key {
+        let container_from_key = |new: &mut NewTask| match key {
             Some(SectionKey::Project(p)) => new.project = Some(*p),
             Some(SectionKey::Area(a)) => new.area = Some(*a),
             _ => {}
@@ -1712,7 +1762,7 @@ impl App {
             Place::List(ListId::Today) => {
                 new.start = Start::Anytime;
                 new.start_date = Some(today);
-                new.evening = key == Some(SectionKey::Evening);
+                new.evening = key == Some(&SectionKey::Evening);
             }
             Place::List(ListId::Anytime) => {
                 new.start = Start::Anytime;
@@ -1723,19 +1773,19 @@ impl App {
                 container_from_key(&mut new);
             }
             Place::List(ListId::Upcoming) => {
-                let date = selected.as_ref().and_then(|t| t.start_date).or(match key {
-                    Some(SectionKey::Day(d)) | Some(SectionKey::Range(d, _)) => Some(d),
+                let date = selected.and_then(|t| t.start_date).or(match key {
+                    Some(SectionKey::Day(d)) | Some(SectionKey::Range(d, _)) => Some(*d),
                     _ => None,
                 });
                 new.start = Start::Later;
                 new.start_date = Some(date.unwrap_or(today + chrono::Duration::days(1)));
             }
-            Place::List(ListId::Logbook | ListId::Trash) => return Ok(()),
+            Place::List(ListId::Logbook | ListId::Trash) => return Ok(None),
             Place::Project(project) => {
                 new.start = Start::Anytime;
                 new.project = Some(project);
                 if let Some(SectionKey::Heading(h)) = key {
-                    new.heading = Some(h);
+                    new.heading = Some(*h);
                 }
             }
             Place::Area(area) => {
@@ -1769,10 +1819,10 @@ impl App {
         self.reload_world()?;
         let created = self.world.task(id).cloned().expect("just inserted");
         let group = self.order_group(&created);
-        if group.contains(&id) {
+        let in_view = group.contains(&id);
+        if in_view {
             let mut ids: Vec<i64> = group.into_iter().filter(|&i| i != id).collect();
-            let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
-            let at = match (anchor, above) {
+            let at = match (anchor.and_then(|a| ids.iter().position(|&i| i == a)), above) {
                 (Some(p), true) => p,
                 (Some(p), false) => p + 1,
                 (None, true) => 0,
@@ -1792,8 +1842,12 @@ impl App {
         // A schedule at the end of the title applies too ("Standup weekdays 9:30 by fri").
         if parsed.schedule != title::Schedule::default() {
             self.apply_schedule(id, &parsed.schedule, now)?;
+            // A schedule may take it out of this list.
+            self.reload_world()?;
+            let scheduled = self.world.task(id).cloned().expect("just inserted");
+            return Ok(Some((id, in_view && self.order_group(&scheduled).contains(&id))));
         }
-        Ok(())
+        Ok(Some((id, in_view)))
     }
 }
 

@@ -703,7 +703,7 @@ fn pasted_text_is_text_not_commands() {
     assert!(matches!(app.mode(), Mode::Normal));
     assert_eq!(find(&app, "Buy milk").status, Status::Open, "a paste in the list runs no keys");
     assert!(!app.should_quit());
-    keys(&mut app, "n", now);
+    keys(&mut app, "un", now);
     app.handle(AppEvent::Paste("Call the bank\r\nabout fees".to_string()), now);
     keys(&mut app, "\n", now);
     assert_eq!(task_titles(&app), ["Buy milk", "Call the bank about fees"], "lines join in a title");
@@ -1042,6 +1042,51 @@ fn the_when_prompt_takes_any_order_and_repeats() {
     assert_eq!(gym.start_date, crate::domain::day::from_text("2026-10-12"));
     assert_eq!(gym.reminder, chrono::NaiveTime::from_hms_opt(7, 0, 0));
     assert!(gym.repeat_template.is_some());
+}
+
+#[test]
+fn paste_makes_one_todo_per_line() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n1nFirst\nnLast\nk", now);
+    assert_eq!(app.selected_task().unwrap().title, "First");
+    let pasted = "- Buy milk\n\n* [ ] Call mom friday\n  2) Fix tap +kit\n• Read\n   \n[x] Water plants\n";
+    app.handle(AppEvent::Paste(pasted.to_string()), now);
+    assert_eq!(task_titles(&app), ["First", "Buy milk", "Read", "Water plants", "Last"], "in order, after the selection");
+    assert_eq!(find(&app, "Fix tap").project, Some(find_kind(&app, "Kitchen", Kind::Project).id), "each line is parsed");
+    assert_eq!(find(&app, "Call mom").start_date, crate::domain::day::from_text("2026-10-16"));
+    assert_eq!(app.status(), Some("Added 5 to-dos"));
+    assert_eq!(app.selected_task().unwrap().title, "Water plants", "the cursor ends on the last one");
+
+    app.handle(AppEvent::Paste("Just one".to_string()), now);
+    assert_eq!(find(&app, "Just one").start, Start::Inbox, "a single line makes a to-do too");
+    let many: String = (1..=205).map(|n| format!("Item {n}\n")).collect();
+    app.handle(AppEvent::Paste(many), now);
+    assert!(app.tasks().iter().any(|t| t.title == "Item 200") && !app.tasks().iter().any(|t| t.title == "Item 201"));
+    assert_eq!(app.status(), Some("Added 200 to-dos · 5 more lines skipped (200 at most)"));
+}
+
+#[test]
+fn paste_is_one_undo_step() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nFirst\n", now);
+    app.handle(AppEvent::Paste("One\nTwo\nThree".to_string()), now);
+    assert_eq!(task_titles(&app), ["First", "One", "Two", "Three"]);
+    keys(&mut app, "u", now);
+    assert_eq!(task_titles(&app), ["First"]);
+}
+
+#[test]
+fn paste_refused_in_logbook_and_trash() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    for list in ["6", "7"] {
+        keys(&mut app, list, now);
+        app.handle(AppEvent::Paste("One\nTwo".to_string()), now);
+        assert!(app.tasks().is_empty(), "nothing added in list {list}");
+        assert!(app.status().is_some_and(|s| s.starts_with("Can't add to-dos")), "{:?}", app.status());
+    }
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

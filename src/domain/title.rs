@@ -232,6 +232,30 @@ pub fn hint(before_cursor: &str, places: &Places) -> Option<String> {
         .map(|_| "every … day · week · month · weekday · mon,thu · 2 weeks".to_string())
 }
 
+/// Pasted text as to-do titles: one per non-empty line, without list markers (`- `, `* `, `• `,
+/// `+ `, `1. `, `1) `, and a `[ ]` / `[x]` checkbox after them).
+pub fn pasted_titles(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| {
+            let mut line = line.trim();
+            if let Some(rest) = ["- ", "* ", "• ", "+ "].iter().find_map(|m| line.strip_prefix(m)) {
+                line = rest.trim_start();
+            } else if let Some((number, rest)) = line.split_once([')', '.'])
+                && !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit())
+                && rest.starts_with(' ')
+            {
+                line = rest.trim_start();
+            }
+            if let Some(rest) = ["[ ] ", "[x] ", "[X] "].iter().find_map(|m| line.strip_prefix(m)) {
+                line = rest.trim_start();
+            }
+            line.to_string()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
 // ----- words -----
 
 struct Word<'a> {
@@ -836,6 +860,17 @@ mod tests {
         }
         assert_eq!(parse("Pay rent 20-10-2026", &places(), today(), DayMonthYear).schedule.when, date("2026-10-20"));
         assert_eq!(parse("Pay rent 20-10-2026", &places(), today(), YMD).title, "Pay rent 20-10-2026");
+    }
+
+    #[test]
+    fn pasted_lines_lose_their_list_markers() {
+        let text = "- Buy milk\n* Call mom\n• Read\n+ Fix tap\n- [ ] Pay rent\n[x] Water plants\n1. One\n12) Twelve\n\n   \n+Kitchen stays\n3.5 kg flour\n2026-10-20 dentist\n";
+        assert_eq!(
+            pasted_titles(text),
+            ["Buy milk", "Call mom", "Read", "Fix tap", "Pay rent", "Water plants", "One", "Twelve", "+Kitchen stays", "3.5 kg flour", "2026-10-20 dentist"]
+        );
+        assert_eq!(pasted_titles("Just one"), ["Just one"]);
+        assert!(pasted_titles("\n \r\n").is_empty());
     }
 
     #[test]
