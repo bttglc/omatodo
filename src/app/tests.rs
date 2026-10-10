@@ -1127,6 +1127,102 @@ fn moving_against_the_time_order_says_why() {
     assert_eq!((task_titles(&app), app.status()), (vec!["Standup".to_string(), "Write".to_string(), "Read".to_string()], None), "untimed ones still reorder");
 }
 
+fn editing_text(app: &App) -> Option<String> {
+    match app.mode() {
+        Mode::EditTitle(editor, _) => Some(editor.text().to_string()),
+        _ => None,
+    }
+}
+
+fn question(app: &App) -> Option<String> {
+    match app.new_todo_help() {
+        Some(crate::domain::title::Help::Question(text)) => Some(text),
+        _ => None,
+    }
+}
+
+#[test]
+fn new_project_asks_then_creates_in_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\n1nFix fence +Garden work %Home tomorrow\n", now);
+    assert!(!app.tasks().iter().any(|t| t.title.contains("Fix fence")), "nothing added before the answer");
+    assert_eq!(question(&app).as_deref(), Some("Create project \"Garden work\"?  Enter yes · Esc edit"));
+    keys(&mut app, "\n", now);
+    let garden = find_kind(&app, "Garden work", Kind::Project);
+    let home = app.world().areas.iter().find(|a| a.title == "Home").unwrap().id;
+    assert_eq!(garden.area, Some(home), "a new project goes into the line's area");
+    let fence = find(&app, "Fix fence");
+    assert_eq!((fence.project, fence.start_date), (Some(garden.id), crate::domain::day::from_text("2026-10-11")));
+    assert!(matches!(app.mode(), Mode::Normal));
+
+    keys(&mut app, "1nCall Anna #urgent %Errands\n", now);
+    assert_eq!(question(&app).as_deref(), Some("Create area \"Errands\" and tag \"urgent\"?  Enter yes · Esc edit"));
+    keys(&mut app, "\n", now);
+    let anna = find(&app, "Call Anna");
+    assert_eq!(app.world().areas.iter().find(|a| Some(a.id) == anna.area).map(|a| a.title.as_str()), Some("Errands"));
+    assert_eq!(app.world().tags_of(anna.id).iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["urgent"]);
+}
+
+#[test]
+fn question_esc_and_typing_go_back() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nFix fence +Garden\n", now);
+    assert!(question(&app).is_some());
+    keys(&mut app, "\x1b", now);
+    assert_eq!((editing_text(&app).as_deref(), question(&app)), (Some("Fix fence +Garden"), None), "Esc goes back to the line");
+    keys(&mut app, "\n", now);
+    assert!(question(&app).is_some(), "Enter asks again");
+    keys(&mut app, "s", now);
+    assert_eq!((editing_text(&app).as_deref(), question(&app)), (Some("Fix fence +Gardens"), None), "a key goes back and is typed");
+    keys(&mut app, "\x1b", now);
+    assert!(app.tasks().is_empty(), "nothing was added or created: {:?}", app.tasks().iter().map(|t| &t.title).collect::<Vec<_>>());
+}
+
+#[test]
+fn one_undo_removes_todo_and_new_names() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nFix fence +Garden #outdoor\n\n", now);
+    assert_eq!(find(&app, "Fix fence").project, Some(find_kind(&app, "Garden", Kind::Project).id));
+    keys(&mut app, "u", now);
+    assert!(app.tasks().is_empty());
+    assert!(app.world().tags.is_empty());
+}
+
+#[test]
+fn tab_takes_the_suggestion() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n1nBuy +Kitchn paint", now);
+    assert!(app.new_todo_help().is_some_and(|h| h.text().contains("did you mean Kitchen? Tab")), "{:?}", app.new_todo_help());
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)), now);
+    assert_eq!(editing_text(&app).as_deref(), Some("Buy +Kitchen paint"));
+    keys(&mut app, "\n", now);
+    assert_eq!(question(&app), None);
+    assert_eq!(find(&app, "Buy paint").project, Some(find_kind(&app, "Kitchen", Kind::Project).id));
+}
+
+#[test]
+fn paste_asks_once_for_new_names() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1", now);
+    app.handle(AppEvent::Paste("Fix fence +Garden\nWeed +Garden\nBuy milk #groceries\n".to_string()), now);
+    assert!(app.tasks().is_empty(), "nothing before the answer");
+    assert_eq!(app.status(), Some("Create project \"Garden\" and tag \"groceries\"? (y/n)"));
+    keys(&mut app, "y", now);
+    let garden = find_kind(&app, "Garden", Kind::Project).id;
+    assert_eq!(app.tasks().iter().filter(|t| t.kind == Kind::Project).count(), 1, "created once");
+    assert_eq!((find(&app, "Fix fence").project, find(&app, "Weed").project), (Some(garden), Some(garden)));
+    assert_eq!(app.world().tags_of(find(&app, "Buy milk").id).len(), 1);
+
+    app.handle(AppEvent::Paste("Rake +Orchard\n".to_string()), now);
+    keys(&mut app, "x", now);
+    assert!(!app.tasks().iter().any(|t| t.title.contains("Rake")), "any other key cancels the paste");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
@@ -1145,7 +1241,7 @@ fn undo_never_deletes_what_another_window_added() {
     keys(&mut app, "1nBuy milk\n", now);
     // The quick-entry window (another process) adds a to-do while the app is open.
     let entry = crate::capture::Entry { title: "Call mom", ..Default::default() };
-    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default(), &mut |_| false).unwrap();
     app.handle(AppEvent::Tick, now);
     keys(&mut app, "u", now);
     let titles = |app: &App| app.tasks().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
@@ -1164,7 +1260,7 @@ fn a_tick_shows_what_another_window_added() {
     let mut app = file_app(&path, now);
     keys(&mut app, "1", now);
     let entry = crate::capture::Entry { title: "From quick entry", ..Default::default() };
-    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default(), &mut |_| false).unwrap();
     app.handle(AppEvent::Tick, now + Duration::seconds(1));
     assert_eq!(task_titles(&app), ["From quick entry"]);
 }

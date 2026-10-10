@@ -54,6 +54,8 @@ pub enum Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmKind {
     EmptyTrash,
+    /// Create the new projects, areas and tags a paste names, then paste.
+    CreateForPaste,
     /// Complete or cancel a project together with its open to-dos.
     CloseProject { id: i64, status: Status },
     DeleteArea(i64),
@@ -177,6 +179,10 @@ pub struct App {
     undo_version: i64,
     /// Tab completion in progress: where the marker starts, the choices, which one is shown.
     tab_cycle: Option<(usize, Vec<String>, usize)>,
+    /// Enter was pressed on a new to-do that creates something; the next Enter creates it.
+    asking: bool,
+    /// Pasted text waiting for the answer to "Create …?".
+    pending_paste: Option<String>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -223,6 +229,8 @@ impl App {
             redo: Vec::new(),
             undo_version: 0,
             tab_cycle: None,
+            asking: false,
+            pending_paste: None,
             marked: Vec::new(),
             config_path: None,
             jobs: None,
@@ -261,7 +269,7 @@ impl App {
             AppEvent::Paste(text) => {
                 self.status = None;
                 if matches!(self.mode, Mode::Normal) {
-                    self.recording(|app| app.paste_todos(&text, now))
+                    self.recording(|app| app.paste_todos(&text, now, false))
                 } else {
                     self.on_paste(&text);
                     Ok(())
@@ -637,25 +645,46 @@ impl App {
         let parsed = self.parse_title(editor.text());
         let schedule = crate::capture::describe(&parsed.schedule);
         let place = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
-        if place.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() {
+        if place.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
             return None;
         }
-        let mut parts = Vec::new();
-        match place {
-            Some(place) => parts.push(self.place_title(place)),
-            None if parsed.schedule.when.is_none() => parts.push(self.place_title(self.place)),
-            None => {}
+        let new = |kind: title::SpanKind| parsed.new_names.iter().find(|n| n.kind == kind);
+        // A likely typo comes first: it is what matters before Enter.
+        let mut parts: Vec<String> =
+            parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()).map(|(name, _)| format!("did you mean {name}? Tab")).collect();
+        match (new(title::SpanKind::Project), new(title::SpanKind::Area), place) {
+            (Some(project), area, place) => {
+                let area = area.map(|a| a.name.clone()).or(place.map(|p| self.place_title(p)));
+                parts.push(match area {
+                    Some(area) => format!("new project \"{}\" in {area}", project.name),
+                    None => format!("new project \"{}\"", project.name),
+                });
+            }
+            (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
+            (None, None, Some(place)) => parts.push(self.place_title(place)),
+            (None, None, None) if parsed.schedule.when.is_none() => parts.push(self.place_title(self.place)),
+            (None, None, None) => {}
         }
         parts.extend((!schedule.is_empty()).then_some(schedule));
         parts.extend(parsed.tags.iter().filter_map(|t| self.world.tag(*t)).map(|t| format!("#{}", t.title)));
+        parts.extend(parsed.new_names.iter().filter(|n| n.kind == title::SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
         parts.extend(parsed.notes);
         Some(format!("→ {}", parts.join(" · ")))
+    }
+
+    /// Whether the new to-do's line is waiting for the answer to "Create …?".
+    pub fn asking(&self) -> bool {
+        self.asking
     }
 
     /// The line under the new to-do being typed: a hint at the cursor, what the line means, or
     /// the legend until something is recognized.
     pub fn new_todo_help(&self) -> Option<title::Help> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
+        if self.asking {
+            let names = self.parse_title(editor.text()).new_names;
+            return Some(title::Help::Question(format!("{}  Enter yes · Esc edit", crate::capture::question(&names))));
+        }
         Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview()))
     }
 
@@ -881,9 +910,21 @@ impl App {
                 if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
                     self.confirm(kind, now)?;
                 }
+                self.pending_paste = None;
                 Ok(())
             }
             Mode::EditTitle(mut editor, target) => {
+                // The question waits for Enter; Esc goes back to the line, any other key is typed.
+                if std::mem::take(&mut self.asking) {
+                    match key.code {
+                        KeyCode::Enter => return self.submit_title(editor.text().trim(), target, now),
+                        KeyCode::Esc => {
+                            self.mode = Mode::EditTitle(editor, target);
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
                 if key.code == KeyCode::Tab && matches!(target, Target::New { .. }) {
                     self.complete_marker(&mut editor);
                     self.mode = Mode::EditTitle(editor, target);
@@ -896,6 +937,11 @@ impl App {
                         Ok(())
                     }
                     EditOutcome::Cancel => Ok(()),
+                    EditOutcome::Submit(text) if matches!(target, Target::New { .. }) && !self.parse_title(&text).new_names.is_empty() => {
+                        self.asking = true;
+                        self.mode = Mode::EditTitle(editor, target);
+                        Ok(())
+                    }
                     EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
                 }
             }
@@ -1117,6 +1163,17 @@ impl App {
         if let Some(first) = choices.first() {
             editor.replace_before_cursor(start, first);
             self.tab_cycle = Some((start, choices, 0));
+            return;
+        }
+        // Nothing to complete here: take a did-you-mean name instead.
+        let parsed = self.parse_title(editor.text());
+        if let Some((new, (name, range))) = parsed.new_names.iter().find_map(|n| n.suggestion.clone().map(|s| (n, s))) {
+            let sigil = match new.kind {
+                title::SpanKind::Area => '%',
+                title::SpanKind::Tag => '#',
+                _ => '+',
+            };
+            editor.replace_range(range, &format!("{sigil}{name}"));
         }
     }
 
@@ -1384,6 +1441,11 @@ impl App {
     fn confirm(&mut self, kind: ConfirmKind, now: DateTime<Local>) -> Result<()> {
         let ts = now.timestamp();
         match kind {
+            ConfirmKind::CreateForPaste => {
+                if let Some(text) = self.pending_paste.take() {
+                    self.paste_todos(&text, now, true)?;
+                }
+            }
             ConfirmKind::EmptyTrash => {
                 let deleted = self.store.empty_trash()?;
                 self.status = Some(format!("Deleted {deleted} item{}", if deleted == 1 { "" } else { "s" }));
@@ -1707,22 +1769,40 @@ impl App {
         let selected = self.selected_task().cloned();
         let key = self.selected_key().cloned();
         let anchor = selected.as_ref().map(|t| t.id);
-        self.create_at(title, selected.as_ref(), key.as_ref(), anchor, above, now).map(|_| ())
+        // The line was asked about (Enter on the question), so what it names new is created.
+        self.create_at(title, selected.as_ref(), key.as_ref(), anchor, above, true, now).map(|_| ())
     }
 
-    /// Pasting in a list: one to-do per line, each after the one before, as one undo step.
-    fn paste_todos(&mut self, text: &str, now: DateTime<Local>) -> Result<()> {
+    /// Pasting in a list: one to-do per line, each after the one before, as one undo step. When
+    /// the lines name new projects, areas or tags, one question for all of them comes first.
+    fn paste_todos(&mut self, text: &str, now: DateTime<Local>, create_new: bool) -> Result<()> {
         if matches!(self.place, Place::List(ListId::Logbook | ListId::Trash)) {
             self.status = Some(format!("Can't add to-dos to {}", self.place_title(self.place)));
             return Ok(());
         }
         let titles = title::pasted_titles(text);
+        if !create_new {
+            let mut names: Vec<title::NewName> = Vec::new();
+            for line in titles.iter().take(MAX_PASTED) {
+                for new in self.parse_title(line).new_names {
+                    if !names.iter().any(|n| n.kind == new.kind && n.name.to_lowercase() == new.name.to_lowercase()) {
+                        names.push(new);
+                    }
+                }
+            }
+            if !names.is_empty() {
+                self.pending_paste = Some(text.to_string());
+                self.status = Some(format!("{} (y/n)", crate::capture::question(&names)));
+                self.mode = Mode::Confirm(ConfirmKind::CreateForPaste);
+                return Ok(());
+            }
+        }
         let selected = self.selected_task().cloned();
         let key = self.selected_key().cloned();
         let mut anchor = selected.as_ref().map(|t| t.id);
         let mut added = 0;
         for line in titles.iter().take(MAX_PASTED) {
-            if let Some((id, in_view)) = self.create_at(line, selected.as_ref(), key.as_ref(), anchor, false, now)? {
+            if let Some((id, in_view)) = self.create_at(line, selected.as_ref(), key.as_ref(), anchor, false, create_new, now)? {
                 added += 1;
                 if in_view {
                     anchor = Some(id);
@@ -1743,8 +1823,10 @@ impl App {
     }
 
     /// Creates a to-do from a typed line next to `anchor` (below, or `above`), in the container
-    /// that `selected` and `key` stand for unless the line names one. Returns its id and whether
-    /// it joined the anchor's ordering group, or `None` when nothing was created.
+    /// that `selected` and `key` stand for unless the line names one. What the line names new is
+    /// created first with `create_new`, or else read as text. Returns its id and whether it joined
+    /// the anchor's ordering group, or `None` when nothing was created.
+    #[allow(clippy::too_many_arguments)]
     fn create_at(
         &mut self,
         title: &str,
@@ -1752,10 +1834,20 @@ impl App {
         key: Option<&SectionKey>,
         anchor: Option<i64>,
         above: bool,
+        create_new: bool,
         now: DateTime<Local>,
     ) -> Result<Option<(i64, bool)>> {
         let today = self.ctx.today;
-        let parsed = self.parse_title(title);
+        let mut parsed = self.parse_title(title);
+        if !parsed.new_names.is_empty() {
+            if create_new && !parsed.title.is_empty() {
+                crate::capture::create_names(&self.store, &parsed, now.timestamp())?;
+                self.reload_world()?;
+                parsed = self.parse_title(title);
+            } else {
+                parsed = title::parse_keeping_text(title, &Places::from_world(&self.world), today, self.config.date_order);
+            }
+        }
         let title = parsed.title.as_str();
         if title.is_empty() {
             return Ok(None);

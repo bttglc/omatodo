@@ -267,3 +267,13 @@ fn bar_exits_when_nobody_reads() {
     child.wait().unwrap();
     panic!("omagtd bar kept running after its reader went away");
 }
+
+#[test]
+fn add_without_a_terminal_keeps_new_names_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let out = omagtd(&["--db", db.to_str().unwrap(), "add", "Fix", "fence", "+Garden", "work"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Fix fence +Garden work") && text.contains("no project \"Garden\""), "{text}");
+}

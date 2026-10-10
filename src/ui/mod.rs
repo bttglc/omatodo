@@ -121,10 +121,14 @@ pub(crate) fn recognized(theme: &Theme, text: &str, offset: usize, spans: &[(std
     out
 }
 
-/// The line under a to-do being typed, indented by `indent` columns: the meaning in green, a hint
-/// or the legend dim.
+/// The line under a to-do being typed, indented by `indent` columns: the meaning in green, the
+/// question before creating something in yellow, a hint or the legend dim.
 pub(crate) fn help_line(theme: &Theme, help: &title::Help, indent: usize, width: usize) -> Line<'static> {
-    let color = if matches!(help, title::Help::Meaning(_)) { theme.green } else { theme.dim };
+    let color = match help {
+        title::Help::Meaning(_) => theme.green,
+        title::Help::Question(_) => theme.yellow,
+        _ => theme.dim,
+    };
     let text = text::fit(help.text(), width.saturating_sub(indent));
     Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(text, Style::new().fg(color))])
 }
@@ -190,6 +194,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
         }
         mode => {
             let (name, hint) = match mode {
+                Mode::EditTitle(_, crate::app::Target::New { .. }) if app.asking() => ("NEW", "Enter creates · Esc back to the line"),
                 Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area #tag"),
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),

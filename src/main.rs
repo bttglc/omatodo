@@ -254,7 +254,18 @@ fn import(db: Option<PathBuf>, file: &std::path::Path) -> Result<()> {
 fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
-    let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order)?;
+    // Creating a project, area or tag asks first: on a terminal, or else the markers stay text.
+    let mut ask = |question: &str| {
+        use std::io::{BufRead, IsTerminal, Write};
+        if !std::io::stdin().is_terminal() {
+            return false;
+        }
+        eprint!("{question} [Y/n] ");
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        std::io::stdin().lock().read_line(&mut answer).is_ok() && matches!(answer.trim(), "" | "y" | "Y" | "yes" | "Yes")
+    };
+    let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order, &mut ask)?;
     println!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination());
     for note in &added.parsed.notes {
         println!("  {note}");

@@ -10,8 +10,8 @@ use crate::app::editor::{EditOutcome, LineEditor};
 use crate::domain::day::Day;
 use crate::domain::parse::DateOrder;
 use crate::domain::repeat;
-use crate::domain::task::Start;
-use crate::domain::title::{self, ParsedTitle, Places, Schedule};
+use crate::domain::task::{Kind, Start};
+use crate::domain::title::{self, NewName, ParsedTitle, Places, Schedule, SpanKind};
 use crate::domain::when::{placement, When};
 use crate::domain::world::World;
 use crate::store::{NewTask, Store};
@@ -72,27 +72,41 @@ impl Plan {
     /// "Kitchen · Sun, Oct 11 · #errands", "Inbox", "Today at 09:00".
     pub fn destination(&self) -> String {
         let schedule = describe(&self.parsed.schedule);
+        let new = |kind: SpanKind| self.parsed.new_names.iter().find(|n| n.kind == kind);
         let mut parts: Vec<String> = Vec::new();
-        match &self.container {
-            Some(name) => parts.push(name.clone()),
-            None if self.parsed.schedule.when.is_none() => parts.push("Inbox".to_string()),
-            None => {}
+        match (new(SpanKind::Project), new(SpanKind::Area), &self.container) {
+            (Some(project), _, _) => parts.push(format!("new project \"{}\"", project.name)),
+            (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
+            (None, None, Some(name)) => parts.push(name.clone()),
+            (None, None, None) if self.parsed.schedule.when.is_none() => parts.push("Inbox".to_string()),
+            (None, None, None) => {}
         }
         parts.extend((!schedule.is_empty()).then_some(schedule));
         parts.extend(self.tags.iter().map(|t| format!("#{t}")));
+        parts.extend(self.parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
         parts.join(" · ")
     }
 }
 
-/// Reads the line (or the explicit `--when` / `--project` / `--area`) into a plan.
+/// Reads the line (or the explicit `--when` / `--project` / `--area`) into a plan; markers naming
+/// nothing are new names to create.
 pub fn plan(entry: &Entry, places: &Places, today: Day, order: DateOrder) -> Result<Plan> {
+    plan_with(entry, places, today, order, true)
+}
+
+/// Like `plan`, with markers naming nothing left as text (when creating was declined).
+pub fn plan_keeping_text(entry: &Entry, places: &Places, today: Day, order: DateOrder) -> Result<Plan> {
+    plan_with(entry, places, today, order, false)
+}
+
+fn plan_with(entry: &Entry, places: &Places, today: Day, order: DateOrder, allow_new: bool) -> Result<Plan> {
     let mut parsed = match entry.when {
         Some(text) => {
-            let mut parsed = title::parse_markers(entry.title, places);
+            let mut parsed = title::parse_with(entry.title, places, None, allow_new);
             parsed.schedule = title::schedule(text, today, order).map_err(|e| anyhow!(e))?;
             parsed
         }
-        None => title::parse(entry.title, places, today, order),
+        None => title::parse_with(entry.title, places, Some((today, order)), allow_new),
     };
     for (name, sigil, noun) in [(entry.area, '%', "area"), (entry.project, '+', "project")] {
         let Some(name) = name else { continue };
@@ -118,6 +132,43 @@ pub fn places(store: &Store) -> Result<Places> {
     Ok(Places::from_world(&world))
 }
 
+/// "project "Garden work" and tag "outdoor"": the new names, projects first, then areas, then tags.
+fn names_text(names: &[NewName]) -> String {
+    let kinds = [(SpanKind::Project, "project"), (SpanKind::Area, "area"), (SpanKind::Tag, "tag")];
+    let parts: Vec<String> = kinds
+        .iter()
+        .flat_map(|(kind, noun)| names.iter().filter(move |n| n.kind == *kind).map(move |n| format!("{noun} \"{}\"", n.name)))
+        .collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The question asked before a line creates something: `Create project "Garden work"?`.
+pub fn question(names: &[NewName]) -> String {
+    format!("Create {}?", names_text(names))
+}
+
+/// Creates what a line names but doesn't exist yet: areas first, then projects (in the line's
+/// area, or the new one), then tags. Reading the line again then finds them.
+pub fn create_names(store: &Store, parsed: &ParsedTitle, now: i64) -> Result<()> {
+    let mut area = parsed.area;
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Area) {
+        area = Some(store.insert_area(&new.name)?);
+    }
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Project) {
+        let last = store.all_tasks()?.iter().filter(|t| t.kind == Kind::Project && t.area == area).map(|t| t.index).max();
+        let index = last.map_or(0, |i| i + 10);
+        store.insert(NewTask { kind: Kind::Project, title: new.name.clone(), area, start: Start::Anytime, index, now, ..NewTask::default() })?;
+    }
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag) {
+        store.insert_tag(&new.name)?;
+    }
+    Ok(())
+}
+
 /// Sets what a schedule says beyond the When day: reminder, deadline and repeat. The repeat is
 /// anchored on the task's start date, so call this after placing the task.
 pub fn apply_schedule_extras(store: &Store, id: i64, schedule: &Schedule, today: Day, now: i64) -> Result<()> {
@@ -134,9 +185,19 @@ pub fn apply_schedule_extras(store: &Store, id: i64, schedule: &Schedule, today:
 }
 
 /// Adds a to-do (Inbox unless markers or a schedule say otherwise) and returns what was added.
-pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder) -> Result<Plan> {
+/// When the line names something new, `ask` gets the question: yes creates it, no leaves the
+/// markers as text.
+pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder, ask: &mut dyn FnMut(&str) -> bool) -> Result<Plan> {
     let today = now.date_naive();
-    let plan = plan(entry, &places(store)?, today, order)?;
+    let mut plan = plan(entry, &places(store)?, today, order)?;
+    if !plan.parsed.new_names.is_empty() {
+        if ask(&question(&plan.parsed.new_names)) {
+            create_names(store, &plan.parsed, now.timestamp())?;
+            plan = self::plan(entry, &places(store)?, today, order)?;
+        } else {
+            plan = plan_keeping_text(entry, &places(store)?, today, order)?;
+        }
+    }
     if plan.title().is_empty() {
         return Err(anyhow!("the to-do needs a title"));
     }
@@ -174,6 +235,8 @@ pub struct Quick {
     pub order: DateOrder,
     /// Projects, areas and tags the line's markers can name.
     pub places: Places,
+    /// Enter was pressed on a line that creates something; the next Enter creates it.
+    pub asking: bool,
 }
 
 impl Quick {
@@ -186,6 +249,9 @@ impl Quick {
                 for note in &plan.parsed.notes {
                     line.push_str(&format!(" · {note}"));
                 }
+                for (name, _) in plan.parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()) {
+                    line.push_str(&format!(" · did you mean {name}?"));
+                }
                 line
             }
             Err(e) => e.to_string(),
@@ -194,6 +260,11 @@ impl Quick {
 
     /// The line under the input: a hint at the cursor, what the line means, or the legend.
     pub fn help(&self, today: Day) -> title::Help {
+        if self.asking {
+            let entry = Entry { title: self.editor.text(), ..Entry::default() };
+            let names = plan(&entry, &self.places, today, self.order).map(|p| p.parsed.new_names).unwrap_or_default();
+            return title::Help::Question(format!("{}  Enter yes · Esc edit", question(&names)));
+        }
         let meaning = (!self.editor.text().trim().is_empty()).then(|| self.preview(today));
         title::Help::pick(self.editor.before_cursor(), &self.places, meaning)
     }
@@ -204,18 +275,36 @@ impl Quick {
     }
 
     pub fn handle(&mut self, key: KeyEvent, store: &Store, now: DateTime<Local>) -> Result<QuickOutcome> {
+        // The question waits for Enter; Esc goes back to the line, any other key is typed.
+        if std::mem::take(&mut self.asking) {
+            match key.code {
+                KeyCode::Enter => return self.save(store, now, true),
+                KeyCode::Esc => return Ok(QuickOutcome::Continue),
+                _ => {}
+            }
+        }
         if key.code == KeyCode::Esc {
             return Ok(QuickOutcome::Quit);
         }
         match self.editor.handle(key) {
             EditOutcome::Submit(text) if text.trim().is_empty() => Ok(QuickOutcome::Quit),
             EditOutcome::Submit(text) => {
-                let added = add(store, &Entry { title: &text, ..Entry::default() }, now, self.order)?;
-                Ok(QuickOutcome::Saved(format!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination())))
+                let entry = Entry { title: &text, ..Entry::default() };
+                if !plan(&entry, &self.places, now.date_naive(), self.order)?.parsed.new_names.is_empty() {
+                    self.asking = true;
+                    return Ok(QuickOutcome::Continue);
+                }
+                self.save(store, now, false)
             }
             EditOutcome::Cancel => Ok(QuickOutcome::Quit),
             EditOutcome::Continue => Ok(QuickOutcome::Continue),
         }
+    }
+
+    fn save(&mut self, store: &Store, now: DateTime<Local>, create: bool) -> Result<QuickOutcome> {
+        let entry = Entry { title: self.editor.text(), ..Entry::default() };
+        let added = add(store, &entry, now, self.order, &mut |_| create)?;
+        Ok(QuickOutcome::Saved(format!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination())))
     }
 }
 
@@ -233,12 +322,33 @@ mod tests {
     #[test]
     fn add_returns_destination() {
         let store = Store::in_memory().unwrap();
-        assert_eq!(add(&store, &Entry { title: "Buy milk", ..Entry::default() }, now(), DateOrder::default()).unwrap().destination(), "Inbox");
-        assert_eq!(add(&store, &Entry { title: "Pay rent tomorrow", ..Entry::default() }, now(), DateOrder::default()).unwrap().destination(), "Sun, Oct 11");
-        assert_eq!(add(&store, &Entry { title: "Read", when: Some("tonight 9pm"), ..Entry::default() }, now(), DateOrder::default()).unwrap().destination(), "This Evening at 21:00");
+        assert_eq!(add(&store, &Entry { title: "Buy milk", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Inbox");
+        assert_eq!(add(&store, &Entry { title: "Pay rent tomorrow", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Sun, Oct 11");
+        assert_eq!(add(&store, &Entry { title: "Read", when: Some("tonight 9pm"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "This Evening at 21:00");
         let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(titles, ["Buy milk", "Pay rent", "Read"]);
-        assert!(add(&store, &Entry { title: "x", when: Some("blurp"), ..Entry::default() }, now(), DateOrder::default()).is_err());
+        assert!(add(&store, &Entry { title: "x", when: Some("blurp"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).is_err());
+    }
+
+    #[test]
+    fn add_asks_before_creating() {
+        let store = Store::in_memory().unwrap();
+        let entry = Entry { title: "Fix fence +Garden work tomorrow", ..Entry::default() };
+        let mut asked = Vec::new();
+        let kept = add(&store, &entry, now(), DateOrder::default(), &mut |q| {
+            asked.push(q.to_string());
+            false
+        })
+        .unwrap();
+        assert_eq!(asked, ["Create project \"Garden work\"?"]);
+        assert_eq!((kept.title(), kept.parsed.notes.as_slice()), ("Fix fence +Garden work", &["no project \"Garden\"".to_string()][..]));
+        assert!(!store.all_tasks().unwrap().iter().any(|t| t.title == "Garden work"), "no means nothing is created");
+
+        let added = add(&store, &entry, now(), DateOrder::default(), &mut |_| true).unwrap();
+        assert_eq!((added.title(), added.destination()), ("Fix fence", "Garden work · Sun, Oct 11".to_string()));
+        let tasks = store.all_tasks().unwrap();
+        let garden = tasks.iter().find(|t| t.title == "Garden work").unwrap();
+        assert_eq!(tasks.iter().find(|t| t.title == "Fix fence").unwrap().project, Some(garden.id));
     }
 
     #[test]

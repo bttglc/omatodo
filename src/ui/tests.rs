@@ -385,3 +385,36 @@ fn rows_show_the_time_first() {
     let rows: Vec<&str> = screen.lines().filter(|l| l.contains("Gym")).collect();
     assert!(rows.iter().all(|row| row.contains("07:00  Gym")), "instances and the template show their time: {rows:?}");
 }
+
+#[test]
+fn line_says_new_and_asks() {
+    let mut app = seeded();
+    keys(&mut app, "1nFix fence +Garden work tomorrow");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("new project \"Garden work\" · Sat, Oct 10"), "{screen}");
+    keys(&mut app, "\n");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("Create project \"Garden work\"?  Enter yes · Esc edit"), "{screen}");
+}
+
+#[test]
+fn quick_entry_asks_before_creating() {
+    use crate::capture::{Quick, QuickOutcome};
+    let store = Store::in_memory().unwrap();
+    let mut quick = Quick::default();
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    for c in "Fix fence +Garden".chars() {
+        quick.handle(key(KeyCode::Char(c)), &store, now()).unwrap();
+    }
+    assert_eq!(quick.handle(key(KeyCode::Enter), &store, now()).unwrap(), QuickOutcome::Continue);
+    assert!(matches!(quick.help(now().date_naive()), crate::domain::title::Help::Question(_)));
+    assert!(store.all_tasks().unwrap().is_empty());
+    assert_eq!(quick.handle(key(KeyCode::Esc), &store, now()).unwrap(), QuickOutcome::Continue, "Esc goes back to the line");
+    assert_eq!(quick.editor.text(), "Fix fence +Garden");
+    quick.handle(key(KeyCode::Enter), &store, now()).unwrap();
+    let saved = quick.handle(key(KeyCode::Enter), &store, now()).unwrap();
+    assert_eq!(saved, QuickOutcome::Saved("Added \u{201c}Fix fence\u{201d} → Garden".to_string()));
+    let tasks = store.all_tasks().unwrap();
+    let garden = tasks.iter().find(|t| t.title == "Garden").unwrap();
+    assert_eq!(tasks.iter().find(|t| t.title == "Fix fence").unwrap().project, Some(garden.id));
+}

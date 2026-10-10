@@ -697,6 +697,15 @@ impl Store {
         Ok(areas)
     }
 
+    /// The tag named `title` (any case), created at the end of the tag list when missing.
+    pub fn insert_tag(&self, title: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO tag (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag))",
+            params![title, INDEX_STEP],
+        )?;
+        Ok(self.conn.query_row("SELECT id FROM tag WHERE title = ?1 COLLATE NOCASE", [title], |row| row.get(0))?)
+    }
+
     pub fn insert_area(&self, title: &str) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO area (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM area))",

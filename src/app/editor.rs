@@ -122,6 +122,18 @@ impl LineEditor {
         self.buffer.insert(text);
     }
 
+    /// Replaces the bytes in `range` with `text` (a did-you-mean name); a cursor at the end stays there.
+    pub fn replace_range(&mut self, range: std::ops::Range<usize>, text: &str) {
+        let at_end = self.buffer.cursor == self.buffer.len();
+        let from = self.buffer.text[..range.start].graphemes(true).count();
+        let to = self.buffer.text[..range.end].graphemes(true).count();
+        self.buffer.delete_range(from, to);
+        self.buffer.insert(text);
+        if at_end {
+            self.buffer.cursor = self.buffer.len();
+        }
+    }
+
     /// Inserts pasted text at the cursor; its lines are joined with spaces.
     pub fn paste(&mut self, text: &str) {
         let line: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
