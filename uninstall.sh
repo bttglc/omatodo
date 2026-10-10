@@ -22,6 +22,8 @@ if [[ -d $plugin_dir ]]; then
     omarchy-shell -q shell rescanPlugins
   fi
 fi
+# Outside the graphical session the shell can't be asked, so take the widget off the bar directly.
+drop_bar_widget "$omarchy_dir/shell.json" omagtd.today
 pkill -f "^$bin_dir/omagtd bar\$" 2>/dev/null || true
 drop_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc"
 

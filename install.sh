@@ -128,7 +128,7 @@ if (( bar )) && command -v omarchy-plugin-enable >/dev/null; then
   sed "s|@OMAGTD@|$binary|g" "$root/packaging/omarchy/omagtd.today/BarWidget.qml" >"$plugin_dir/BarWidget.qml"
   omarchy-shell -q shell rescanPlugins
   if (( ! first )); then
-    echo "Updated Today on the Omarchy bar"
+    echo "Updated Today on the Omarchy bar (a changed widget shows after you log in again)"
   elif enable_today_widget; then
     echo "Put Today on the Omarchy bar (turn it off with: omarchy plugin disable omagtd.today)"
   else

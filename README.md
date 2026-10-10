@@ -29,7 +29,8 @@ The Today star and how many to-dos are open today (only the star when none are).
 timed ones first with their time; click to open omagtd, right-click to add a to-do. It updates the moment
 anything changes, from omagtd, quick entry or the shell. It is an Omarchy shell plugin (`omagtd.today`):
 move it on the bar like any widget, or turn it off with `omarchy plugin disable omagtd.today` (a re-run
-of `install.sh` leaves it where you put it, and off if you turned it off).
+of `install.sh` leaves it where you put it, and off if you turned it off; the shell keeps the widget
+it loaded, so a changed widget shows after you log in again).
 
 On Omarchy with Waybar (before Omarchy 4), add a custom module to `~/.config/waybar/config.jsonc` and
 put `"custom/omagtd"` in one of the `modules-*` lists:

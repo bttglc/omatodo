@@ -90,3 +90,17 @@ drop_jsonc_block() {
   cat "$tmp" >"$file"
   rm -f "$tmp"
 }
+
+# Takes widget ID off every section of the Omarchy bar in FILE (shell.json), for when the shell
+# can't be asked to (outside the graphical session). Leaves the file alone when ID isn't there.
+drop_bar_widget() {
+  local file=$1 id=$2 tmp
+  [[ -f $file ]] && command -v jq >/dev/null || return 0
+  jq -e --arg id "$id" '[.bar.layout? // {} | .[]? | arrays | .[] | .id?] | index($id) != null' "$file" >/dev/null 2>&1 || return 0
+  tmp=$(mktemp)
+  if jq --arg id "$id" '.bar.layout |= with_entries(.value |= if type == "array" then map(select(.id? != $id)) else . end)' \
+    "$file" >"$tmp"; then
+    cat "$tmp" >"$file"
+  fi
+  rm -f "$tmp"
+}

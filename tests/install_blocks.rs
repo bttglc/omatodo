@@ -69,3 +69,41 @@ fn lua_block_still_appends() {
     blocks(r#"put_block "$FILE" 'o.bind("B")'; put_block "$FILE" 'o.bind("B")'"#, &file);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "o.bind(\"A\")\n-- >>> omagtd >>>\no.bind(\"B\")\n-- <<< omagtd <<<\n");
 }
+
+#[test]
+fn bar_widget_drops_from_every_section() {
+    if Command::new("jq").arg("--version").output().is_err() {
+        eprintln!("jq not installed; skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shell.json");
+    let shell = r#"{
+  "version": 1,
+  "bar": {
+    "position": "top",
+    "layout": {
+      "left": [{ "id": "omarchy.menu" }],
+      "center": [{ "id": "omagtd.today" }, { "id": "omarchy.clock", "format": "HH:mm" }],
+      "right": [{ "id": "omarchy.audio" }, { "id": "omagtd.today" }]
+    }
+  },
+  "plugins": []
+}
+"#;
+    std::fs::write(&file, shell).unwrap();
+    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &file);
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(shell).unwrap();
+    expected["bar"]["layout"]["center"] = serde_json::json!([{ "id": "omarchy.clock", "format": "HH:mm" }]);
+    expected["bar"]["layout"]["right"] = serde_json::json!([{ "id": "omarchy.audio" }]);
+    assert_eq!(after, expected, "only omagtd.today goes");
+
+    let untouched = std::fs::read_to_string(&file).unwrap();
+    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &file);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), untouched, "nothing to drop: the file is not rewritten");
+
+    let missing = dir.path().join("none.json");
+    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &missing);
+    assert!(!missing.exists(), "a missing file stays missing");
+}

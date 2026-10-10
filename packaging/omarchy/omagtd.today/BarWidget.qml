@@ -16,7 +16,9 @@ BarWidget {
 
   Process {
     id: feed
-    command: [root.binary, "bar"]
+    // Through sh, so a missing omagtd is an ordinary exit: Quickshell never restarts a process
+    // whose start failed. exec leaves just omagtd running.
+    command: ["sh", "-c", "exec \"$0\" bar", root.binary]
     running: true
     stdout: SplitParser {
       onRead: function(line) {
@@ -27,14 +29,14 @@ BarWidget {
         } catch (e) {}
       }
     }
-    // If it ever stops (or omagtd is missing), try again in a while.
-    onExited: restart.start()
   }
 
+  // Every 5 s: if it stopped (or omagtd was missing), start it again.
   Timer {
-    id: restart
     interval: 5000
-    onTriggered: feed.running = true
+    repeat: true
+    running: true
+    onTriggered: if (!feed.running) feed.running = true
   }
 
   WidgetButton {
