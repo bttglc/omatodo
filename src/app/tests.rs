@@ -757,6 +757,44 @@ fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
 
+fn file_app(path: &std::path::Path, now: DateTime<Local>) -> App {
+    let config = Config { logbook: LogbookMode::Daily, ..Config::default() };
+    App::new(Store::open(path).unwrap(), config, Theme::ansi(), now).unwrap()
+}
+
+#[test]
+fn undo_never_deletes_what_another_window_added() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let mut app = file_app(&path, now);
+    keys(&mut app, "1nBuy milk\n", now);
+    // The quick-entry window (another process) adds a to-do while the app is open.
+    crate::capture::add(&Store::open(&path).unwrap(), "Call mom", "", None, now).unwrap();
+    app.handle(AppEvent::Tick, now);
+    keys(&mut app, "u", now);
+    let titles = |app: &App| app.tasks().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+    assert!(titles(&app).contains(&"Call mom".to_string()), "{:?}", titles(&app));
+    assert!(app.status().is_some_and(|s| s.contains("another window")), "{:?}", app.status());
+    keys(&mut app, "nTea\nu", now);
+    assert!(!titles(&app).contains(&"Tea".to_string()), "later changes can be undone again");
+    assert!(titles(&app).contains(&"Call mom".to_string()));
+}
+
+#[test]
+fn a_reminder_timer_with_nothing_to_do_keeps_undo() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let mut app = file_app(&path, now);
+    keys(&mut app, "1nBuy milk\n", now);
+    let timer = Store::open(&path).unwrap();
+    timer.run_repeats(now.date_naive(), now.timestamp()).unwrap();
+    assert!(timer.due_reminders(now.naive_local()).unwrap().is_empty());
+    keys(&mut app, "u", now);
+    assert!(app.tasks().is_empty(), "{:?}", app.status());
+}
+
 #[test]
 fn undo_restores_previous_state() {
     let now = at(10, 10);

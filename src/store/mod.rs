@@ -87,6 +87,12 @@ impl Store {
         Ok(self.conn.query_row("SELECT total_changes()", [], |row| row.get(0))?)
     }
 
+    /// Changes whenever another connection (the quick-entry window, `omagtd add`, the reminder
+    /// timer) commits a change; this connection's own writes leave it alone.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         let mut tables = Vec::new();
         for table in SNAPSHOT_TABLES {

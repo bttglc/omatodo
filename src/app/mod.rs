@@ -156,6 +156,9 @@ pub struct App {
     notifier: Option<Notifier>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    /// `Store::data_version` the undo/redo snapshots belong to. Snapshots hold the whole database,
+    /// so once another window has written, restoring one would erase that window's change.
+    undo_version: i64,
 }
 
 impl App {
@@ -183,7 +186,9 @@ impl App {
             notifier: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            undo_version: 0,
         };
+        app.undo_version = app.store.data_version()?;
         app.reload(now)?;
         Ok(app)
     }
@@ -230,9 +235,15 @@ impl App {
     /// Runs a user action; if it wrote anything, the state before it becomes an undo step.
     fn recording(&mut self, action: impl FnOnce(&mut App) -> Result<()>) -> Result<()> {
         let before = self.store.total_changes()?;
+        let version = self.store.data_version()?;
         let snapshot = self.store.snapshot()?;
         let result = action(self);
         if self.store.total_changes()? != before {
+            if version != self.undo_version {
+                // Older steps predate another window's change; only this one is still safe.
+                self.undo.clear();
+                self.undo_version = version;
+            }
             self.undo.push(snapshot);
             if self.undo.len() > UNDO_LEVELS {
                 self.undo.remove(0);
@@ -243,6 +254,18 @@ impl App {
     }
 
     fn undo_redo(&mut self, undo: bool) -> Result<()> {
+        let version = self.store.data_version()?;
+        if version != self.undo_version {
+            let had_steps = !self.undo.is_empty() || !self.redo.is_empty();
+            self.undo.clear();
+            self.redo.clear();
+            self.undo_version = version;
+            if had_steps {
+                let label = if undo { "undo" } else { "redo" };
+                self.status = Some(format!("Can't {label}: omagtd was changed in another window"));
+                return Ok(());
+            }
+        }
         let (from, label) = if undo { (&mut self.undo, "undo") } else { (&mut self.redo, "redo") };
         let Some(target) = from.pop() else {
             self.status = Some(format!("Nothing to {label}"));
