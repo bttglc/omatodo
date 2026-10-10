@@ -100,9 +100,14 @@ impl Store {
         Ok(Snapshot { tables })
     }
 
-    /// Replaces all user data with a snapshot (ids are not reused afterwards).
+    /// Replaces all user data with a snapshot (ids are not reused afterwards). Which reminders were
+    /// already sent is kept: a notification can't be taken back, so undo must not send it again.
     pub fn restore(&self, snapshot: &Snapshot) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
+        let sent: Vec<(i64, String)> = tx
+            .prepare("SELECT id, reminded_on FROM task WHERE reminded_on IS NOT NULL")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         for (table, rows) in &snapshot.tables {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
             let Some(first) = rows.first() else { continue };
@@ -111,6 +116,9 @@ impl Store {
             for row in rows {
                 insert.execute(rusqlite::params_from_iter(row.iter()))?;
             }
+        }
+        for (id, day) in sent {
+            tx.execute("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day])?;
         }
         tx.commit()?;
         Ok(())

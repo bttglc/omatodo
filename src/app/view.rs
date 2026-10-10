@@ -67,6 +67,10 @@ impl View {
                                 tasks: templates,
                             });
                         }
+                        if !filter.is_empty() || tag.is_some() {
+                            // The empty week is a calendar; while searching it is just noise.
+                            sections.retain(|s| !s.tasks.is_empty());
+                        }
                         sections
                     }
                     ListId::Logbook => logbook_sections(members, ctx.today, offset),

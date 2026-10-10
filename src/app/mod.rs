@@ -757,6 +757,9 @@ impl App {
                 self.store.set_setting(MANUAL_LOG_KEY, &ts.to_string())?;
                 self.status = Some("Moved completed to-dos to the Logbook".to_string());
             }
+            Action::EmptyTrash if self.place != Place::List(ListId::Trash) => {
+                self.status = Some("E empties the Trash; open it with 7".to_string());
+            }
             Action::EmptyTrash => {
                 self.mode = Mode::Confirm(ConfirmKind::EmptyTrash);
                 self.status = Some("Empty Trash permanently? (y/n)".to_string());
@@ -1045,10 +1048,14 @@ impl App {
         self.world.tasks.iter().filter(|t| sibling(t)).map(|t| t.index).max().map_or(0, |m| m + INDEX_STEP)
     }
 
-    /// Where a task lives: its project, its area, or the first list that shows it.
+    /// Where a task lives: its project, its area, or the first list that shows it. Logged to-dos
+    /// live in the Logbook (projects hide them).
     fn home_of(&self, task: &Task) -> Place {
         if task.kind == Kind::Project {
             return Place::Project(task.id);
+        }
+        if crate::domain::rules::in_list(task, ListId::Logbook, &self.world, &self.ctx) {
+            return Place::List(ListId::Logbook);
         }
         if let Some(project) = self.world.project_of(task) {
             return Place::Project(project.id);

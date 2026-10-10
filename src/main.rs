@@ -139,6 +139,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// The full-screen views need a terminal on both ends; without one ratatui would panic.
+fn require_terminal() -> Result<()> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        Ok(())
+    } else {
+        anyhow::bail!("omagtd needs a terminal; from scripts use `omagtd add …`")
+    }
+}
+
 fn open_store(db: Option<PathBuf>) -> Result<Store> {
     let path = match db {
         Some(path) => path,
@@ -168,6 +178,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
 
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
+    require_terminal()?;
     let (theme, _) = Theme::load();
     let mut quick = Quick::default();
     let mut terminal = ratatui::init();
@@ -234,6 +245,7 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
 fn run(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
+    require_terminal()?;
     let (config, config_warning) = Config::load();
     let (theme, theme_warning) = Theme::load();
     let mut app = App::new(store, config, theme, clock.now())?;

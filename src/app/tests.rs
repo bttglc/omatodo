@@ -704,6 +704,42 @@ fn search_finds_across_lists_and_jumps() {
     assert_eq!(app.place(), Place::Project(kitchen), "search jumps are remembered for Backspace");
 }
 
+#[test]
+fn search_finds_logged_todos_in_the_logbook() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Immediately, now);
+    keys(&mut app, "PKitchen\nnPaint walls\nx", now);
+    assert_eq!(find(&app, "Paint walls").status, Status::Completed);
+    keys(&mut app, "Fpaint\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Logbook), "logged, so it's shown in the Logbook");
+    assert_eq!(app.selected_task().unwrap().title, "Paint walls");
+}
+
+#[test]
+fn empty_trash_key_only_acts_in_the_trash() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nJunk\nd", now);
+    keys(&mut app, "E", now);
+    assert!(matches!(app.mode(), Mode::Normal), "no confirmation outside the Trash");
+    assert!(app.status().is_some_and(|s| s.contains("Trash")), "{:?}", app.status());
+    keys(&mut app, "7", now);
+    assert_eq!(task_titles(&app), ["Junk"]);
+}
+
+#[test]
+fn filtering_upcoming_hides_empty_days() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nDentist\nw+3d\n", now);
+    keys(&mut app, "3", now);
+    assert!(titles(&app).contains(&"# Tomorrow".to_string()), "unfiltered, the week is laid out");
+    keys(&mut app, "/dent\n", now);
+    assert_eq!(titles(&app), ["# Tue 13", "Dentist"]);
+    keys(&mut app, "/zzz\n", now);
+    assert_eq!(titles(&app), ["(No matches)"]);
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

@@ -81,12 +81,15 @@ impl Theme {
 
     /// Loads the active Omarchy theme; returns ANSI colors and a warning when that is impossible.
     pub fn load() -> (Theme, Option<String>) {
-        Theme::load_from(&theme_path_candidates())
+        Theme::load_from(&theme_path_candidates(), on_omarchy())
     }
 
-    pub fn load_from(candidates: &[PathBuf]) -> (Theme, Option<String>) {
+    /// Off Omarchy, terminal colors are the normal look, so a missing theme is only worth a
+    /// warning on Omarchy itself.
+    pub fn load_from(candidates: &[PathBuf], on_omarchy: bool) -> (Theme, Option<String>) {
         let Some(path) = candidates.iter().find(|p| p.is_file()) else {
-            return (Theme::ansi(), Some("No Omarchy theme found; using terminal colors".to_string()));
+            let warning = on_omarchy.then(|| "No Omarchy theme found; using terminal colors".to_string());
+            return (Theme::ansi(), warning);
         };
         match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Theme::parse(&t)) {
             Ok(theme) => (theme, None),
@@ -114,6 +117,11 @@ fn parse_hex(value: &str) -> Option<Color> {
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// Omarchy sets `OMARCHY_PATH` in the session and installs itself to `~/.local/share/omarchy`.
+fn on_omarchy() -> bool {
+    std::env::var_os("OMARCHY_PATH").is_some() || home().is_some_and(|h| h.join(".local/share/omarchy").is_dir())
 }
 
 /// Directories Omarchy keeps the active theme in, newest layout first.
@@ -187,10 +195,17 @@ mod tests {
 
     #[test]
     fn missing_file_gives_ansi_and_warning() {
-        let (theme, warning) = Theme::load_from(&[PathBuf::from("/nonexistent/omarchy/colors.toml")]);
+        let (theme, warning) = Theme::load_from(&[PathBuf::from("/nonexistent/omarchy/colors.toml")], true);
         assert_eq!(theme, Theme::ansi());
         assert!(!theme.from_omarchy);
         assert!(warning.unwrap().contains("No Omarchy theme"));
+    }
+
+    #[test]
+    fn missing_theme_is_quiet_off_omarchy() {
+        let (theme, warning) = Theme::load_from(&[PathBuf::from("/nonexistent/omarchy/colors.toml")], false);
+        assert_eq!(theme, Theme::ansi());
+        assert_eq!(warning, None, "terminal colors are the normal look elsewhere");
     }
 
     #[test]
@@ -198,7 +213,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("colors.toml");
         std::fs::write(&path, "accent = \"#7aa2").unwrap();
-        let (theme, warning) = Theme::load_from(&[path]);
+        let (theme, warning) = Theme::load_from(&[path], true);
         assert!(!theme.from_omarchy);
         assert!(warning.is_some());
     }

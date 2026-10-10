@@ -84,6 +84,19 @@ fn notify_creates_the_days_repeating_todos() {
 }
 
 #[test]
+fn without_a_terminal_it_explains_instead_of_crashing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let db = db.to_str().unwrap();
+    for args in [vec!["--db", db], vec!["--db", db, "quick"]] {
+        let out = omagtd(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("needs a terminal"), "{err}");
+    }
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");

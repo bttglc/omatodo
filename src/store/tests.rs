@@ -468,6 +468,21 @@ fn reminder_set_on_a_repeating_todo_applies_to_later_ones() {
 }
 
 #[test]
+fn undo_never_resends_a_reminder() {
+    // A sent notification can't be taken back, so restoring older rows keeps "already reminded".
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let id = new(&store, "Call mom");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap()), 2).unwrap();
+    let before = store.snapshot().unwrap();
+    store.mark_reminded(id, today).unwrap();
+    store.restore(&before).unwrap();
+    assert_eq!(get(&store, id).reminded_on, Some(today));
+    assert!(store.due_reminders(today.and_hms_opt(18, 5, 0).unwrap()).unwrap().is_empty());
+}
+
+#[test]
 fn snapshot_round_trip_restores_everything() {
     let store = Store::in_memory().unwrap();
     let area = store.insert_area("Home").unwrap();

@@ -161,11 +161,11 @@ fn first_of_next_month(today: Day) -> Day {
     NaiveDate::from_ymd_opt(year, month, 1).expect("first of month exists")
 }
 
-/// `+3`, `3d`, `in 3 days`, `2w`, `in 2 weeks` as a number of days.
+/// `+3`, `3d`, `+3d`, `in 3 days`, `2w`, `in 2 weeks` as a number of days.
 fn relative_days(text: &str) -> Option<i64> {
     let body = text.strip_prefix("in ").unwrap_or(text);
     if let Some(n) = body.strip_prefix('+') {
-        return n.parse().ok();
+        return n.parse().ok().or_else(|| relative_days(n));
     }
     let (number, unit) = match body.split_once(' ') {
         Some((n, unit)) => (n, unit),
@@ -232,6 +232,8 @@ mod tests {
             ("next month", When::Date(d("2026-11-01"))),
             ("+3", When::Date(d("2026-10-12"))),
             ("3d", When::Date(d("2026-10-12"))),
+            ("+3d", When::Date(d("2026-10-12"))),
+            ("+2w", When::Date(d("2026-10-23"))),
             ("in 3 days", When::Date(d("2026-10-12"))),
             ("in 1 day", When::Date(d("2026-10-10"))),
             ("2w", When::Date(d("2026-10-23"))),
