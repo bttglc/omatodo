@@ -188,7 +188,6 @@ pub struct App {
     discard_armed: bool,
     /// omagtd was installed again while this one runs.
     updated: bool,
-
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -239,7 +238,6 @@ impl App {
             pending_paste: None,
             discard_armed: false,
             updated: false,
-
             marked: Vec::new(),
             config_path: None,
             jobs: None,

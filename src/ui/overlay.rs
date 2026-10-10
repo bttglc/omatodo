@@ -152,10 +152,21 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
         // Matched letters in the accent color, so it's clear why a row is there.
         let base = Style::new().fg(if item.muted { theme.dim } else { theme.fg });
         let lit = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+        // Whole graphemes (a flag, an accent typed as two characters), lit if any of their letters
+        // matched; runs of one style share a span.
         let mut spans = vec![Span::raw(" ")];
-        for (n, c) in label.chars().enumerate() {
-            spans.push(Span::styled(c.to_string(), if found.highlights.contains(&n) { lit } else { base }));
+        let mut run = (String::new(), base);
+        let mut n = 0;
+        for g in label.graphemes(true) {
+            let chars = g.chars().count();
+            let style = if (n..n + chars).any(|i| found.highlights.contains(&i)) { lit } else { base };
+            n += chars;
+            if style != run.1 && !run.0.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut run.0), run.1));
+            }
+            run = (run.0 + g, style);
         }
+        spans.push(Span::styled(run.0, run.1));
         spans.push(Span::styled(hint, Style::new().fg(theme.dim)));
         let line = Line::from(spans);
         let style = if i == picker.selected { selection_style(theme) } else { Style::new() };

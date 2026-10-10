@@ -661,3 +661,15 @@ fn finder_says_what_it_finds() {
     keys(&mut app, "zzqx");
     assert!(render(&app, 121, 34).contains("(the Trash isn't searched)"));
 }
+
+#[test]
+fn pickers_keep_emoji_and_accents_whole() {
+    let mut app = project_world();
+    keys(&mut app, "1n🇮🇹 Trip\nn👍🏽 Thanks Rene\u{301}\n2F");
+    let symbols = |app: &App| render_buffer(app, 121, 34).content.iter().map(|c| c.symbol().to_string()).collect::<Vec<_>>();
+    for whole in ["🇮🇹", "👍🏽", "e\u{301}"] {
+        assert!(symbols(&app).iter().any(|s| s == whole), "{whole} drawn in one cell, with nothing typed");
+    }
+    keys(&mut app, "ren");
+    assert!(symbols(&app).iter().any(|s| s == "e\u{301}"), "and with its letter lit");
+}
