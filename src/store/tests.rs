@@ -183,6 +183,44 @@ fn v1_database_upgrades_in_place() {
 }
 
 #[test]
+fn two_processes_upgrading_at_once_take_turns() {
+    // After an update the app and the reminder timer can both open the old database together.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    Store::open(&path)
+        .unwrap()
+        .conn
+        .execute_batch(
+            "DROP INDEX task_template;
+             ALTER TABLE task DROP COLUMN repeat_rule;
+             ALTER TABLE task DROP COLUMN repeat_template_id;
+             ALTER TABLE task DROP COLUMN reminder;
+             ALTER TABLE task DROP COLUMN reminded_on;
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+    let first = rusqlite::Connection::open(&path).unwrap();
+    first.execute_batch("BEGIN IMMEDIATE").unwrap();
+    first
+        .execute_batch(
+            "ALTER TABLE task ADD COLUMN repeat_rule TEXT;
+             ALTER TABLE task ADD COLUMN repeat_template_id INTEGER;
+             ALTER TABLE task ADD COLUMN reminder TEXT;
+             ALTER TABLE task ADD COLUMN reminded_on TEXT;
+             CREATE INDEX task_template ON task(repeat_template_id);
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+    let second = std::thread::spawn({
+        let path = path.clone();
+        move || Store::open(&path).map(|s| s.schema_version().unwrap())
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    first.execute_batch("COMMIT").unwrap();
+    assert_eq!(second.join().unwrap().map_err(|e| e.to_string()), Ok(4));
+}
+
+#[test]
 fn area_crud() {
     let store = Store::in_memory().unwrap();
     let home = store.insert_area("Home").unwrap();

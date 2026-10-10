@@ -1,7 +1,7 @@
 //! Schema migrations, applied in order and tracked with `PRAGMA user_version`. Append only.
 
 use anyhow::{bail, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 const MIGRATIONS: &[&str] = &[
     // v1
@@ -72,15 +72,20 @@ pub fn version(conn: &Connection) -> Result<i64> {
 }
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {
-    let current = version(conn)?;
+    if version(conn)? == LATEST {
+        return Ok(());
+    }
+    // Take the write lock before reading the version again: after an update the app and the
+    // reminder timer may open the old database at the same moment, and only one may upgrade it.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current = version(&tx)?;
     if current > LATEST {
         bail!("database was created by a newer omagtd (schema {current}, this build knows {LATEST})");
     }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
-        let tx = conn.transaction()?;
+    for sql in MIGRATIONS.iter().skip(current as usize) {
         tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", i as i64 + 1)?;
-        tx.commit()?;
     }
+    tx.pragma_update(None, "user_version", LATEST)?;
+    tx.commit()?;
     Ok(())
 }
