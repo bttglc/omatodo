@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 
@@ -178,20 +179,22 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let (theme, _) = Theme::load();
     let mut quick = Quick::default();
     let mut terminal = ratatui::init();
+    execute!(std::io::stdout(), EnableBracketedPaste)?;
     let result = (|| -> Result<()> {
         loop {
             let today = clock.now().date_naive();
             terminal.draw(|frame| ui::draw_quick(frame, &quick, &theme, today))?;
-            if let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                match quick.handle(key, &store, clock.now())? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => match quick.handle(key, &store, clock.now())? {
                     QuickOutcome::Continue => {}
                     QuickOutcome::Saved(_) | QuickOutcome::Quit => return Ok(()),
-                }
+                },
+                Event::Paste(text) => quick.editor.paste(&text),
+                _ => {}
             }
         }
     })();
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }
@@ -233,12 +236,12 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     });
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;
-    // mouse capture is ours to undo, on panic as well as on exit.
+    // mouse capture and bracketed paste are ours to undo, on panic as well as on exit.
     let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableMouseCapture)?;
+    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+        let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
         previous_hook(info);
     }));
 
@@ -257,7 +260,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
             }
         }
     })();
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
     result
 }
@@ -286,6 +289,7 @@ fn spawn_input(tx: mpsc::Sender<Input>) {
                 Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => Input::App(AppEvent::Key(key)),
                 Ok(Event::Mouse(mouse)) => Input::Mouse(mouse),
                 Ok(Event::Resize(..)) => Input::App(AppEvent::Resize),
+                Ok(Event::Paste(text)) => Input::App(AppEvent::Paste(text)),
                 Ok(_) => continue,
                 Err(_) => return,
             };

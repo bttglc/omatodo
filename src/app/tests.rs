@@ -780,6 +780,25 @@ fn new_todos_in_a_tag_filtered_list_get_that_tag() {
     assert_eq!(app.world().tags_of(send.id).iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["work"]);
 }
 
+#[test]
+fn pasted_text_is_text_not_commands() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\n", now);
+    app.handle(AppEvent::Paste("x d\nq".to_string()), now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(find(&app, "Buy milk").status, Status::Open, "a paste in the list runs no keys");
+    assert!(!app.should_quit());
+    keys(&mut app, "n", now);
+    app.handle(AppEvent::Paste("Call the bank\r\nabout fees".to_string()), now);
+    keys(&mut app, "\n", now);
+    assert_eq!(task_titles(&app), ["Buy milk", "Call the bank about fees"], "lines join in a title");
+    keys(&mut app, "N", now);
+    app.handle(AppEvent::Paste("line one\r\nline two".to_string()), now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    assert_eq!(find(&app, "Call the bank about fees").notes, "line one\nline two", "notes keep lines");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

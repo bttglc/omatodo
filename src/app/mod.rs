@@ -118,6 +118,8 @@ pub enum AppEvent {
     Click(ClickTarget),
     /// Mouse wheel over the sidebar (switches places) or the list (moves the selection).
     Scroll { sidebar: bool, down: bool },
+    /// Text pasted into the terminal (bracketed paste), delivered whole.
+    Paste(String),
     ThemeChanged,
     Tick,
     Resize,
@@ -223,6 +225,11 @@ impl App {
                         self.move_cursor(action);
                     }
                 }
+                Ok(())
+            }
+            AppEvent::Paste(text) => {
+                self.status = None;
+                self.on_paste(&text);
                 Ok(())
             }
             AppEvent::Tick | AppEvent::Resize => Ok(()),
@@ -679,6 +686,33 @@ impl App {
                     Ok(())
                 }
             },
+        }
+    }
+
+    /// Pasted text goes into whatever is being typed; it is never read as keys.
+    fn on_paste(&mut self, text: &str) {
+        match &mut self.mode {
+            Mode::EditTitle(editor, _)
+            | Mode::When(editor, _)
+            | Mode::Deadline(editor, _)
+            | Mode::Repeat(editor, _)
+            | Mode::Prompt(_, editor) => editor.paste(text),
+            Mode::Filter(editor) => {
+                editor.paste(text);
+                self.filter = editor.text().to_string();
+            }
+            Mode::EditNotes(area, _) => area.paste(text),
+            Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) => {
+                picker.query.paste(text);
+                picker.selected = 0;
+            }
+            Mode::Checklist(state) => {
+                if let Some((editor, _)) = &mut state.edit {
+                    editor.paste(text);
+                }
+            }
+            Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
+            Mode::Confirm(_) | Mode::Help => {}
         }
     }
 

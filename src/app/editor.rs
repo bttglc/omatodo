@@ -114,6 +114,12 @@ impl LineEditor {
         &self.buffer.text[..self.buffer.byte_at(self.buffer.cursor)]
     }
 
+    /// Inserts pasted text at the cursor; its lines are joined with spaces.
+    pub fn paste(&mut self, text: &str) {
+        let line: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        self.buffer.insert(&line.join(" "));
+    }
+
     pub fn handle(&mut self, key: KeyEvent) -> EditOutcome {
         match key.code {
             KeyCode::Enter => EditOutcome::Submit(self.buffer.text.clone()),
@@ -150,6 +156,12 @@ impl TextArea {
 
     pub fn text(&self) -> &str {
         &self.buffer.text
+    }
+
+    /// Inserts pasted text at the cursor, keeping its line breaks.
+    pub fn paste(&mut self, text: &str) {
+        self.discard_armed = false;
+        self.buffer.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
     }
 
     /// True right after an Esc that would discard changes; the next Esc does.
