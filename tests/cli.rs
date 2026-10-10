@@ -213,3 +213,57 @@ fn add_without_title_exits_2() {
     let out = omagtd(&["add"]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// `omagtd` with an empty config directory, so defaults apply whatever the machine has.
+fn omagtd_fresh(config: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omagtd"));
+    command.env("XDG_CONFIG_HOME", config).env("OMAGTD_NOW", "2026-10-10T10:00");
+    command
+}
+
+#[test]
+fn bar_once_prints_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let db = db.to_str().unwrap();
+    let read = || {
+        let out = omagtd_fresh(dir.path()).args(["--db", db, "bar", "--once"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(read()["class"], "empty");
+    let added = omagtd_fresh(dir.path()).args(["--db", db, "add", "Call", "mom", "today"]).output().unwrap();
+    assert!(added.status.success());
+    assert_eq!(read()["text"], "\u{f005} 1");
+}
+
+#[test]
+fn bar_exits_when_nobody_reads() {
+    use std::io::BufRead;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let mut child = omagtd_fresh(dir.path())
+        .args(["--db", db.to_str().unwrap(), "bar"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut first).unwrap();
+    assert!(first.contains("\"empty\""), "{first}");
+    drop(child.stdout.take());
+    // Make the line change so it has something to write, then expect it to notice nobody reads.
+    let added = omagtd_fresh(dir.path()).args(["--db", db.to_str().unwrap(), "add", "Call", "mom", "today"]).output().unwrap();
+    assert!(added.status.success());
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(5) {
+        if child.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    panic!("omagtd bar kept running after its reader went away");
+}

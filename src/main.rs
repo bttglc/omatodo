@@ -21,14 +21,15 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
-  add TITLE…     Add a to-do to the Inbox; a trailing date in the title schedules it
-                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when;
-                 +Project and %Area in the title (or --project / --area) file it
+  add TITLE…     Add a to-do, read like a title typed in omagtd: +project %area #tag anywhere,
+                 a schedule at the end (\"Standup weekdays 9:30 by fri\"), or pass --when;
+                 --project / --area file it without a marker
+  bar [--once]   Today for the Omarchy bar or Waybar: a JSON line now and whenever it changes
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
   export [--markdown] [FILE]
                  Write everything as JSON (or a readable Markdown outline) to FILE or stdout
@@ -56,6 +57,7 @@ enum Command {
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
     Import { db: Option<PathBuf>, file: PathBuf },
+    Bar { db: Option<PathBuf>, once: bool },
     Help,
     Version,
 }
@@ -81,6 +83,17 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                     }
                 }
                 return Ok(Command::Export { db, markdown, file });
+            }
+            "bar" => {
+                let mut once = false;
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--once" => once = true,
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        other => return Err(format!("bar takes --once (got {other})")),
+                    }
+                }
+                return Ok(Command::Bar { db, once });
             }
             "import" => {
                 let file = args.next().ok_or("import needs a file (made by omagtd export)")?;
@@ -144,6 +157,7 @@ fn main() -> ExitCode {
         Command::Notify { db } => notify(db),
         Command::Export { db, markdown, file } => export(db, markdown, file),
         Command::Import { db, file } => import(db, &file),
+        Command::Bar { db, once } => bar(db, once),
         Command::Quick { db } => quick(db),
         Command::Add { db, title, notes, when, project, area } => {
             let entry = omagtd::capture::Entry {
@@ -184,6 +198,26 @@ fn db_path(db: Option<PathBuf>) -> Result<PathBuf> {
 
 fn open_store(db: Option<PathBuf>) -> Result<Store> {
     Store::open(&db_path(db)?)
+}
+
+/// Today for the bar: a JSON line now and whenever it changes (just one with `--once`). It ends
+/// when nobody reads it any more.
+fn bar(db: Option<PathBuf>, once: bool) -> Result<()> {
+    use std::io::Write;
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let mut watcher = omagtd::bar::Watcher::new(db_path(db)?, Config::load().0);
+    let mut out = std::io::stdout().lock();
+    loop {
+        if let Some(line) = watcher.poll(clock.now())
+            && writeln!(out, "{line}").and_then(|_| out.flush()).is_err()
+        {
+            return Ok(());
+        }
+        if once {
+            return Ok(());
+        }
+        thread::sleep(TICK);
+    }
 }
 
 /// Today's backup, if it isn't there yet; problems are reported, never fatal.

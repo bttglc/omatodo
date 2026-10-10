@@ -1,6 +1,6 @@
 //! Rendering. Reads the app state; never mutates it (scroll position lives in `UiState`).
 
-mod icons;
+pub(crate) mod icons;
 pub mod list;
 mod overlay;
 mod sidebar;
