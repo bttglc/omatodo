@@ -873,6 +873,35 @@ mod tests {
         assert!(pasted_titles("\n \r\n").is_empty());
     }
 
+    /// The examples in docs/cheatsheet.md, read as the cheatsheet says.
+    #[test]
+    fn cheatsheet_examples_hold() {
+        let read = |line: &str| parse(line, &places(), today(), YMD);
+        let date = |text| Some(When::Date(from_text(text).unwrap()));
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0);
+        let rule = |p: &ParsedTitle| p.schedule.repeat.as_ref().map(repeat::to_text);
+
+        let standup = read("Standup weekdays 9:30");
+        assert_eq!((standup.title.as_str(), standup.schedule.when, standup.schedule.time), ("Standup", date("2026-10-12"), t(9, 30)));
+        assert_eq!(rule(&standup).as_deref(), Some("every mon,tue,wed,thu,fri"));
+        let gym = read("Gym every mon,thu 7am");
+        assert_eq!((gym.title.as_str(), gym.schedule.when, gym.schedule.time), ("Gym", date("2026-10-12"), t(7, 0)));
+        let water = read("Water plants every 3 days");
+        assert_eq!((water.title.as_str(), water.schedule.when, rule(&water).as_deref()), ("Water plants", Some(When::Today), Some("every 3 days")));
+        let call = read("Call mom 9am friday");
+        assert_eq!((call.title.as_str(), call.schedule.when, call.schedule.time), ("Call mom", date("2026-10-16"), t(9, 0)));
+        let taxes = read("File taxes by oct 20");
+        assert_eq!((taxes.title.as_str(), taxes.schedule.when, taxes.schedule.deadline), ("File taxes", None, from_text("2026-10-20")));
+        let paint = read("Buy paint +Kitchen #errands tomorrow");
+        assert_eq!((paint.title.as_str(), paint.project, paint.tags.as_slice(), paint.schedule.when), ("Buy paint", Some(1), &[20][..], date("2026-10-11")));
+        assert_eq!(read("Read \"Tomorrow and tomorrow\"").title, "Read \"Tomorrow and tomorrow\"");
+        assert_eq!(read("Score +1 for this").title, "Score +1 for this");
+        assert_eq!(read("Call Tom").schedule, Schedule::default());
+        let tom = read("Call Tom fri 9am");
+        assert_eq!((tom.title.as_str(), tom.schedule.when), ("Call Tom", date("2026-10-16")));
+        assert_eq!(read("tomorrow").title, "tomorrow");
+    }
+
     #[test]
     fn completions_and_hints() {
         assert_eq!(completions("+ki", &places()), ["+Kids party", "+Kitchen"]);

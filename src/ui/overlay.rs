@@ -29,7 +29,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ("When", &[
         ("t  e", "Today / This Evening"),
         ("a  s  I", "Anytime / Someday / Inbox"),
-        ("w", "Date: fri, +3d, oct 20 9am"),
+        ("w", "When: fri 9am, every mon 7am"),
         ("!", "Deadline"),
         ("R", "Repeat: daily, every mon,thu"),
     ]),
@@ -37,7 +37,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("P  A  H", "New project / area / heading"),
         ("m", "Move to project/area/…"),
         ("+name %name", "In a new title: project / area"),
-        ("Tab", "Complete +name / %name"),
+        ("#name", "In a new title: tag"),
+        ("Tab", "Complete +name %name #name"),
     ]),
     ("Edit", &[
         ("n o Space", "New to-do below"),
@@ -49,6 +50,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("d  r", "Trash / restore"),
         ("u  Ctrl-r", "Undo / redo"),
         ("U", "Open links in notes"),
+        ("Paste", "In a list: a to-do per line"),
     ]),
     ("Select", &[
         ("v", "Mark / unmark"),

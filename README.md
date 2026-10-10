@@ -48,13 +48,13 @@ until they're logged (at midnight by default).
 | `h` `l` / `Tab` | sidebar / list |
 | `1` … `7` | Inbox, Today, Upcoming, Anytime, Someday, Logbook, Trash |
 | `Enter` / `Backspace` | open project/area (or edit a to-do) / go back |
-| `n` `o` `Space` / `O` | new to-do below / above — a trailing date schedules it (`Pay rent tomorrow`, `Call mom fri 9am`); `+Project` and `%Area` file it (`Buy paint +Kitchen %Home`, `Tab` completes) |
+| `n` `o` `Space` / `O` | new to-do below / above — one line can say it all (see [Typing a to-do](#typing-a-to-do)) |
 | `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards, `Ctrl-O` opens them in `$EDITOR`) |
 | `U` | open the links in a to-do's notes |
 | `v` / `Shift ↓ ↑` | mark several (then `x` `t` `w` `!` `d` `m` `T`… act on all of them); `Esc` clears |
 | `x` / `X` | complete / cancel (again to reopen) |
 | `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
-| `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20`, `20-10-2026` (see `date_format`) — add a time for a reminder: `fri 9am` |
+| `w` | When: `tomorrow`, `fri 9am`, `9am friday`, `next week`, `+3d`, `oct 20`, `every monday 7am`, `by fri` (see `date_format`) |
 | `!` | deadline |
 | `R` | repeat: `daily`, `every 2 weeks`, `every mon,thu`, `weekdays`, `after 3 days`, `none` |
 | `T` / `#` | tags (comma-separated) / filter by tag |
@@ -70,7 +70,31 @@ until they're logged (at midnight by default).
 | `?` `q` | help, quit |
 
 omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual).
-Pasted text goes into whatever you are typing; it never runs as keys.
+Pasted text never runs as keys: it goes into whatever you are typing, and pasted in a list it adds one
+to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste).
+
+## Typing a to-do
+
+One line can say where a to-do goes and when:
+
+```
+Standup +Work #calls weekdays 9:30 by fri
+```
+
+- `+project`, `%area` and `#tag` go anywhere in the line (`Tab` completes them; a tag must exist).
+  A marker that names nothing stays text, so `Score +1 for this` is safe.
+- The schedule goes at the end, its parts in any order: a date (`tomorrow`, `fri`, `oct 20`,
+  `in 3 days`), a time (`9am`, `17:30`, `at 9`), a repeat (`daily`, `weekdays`, `every mon,thu`,
+  `every 3 days`) and a deadline (`by fri`). `on`, `at` and `next` may be there or not.
+- Short forms (`tom`, `fri`, `+3`, `3d`) count only next to a clear word, so `Call Tom` stays a title.
+- Text in quotes is always text: `Read "Tomorrow and tomorrow"`.
+
+While you type, what omagtd recognized is colored and the line under it says what it understood
+(`→ Work · Weekdays at 09:30 from Mon, Oct 12 · due Fri, Oct 16 · #calls`); before you type, it shows
+what you can write. Quick entry and `omagtd add` read lines the same way.
+
+A to-do with a day and a time reads like an appointment: the time comes first (`09:30  Standup`) and it
+sorts by time ahead of the rest of its day in Today and Upcoming.
 
 Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/cheatsheet.md).
 
@@ -79,6 +103,7 @@ Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/
 ```bash
 omagtd add Buy milk                       # → Inbox
 omagtd add Pay rent tomorrow              # → scheduled
+omagtd add Standup weekdays 9:30 #work    # repeating, with a reminder and a tag
 omagtd add --notes "two bags" --when "fri 9am" Groceries
 omagtd add Buy paint +Kitchen             # → into a project (%Area for an area)
 omagtd add --project Kitchen Buy brushes  # the same, no marker needed

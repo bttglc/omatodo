@@ -43,7 +43,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `a` | Anytime (no date) |
 | `s` | Someday |
 | `I` | Back to the Inbox |
-| `w` | Pick a date, optionally with a reminder time |
+| `w` | Schedule: a date, a time, a repeat or a deadline, in any order |
 | `!` | Deadline |
 | `R` | Repeat |
 
@@ -51,7 +51,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 
 | Keys | Does |
 |---|---|
-| `n` / `o` / `Space` | New to-do below (end the title with a date to schedule it) |
+| `n` / `o` / `Space` | New to-do below (one line can say it all: see below) |
 | `O` | New to-do above |
 | `i` | Edit the title |
 | `N` | Edit the notes |
@@ -61,13 +61,16 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `J` / `K` | Move the row down / up |
 | `U` | Open the links in the notes |
 
-## File it while typing
+## Type a whole to-do
 
 | Keys | Does |
 |---|---|
-| `+name` | In a new to-do's title: put it in that project |
-| `%name` | In a new to-do's title: put it in that area |
+| `+name` | Anywhere in a new to-do: put it in that project |
+| `%name` | Anywhere in a new to-do: put it in that area |
+| `#name` | Anywhere in a new to-do: add that tag (one that exists) |
 | `Tab` | Complete the name (again for the next match) |
+| `"quotes"` | Keep words as text, never a date or a marker |
+| `Paste` | In a list: one to-do per line (one u undoes it) |
 
 ## Select several
 
@@ -180,7 +183,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `today, tod` | Today |
 | `evening, tonight` | This Evening |
 | `tomorrow, tom, tmr` | Tomorrow |
-| `mon … sun, friday` | The next one (never today) |
+| `friday, next friday, mon … sun` | The next one (never today) |
 | `next week` | Next Monday |
 | `next month` | The 1st of next month |
 | `+3, 3d, +3d, in 3 days` | In 3 days |
@@ -191,17 +194,18 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `10-20-2026, 10/20/2026` | That day, with date_format = "MM-DD-YYYY" |
 | `anytime, someday, inbox` | No date: that list |
 
-## Dates with a reminder (`w`)
+## Times (in titles and `w`)
 
 | Type | Means |
 |---|---|
-| `fri 9am` | Friday, reminder at 09:00 |
+| `fri 9am, 9am fri` | Friday, reminder at 09:00 (any order) |
 | `tomorrow 18:30` | Tomorrow, reminder at 18:30 |
-| `fri at 6pm` | Friday, reminder at 18:00 |
+| `fri at 6pm, at 6pm on fri` | Friday, reminder at 18:00 |
 | `2026-10-20@07:15` | That day, reminder at 07:15 |
 | `9am` | Today, reminder at 09:00 |
+| `every monday 7am` | Repeats, reminder at 07:00 each time |
 
-## Repeat rules (`R`)
+## Repeats (in titles, `w` and `R`)
 
 | Type | Means |
 |---|---|
@@ -212,17 +216,20 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `after 3 days` | 3 days after you complete the last one |
 | `none, stop` | Stop repeating |
 
-## Dates in a new to-do's title
+## One line says it all: new to-dos
 
 | New to-do | Becomes |
 |---|---|
 | `Pay rent tomorrow` | “Pay rent”, tomorrow |
-| `Call mom friday 9am` | “Call mom”, Friday, reminder at 09:00 |
-| `Review PR in 3 days` | “Review PR”, in 3 days |
-| `Pay rent 20-10-2026` | “Pay rent”, Oct 20 (with date_format = "DD-MM-YYYY") |
-| `Buy paint +Kitchen %Home tomorrow` | “Buy paint”, in Kitchen, tomorrow (Kitchen's own area wins) |
+| `Call mom 9am friday` | “Call mom”, Friday at 09:00 (date and time in any order) |
+| `Standup weekdays 9:30` | “Standup”, every weekday at 09:30 |
+| `Gym every mon,thu 7am` | “Gym”, Mondays and Thursdays at 07:00 |
+| `Water plants every 3 days` | “Water plants”, today, then every 3 days |
+| `File taxes by oct 20` | “File taxes”, deadline Oct 20 (by sets a deadline) |
+| `Buy paint +Kitchen #errands tomorrow` | “Buy paint”, in Kitchen, tagged errands, tomorrow |
+| `Read "Tomorrow and tomorrow"` | Stays as typed: quotes keep text |
 | `Score +1 for this` | Stays as typed: a marker that names nothing is just text |
-| `Call Tom` | Stays “Call Tom”: short forms like tom, fri, +3 or 3d never schedule from a title |
+| `Call Tom` | Stays: short forms like tom, fri, +3 or 3d count only next to a clear word (Call Tom fri 9am) |
 
 ## From the shell
 
@@ -230,6 +237,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 |---|---|
 | `omagtd add Buy milk` | Add to the Inbox |
 | `omagtd add Pay rent tomorrow` | Add, scheduled |
+| `omagtd add Standup weekdays 9:30 #work` | Add, repeating, tagged: the same line as in the app |
 | `omagtd add --notes "two bags" --when "fri 9am" Groceries` | Notes and a date |
 | `omagtd add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
 | `omagtd add --project Kitchen Brushes` | The same, without a marker |
@@ -238,6 +246,10 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `omagtd --db new.db import backup.json` | Into an empty database |
 | `omagtd --db ~/test.db` | Use another database |
 | `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
+
+While you type a new to-do, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; before you type, it shows what you can write.
+
+A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time ahead of the rest of its day.
 
 A deadline (`!`) takes the same dates, except anytime, someday and inbox; leave it empty or type `none` to remove it.
 
