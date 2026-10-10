@@ -52,12 +52,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("E", "Empty Trash"),
         ("?  q", "This help / quit"),
     ]),
-    ("Mouse", &[
-        ("Click", "Select · open a list"),
-        ("Click box", "Complete / reopen"),
-        ("Double-click", "Open / edit"),
-        ("Wheel", "Move / switch lists"),
-    ]),
 ];
 
 pub fn centered(area: Rect, width: u16, height: u16) -> Rect {

@@ -7,13 +7,10 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
-    MouseButton, MouseEvent, MouseEventKind,
-};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 
-use omagtd::app::{App, AppEvent, ClickTarget};
+use omagtd::app::{App, AppEvent};
 use omagtd::clock::Clock;
 use omagtd::config::Config;
 use omagtd::store::Store;
@@ -46,13 +43,6 @@ Press ? inside omagtd for keys.
 
 /// How often to re-check the day (midnight rollover, daily Logbook).
 const TICK: Duration = Duration::from_secs(30);
-
-/// Events reaching the main loop. Mouse events stay raw until the loop can resolve them
-/// against what was last drawn.
-enum Input {
-    App(AppEvent),
-    Mouse(MouseEvent),
-}
 
 enum Command {
     Run { db: Option<PathBuf> },
@@ -233,16 +223,17 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     spawn_ticker(tx.clone());
     let theme_tx = tx.clone();
     let _watcher = theme::watch::spawn(move || {
-        let _ = theme_tx.send(Input::App(AppEvent::ThemeChanged));
+        let _ = theme_tx.send(AppEvent::ThemeChanged);
     });
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;
-    // mouse capture and bracketed paste are ours to undo, on panic as well as on exit.
+    // bracketed paste is ours to undo, on panic as well as on exit. The mouse stays the
+    // terminal's: omagtd is keyboard only.
     let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    execute!(std::io::stdout(), EnableBracketedPaste)?;
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+        let _ = execute!(std::io::stdout(), DisableBracketedPaste);
         previous_hook(info);
     }));
 
@@ -250,47 +241,29 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let result = (|| -> Result<()> {
         loop {
             terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
-            let Ok(input) = rx.recv() else { return Ok(()) };
-            dispatch(&mut app, &ui_state, input, &clock);
+            let Ok(event) = rx.recv() else { return Ok(()) };
+            app.handle(event, clock.now());
             // Drain whatever else is queued before redrawing (key repeat, paste).
-            while let Ok(input) = rx.try_recv() {
-                dispatch(&mut app, &ui_state, input, &clock);
+            while let Ok(event) = rx.try_recv() {
+                app.handle(event, clock.now());
             }
             if app.should_quit() {
                 return Ok(());
             }
         }
     })();
-    let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }
 
-fn dispatch(app: &mut App, ui_state: &UiState, input: Input, clock: &Clock) {
-    let event = match input {
-        Input::App(event) => event,
-        Input::Mouse(mouse) => match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                AppEvent::Click(ui_state.hit(mouse.column, mouse.row).unwrap_or(ClickTarget::Elsewhere))
-            }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => AppEvent::Scroll {
-                sidebar: ui_state.over_sidebar(mouse.column, mouse.row),
-                down: mouse.kind == MouseEventKind::ScrollDown,
-            },
-            _ => return,
-        },
-    };
-    app.handle(event, clock.now());
-}
-
-fn spawn_input(tx: mpsc::Sender<Input>) {
+fn spawn_input(tx: mpsc::Sender<AppEvent>) {
     thread::spawn(move || {
         loop {
             let input = match event::read() {
-                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => Input::App(AppEvent::Key(key)),
-                Ok(Event::Mouse(mouse)) => Input::Mouse(mouse),
-                Ok(Event::Resize(..)) => Input::App(AppEvent::Resize),
-                Ok(Event::Paste(text)) => Input::App(AppEvent::Paste(text)),
+                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => AppEvent::Key(key),
+                Ok(Event::Resize(..)) => AppEvent::Resize,
+                Ok(Event::Paste(text)) => AppEvent::Paste(text),
                 Ok(_) => continue,
                 Err(_) => return,
             };
@@ -301,11 +274,11 @@ fn spawn_input(tx: mpsc::Sender<Input>) {
     });
 }
 
-fn spawn_ticker(tx: mpsc::Sender<Input>) {
+fn spawn_ticker(tx: mpsc::Sender<AppEvent>) {
     thread::spawn(move || {
         loop {
             thread::sleep(TICK);
-            if tx.send(Input::App(AppEvent::Tick)).is_err() {
+            if tx.send(AppEvent::Tick).is_err() {
                 return;
             }
         }

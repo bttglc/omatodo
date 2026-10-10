@@ -17,9 +17,8 @@ fn shows_count(list: ListId) -> bool {
     matches!(list, ListId::Inbox | ListId::Today | ListId::Anytime | ListId::Someday)
 }
 
-/// Draws the sidebar, scrolled so the current place is visible; records each place's screen row
-/// in `rows` (for mouse clicks).
-pub fn draw(frame: &mut Frame, area: Rect, app: &App, offset: &mut usize, rows: &mut Vec<(u16, Place)>) {
+/// Draws the sidebar, scrolled so the current place is visible.
+pub fn draw(frame: &mut Frame, area: Rect, app: &App, offset: &mut usize) {
     let theme = app.theme();
     let block = Block::new().borders(Borders::RIGHT).border_style(Style::new().fg(theme.muted));
     let inner = block.inner(area);
@@ -42,7 +41,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, offset: &mut usize, rows: 
     for (i, entry) in entries.iter().enumerate().skip(*offset).take(height) {
         let y = inner.y + 1 + (i - *offset) as u16;
         let SidebarEntry::Place(place, depth) = *entry else { continue };
-        rows.push((y, place));
         let selected = place == app.place();
         let badge = match place {
             Place::List(list) if shows_count(list) => {

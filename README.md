@@ -1,6 +1,6 @@
 # omagtd
 
-A keyboard-first (mouse-friendly) to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
+A keyboard-only to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
 
 ## Install on Omarchy
 
@@ -65,8 +65,7 @@ until they're logged (at midnight by default).
 | `L` | log completed now |
 | `?` `q` | help, quit |
 
-The mouse works too: click a list or a to-do to select it, click a checkbox to complete it,
-double-click to open or edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual).
 Pasted text goes into whatever you are typing; it never runs as keys.
 
 Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/cheatsheet.md).

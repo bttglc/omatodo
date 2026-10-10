@@ -82,9 +82,10 @@ fn help_overlay_lists_keys() {
     let mut app = seeded();
     keys(&mut app, "?");
     let screen = render(&app, 120, 40);
-    for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash", "Mouse", "Double-click"] {
+    for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash"] {
         assert!(screen.contains(expected), "missing {expected:?} in\n{screen}");
     }
+    assert!(!screen.contains("Mouse"), "keyboard only:\n{screen}");
 }
 
 #[test]
@@ -163,35 +164,6 @@ fn empty_upcoming_days_are_compact() {
     assert!(lines[tomorrow + 1].contains("Sun 11"), "no spacer between empty days:\n{screen}");
 }
 
-#[test]
-fn hit_map_finds_lists_rows_and_checkboxes() {
-    use crate::app::ClickTarget;
-    use crate::domain::task::ListId;
-    let app = seeded();
-    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-    let mut state = UiState::default();
-    terminal.draw(|f| draw(f, &app, &mut state)).unwrap();
-    let buffer = terminal.backend().buffer().clone();
-    let find = |needle: &str| -> (u16, u16) {
-        for y in 0..buffer.area.height {
-            let line: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect();
-            if let Some(col) = line.find(needle) {
-                return (line[..col].chars().count() as u16, y);
-            }
-        }
-        panic!("{needle} not on screen");
-    };
-    let (x, y) = find("Someday");
-    assert_eq!(state.hit(x, y), Some(ClickTarget::Place(crate::domain::sidebar::Place::List(ListId::Someday))));
-    let row = app.view().rows.iter().position(|r| matches!(r, crate::app::Row::Task(t, _) if t.title == "Write spec")).unwrap();
-    let (x, y) = find("Write spec");
-    assert_eq!(state.hit(x + 3, y), Some(ClickTarget::Row { row, checkbox: false }));
-    assert_eq!(state.hit(x - 2, y), Some(ClickTarget::Row { row, checkbox: true }));
-    assert_eq!(state.hit(79, 19), None, "status bar is not clickable");
-    assert!(state.over_sidebar(2, 3));
-    assert!(!state.over_sidebar(50, 3));
-}
-
 fn project_world() -> App {
     let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
     keys(&mut app, "AHome\nPKitchen\nnBuy paint\nnFix tap\nHLater\n");
@@ -215,7 +187,8 @@ fn renders_sidebar_with_areas_and_projects() {
 fn renders_project_view() {
     let mut app = project_world();
     let kitchen = app.tasks().iter().find(|t| t.title == "Kitchen").unwrap().id;
-    app.handle(AppEvent::Click(crate::app::ClickTarget::Place(crate::domain::sidebar::Place::Project(kitchen))), now());
+    keys(&mut app, "FKitchen\n");
+    assert_eq!(app.place(), crate::domain::sidebar::Place::Project(kitchen));
     let screen = render(&app, 90, 20);
     for expected in ["Kitchen", "Home", "Buy paint", "Fix tap", "Later"] {
         assert!(screen.contains(expected), "missing {expected:?}\n{screen}");

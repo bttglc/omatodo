@@ -102,22 +102,9 @@ pub struct ChecklistState {
     pub edit: Option<(LineEditor, Option<i64>)>,
 }
 
-/// What a mouse click landed on, as resolved by the UI's hit map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClickTarget {
-    Place(Place),
-    /// A row of the list pane (index into `view.rows`); `checkbox` when the click hit its box.
-    Row { row: usize, checkbox: bool },
-    /// Empty space; only closes overlays.
-    Elsewhere,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     Key(KeyEvent),
-    Click(ClickTarget),
-    /// Mouse wheel over the sidebar (switches places) or the list (moves the selection).
-    Scroll { sidebar: bool, down: bool },
     /// Text pasted into the terminal (bracketed paste), delivered whole.
     Paste(String),
     ThemeChanged,
@@ -127,9 +114,6 @@ pub enum AppEvent {
 
 /// Delivers a reminder: (title, body).
 pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
-
-/// Two clicks on the same row within this many milliseconds open/edit it.
-const DOUBLE_CLICK_MS: i64 = 400;
 
 pub struct App {
     store: Store,
@@ -152,8 +136,6 @@ pub struct App {
     view: View,
     /// Task to select after the next reload (e.g. one just created).
     select_id: Option<i64>,
-    /// Row and time (ms) of the previous click, for double-click detection.
-    last_click: Option<(usize, i64)>,
     /// Delivers due reminders (title, body); none in tests unless set.
     notifier: Option<Notifier>,
     undo: Vec<Snapshot>,
@@ -184,7 +166,6 @@ impl App {
             offset: *now.offset(),
             view: View::default(),
             select_id: None,
-            last_click: None,
             notifier: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -209,22 +190,6 @@ impl App {
                 let (theme, warning) = Theme::load();
                 self.theme = theme;
                 self.status = warning;
-                Ok(())
-            }
-            AppEvent::Click(target) => {
-                self.status = None;
-                self.recording(|app| app.on_click(target, now))
-            }
-            AppEvent::Scroll { sidebar, down } => {
-                if self.mode == Mode::Normal {
-                    let action = if down { Action::Down } else { Action::Up };
-                    if sidebar {
-                        self.move_sidebar(action);
-                    } else {
-                        self.focus = Focus::List;
-                        self.move_cursor(action);
-                    }
-                }
                 Ok(())
             }
             AppEvent::Paste(text) => {
@@ -714,46 +679,6 @@ impl App {
             Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
             Mode::Confirm(_) | Mode::Help => {}
         }
-    }
-
-    fn on_click(&mut self, target: ClickTarget, now: DateTime<Local>) -> Result<()> {
-        match self.mode {
-            Mode::Help => {
-                self.mode = Mode::Normal;
-                return Ok(());
-            }
-            Mode::Normal => {}
-            // Editing and prompts stay keyboard-driven; a stray click must not lose typed text.
-            _ => return Ok(()),
-        }
-        match target {
-            ClickTarget::Place(place) => {
-                self.show_place(place, true);
-                self.focus = Focus::List;
-            }
-            ClickTarget::Row { row, checkbox } => {
-                let Some(position) = self.view.selectable.iter().position(|&i| i == row) else {
-                    return Ok(());
-                };
-                self.cursor = position;
-                self.focus = Focus::List;
-                let ms = now.timestamp_millis();
-                if checkbox {
-                    self.last_click = None;
-                    if let Some(task) = self.selected_task().cloned() {
-                        return self.on_task_action(Action::Complete, task, now);
-                    }
-                    return Ok(());
-                }
-                let double = matches!(self.last_click, Some((r, t)) if r == row && ms - t <= DOUBLE_CLICK_MS);
-                self.last_click = if double { None } else { Some((row, ms)) };
-                if double {
-                    return self.open_selected(now);
-                }
-            }
-            ClickTarget::Elsewhere => {}
-        }
-        Ok(())
     }
 
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {

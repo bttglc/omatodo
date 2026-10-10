@@ -12,8 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::app::{App, ClickTarget, Mode};
-use crate::domain::sidebar::Place;
+use crate::app::{App, Mode};
 use crate::domain::parse::{parse_when, parse_when_time};
 use crate::theme::Theme;
 
@@ -21,46 +20,11 @@ const SIDEBAR_WIDTH: u16 = 24;
 /// Below this many columns the sidebar is hidden.
 const SIDEBAR_MIN_TOTAL: u16 = 60;
 
-/// Rendering state that outlives a frame: scroll position, plus where things were drawn so
-/// mouse clicks can be mapped back to lists, rows and checkboxes.
+/// Rendering state that outlives a frame: how far the list and the sidebar are scrolled.
 #[derive(Debug, Default)]
 pub struct UiState {
     pub list_offset: usize,
     sidebar_offset: usize,
-    sidebar: Option<Rect>,
-    sidebar_rows: Vec<(u16, Place)>,
-    list_rows: Vec<RowHit>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct RowHit {
-    y: u16,
-    x_start: u16,
-    x_end: u16,
-    row: usize,
-    /// Columns of the checkbox (start inclusive, end exclusive), for task rows.
-    checkbox: Option<(u16, u16)>,
-}
-
-impl UiState {
-    pub fn hit(&self, x: u16, y: u16) -> Option<ClickTarget> {
-        if let Some(&(_, place)) = self.sidebar_rows.iter().find(|(row_y, _)| *row_y == y)
-            && self.over_sidebar(x, y)
-        {
-            return Some(ClickTarget::Place(place));
-        }
-        let hit = self.list_rows.iter().find(|h| h.y == y && (h.x_start..h.x_end).contains(&x))?;
-        let checkbox = hit.checkbox.is_some_and(|(a, b)| (a..b).contains(&x));
-        Some(ClickTarget::Row { row: hit.row, checkbox })
-    }
-
-    pub fn over_sidebar(&self, x: u16, y: u16) -> bool {
-        self.sidebar.is_some_and(|r| r.contains((x, y).into()))
-    }
-
-    fn record_list_row(&mut self, y: u16, x_start: u16, x_end: u16, row: usize, checkbox: Option<(u16, u16)>) {
-        self.list_rows.push(RowHit { y, x_start, x_end, row, checkbox });
-    }
 }
 
 pub fn selection_style(theme: &Theme) -> Style {
@@ -75,17 +39,13 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    state.sidebar = None;
-    state.sidebar_rows.clear();
-    state.list_rows.clear();
     let main = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
     let status = Rect::new(area.x, area.bottom() - 1, area.width, 1);
 
     let show_sidebar = area.width >= SIDEBAR_MIN_TOTAL && main.height > 0;
     let list_area = if show_sidebar {
         let sidebar_area = Rect::new(main.x, main.y, SIDEBAR_WIDTH, main.height);
-        state.sidebar = Some(sidebar_area);
-        sidebar::draw(frame, sidebar_area, app, &mut state.sidebar_offset, &mut state.sidebar_rows);
+        sidebar::draw(frame, sidebar_area, app, &mut state.sidebar_offset);
         Rect::new(main.x + SIDEBAR_WIDTH + 1, main.y + 1, main.width - SIDEBAR_WIDTH - 1, main.height.saturating_sub(1))
     } else {
         Rect::new(main.x, main.y + 1.min(main.height), main.width, main.height.saturating_sub(1))
