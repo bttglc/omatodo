@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# Build omagtd and wire it into Omarchy: app launcher entry, SUPER+SHIFT+T, floating window.
+# Build omagtd and wire it into Omarchy: app launcher entry, SUPER+SHIFT+T, floating window,
+# Today on the bar and Trigger › To-do in the Omarchy menu.
 # Safe to run again (updates in place). Undo with ./uninstall.sh.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [--no-bind] [--no-build]
+Usage: ./install.sh [--no-bind] [--no-bar] [--no-build]
 
-  --no-bind   Don't add the SUPER+SHIFT+T binding and floating-window rule to Hyprland
+  --no-bind   Don't add the SUPER+SHIFT+T binding, the floating-window rule or the menu entry
+  --no-bar    Don't put Today on the Omarchy bar
   --no-build  Install the existing build (target/release/omagtd, or under $CARGO_TARGET_DIR)
 EOF
 }
 
 bind=1
+bar=1
 build=1
 for arg in "$@"; do
   case $arg in
     --no-bind) bind=0 ;;
+    --no-bar) bar=0 ;;
     --no-build) build=0 ;;
     -h | --help) usage; exit 0 ;;
     *) echo "install.sh: unknown option $arg" >&2; usage >&2; exit 2 ;;
@@ -32,6 +36,7 @@ source "$root/packaging/blocks.sh"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+omarchy_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy"
 binary="$bin_dir/omagtd"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 icon_sizes=(16 32 48 64 128 256)
@@ -48,6 +53,8 @@ fi
 install -d "$bin_dir"
 install -m 755 "$target_dir/release/omagtd" "$binary"
 echo "Installed $binary"
+# A bar already showing Today restarts it within seconds, on the new build.
+pkill -f "^$binary bar\$" 2>/dev/null || true
 
 if [[ $(uname -s) == Linux ]]; then
   install -d "$data_home/icons/hicolor/scalable/apps" "$data_home/applications"
@@ -97,6 +104,45 @@ o.window("^org\\.omarchy\\.omagtd-quick$", { size = { 720, 120 } })'
   echo "Bound SUPER+SHIFT+T (omagtd) and SUPER+ALT+T (quick entry)"
 elif (( bind )); then
   echo "No Omarchy Hyprland config found; skipped the keybinding"
+fi
+
+# The shell learns about a new plugin a moment after the rescan, so enabling may take a few tries;
+# a bar without a clock gets the widget in its usual spot.
+enable_today_widget() {
+  local try
+  for try in 1 2 3 4 5 6; do
+    omarchy-plugin-enable omagtd.today --before omarchy.clock >/dev/null 2>&1 && return 0
+    sleep 0.5
+  done
+  omarchy-plugin-enable omagtd.today >/dev/null 2>&1
+}
+
+# Omarchy 4's shell takes bar widgets as plugins; turned on (and placed) only on the first install,
+# so a re-run keeps it wherever you moved it, or off if you turned it off.
+if (( bar )) && command -v omarchy-plugin-enable >/dev/null; then
+  plugin_dir="$omarchy_dir/plugins/omagtd.today"
+  first=0
+  [[ -d $plugin_dir ]] || first=1
+  install -d "$plugin_dir"
+  install -m 644 "$root/packaging/omarchy/omagtd.today/manifest.json" "$plugin_dir/manifest.json"
+  sed "s|@OMAGTD@|$binary|g" "$root/packaging/omarchy/omagtd.today/BarWidget.qml" >"$plugin_dir/BarWidget.qml"
+  omarchy-shell -q shell rescanPlugins
+  if (( ! first )); then
+    echo "Updated Today on the Omarchy bar"
+  elif enable_today_widget; then
+    echo "Put Today on the Omarchy bar (turn it off with: omarchy plugin disable omagtd.today)"
+  else
+    echo "Installed Today for the Omarchy bar; turn it on with: omarchy plugin enable omagtd.today"
+  fi
+elif (( bar )) && [[ $(uname -s) == Linux ]]; then
+  echo "No Omarchy shell plugins here; for Waybar, see \"On the Omarchy bar\" in README.md"
+fi
+
+if (( bind )) && command -v omarchy-menu >/dev/null && [[ -d $omarchy_dir ]]; then
+  install -d "$omarchy_dir/extensions"
+  put_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc" \
+    "  \"trigger.todo\": {\"icon\":\"󰄲\",\"label\":\"To-do\",\"description\":\"Add one to omagtd\",\"action\":\"omarchy-launch-tui --app-id=org.omarchy.omagtd-quick $binary quick\"},"
+  echo "Added Trigger › To-do to the Omarchy menu"
 fi
 
 echo "Done. Run omagtd, or press SUPER+SHIFT+T on Omarchy."

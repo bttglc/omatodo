@@ -9,6 +9,21 @@ source "$PWD/packaging/blocks.sh"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+omarchy_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy"
+
+# Today on the bar first, so the bar doesn't keep restarting a removed binary.
+plugin_dir="$omarchy_dir/plugins/omagtd.today"
+if [[ -d $plugin_dir ]]; then
+  if command -v omarchy-plugin-disable >/dev/null; then
+    omarchy-plugin-disable omagtd.today >/dev/null 2>&1 || true
+  fi
+  rm -rf "$plugin_dir"
+  if command -v omarchy-shell >/dev/null; then
+    omarchy-shell -q shell rescanPlugins
+  fi
+fi
+pkill -f "^$bin_dir/omagtd bar\$" 2>/dev/null || true
+drop_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc"
 
 if command -v systemctl >/dev/null; then
   systemctl --user disable --now omagtd-notify.timer >/dev/null 2>&1 || true

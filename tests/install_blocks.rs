@@ -1,0 +1,71 @@
+//! The installer's marked blocks (`packaging/blocks.sh`), driven through bash.
+
+use std::path::Path;
+use std::process::Command;
+
+const ENTRY: &str = r#"  "trigger.todo": {"label":"To-do","action":"omagtd quick"},"#;
+
+fn blocks(script: &str, file: &Path) {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(format!("set -euo pipefail; source {root}/packaging/blocks.sh; {script}"))
+        .env("FILE", file)
+        .env("ENTRY", ENTRY)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// JSONC exactly as Omarchy's menu reads it (`MenuModel.js` `stripJsonc`): only comments that fill
+/// a whole line are dropped, then commas before `}` or `]`. Anything else fails the whole file.
+fn parses_as_jsonc(text: &str) -> serde_json::Value {
+    let without_comments: String =
+        text.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
+    let mut json = String::new();
+    let chars: Vec<char> = without_comments.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+        if *c == ',' && matches!(next, Some('}') | Some(']')) {
+            continue;
+        }
+        json.push(*c);
+    }
+    serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+#[test]
+fn jsonc_block_inserts_replaces_and_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        ("multi-line", "{\n  // Mine.\n  \"setup.mine\": {\"label\":\"Mine\",\"action\":\"true\"}\n}\n"),
+        ("one-line", "{\"setup.mine\": {\"label\":\"Mine\"}}\n"),
+    ];
+    for (name, original) in cases {
+        let file = dir.path().join(format!("{name}.jsonc"));
+        std::fs::write(&file, original).unwrap();
+        blocks(r#"put_jsonc_block "$FILE" "$ENTRY"; put_jsonc_block "$FILE" "$ENTRY""#, &file);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("// >>> omagtd >>>").count(), 1, "{name}: one block\n{text}");
+        let value = parses_as_jsonc(&text);
+        assert_eq!(value["trigger.todo"]["label"], "To-do", "{name}");
+        assert_eq!(value["setup.mine"]["label"], "Mine", "{name}: the user's entries stay");
+        blocks(r#"drop_jsonc_block "$FILE""#, &file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original, "{name}: drop restores the file");
+    }
+
+    let missing = dir.path().join("extensions").join("omarchy-menu.jsonc");
+    blocks(r#"mkdir -p "$(dirname "$FILE")"; put_jsonc_block "$FILE" "$ENTRY""#, &missing);
+    assert_eq!(parses_as_jsonc(&std::fs::read_to_string(&missing).unwrap())["trigger.todo"]["label"], "To-do");
+    blocks(r#"drop_jsonc_block "$FILE""#, &missing);
+    assert!(parses_as_jsonc(&std::fs::read_to_string(&missing).unwrap()).as_object().unwrap().is_empty());
+}
+
+#[test]
+fn lua_block_still_appends() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("bindings.lua");
+    std::fs::write(&file, "o.bind(\"A\")\n").unwrap();
+    blocks(r#"put_block "$FILE" 'o.bind("B")'; put_block "$FILE" 'o.bind("B")'"#, &file);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "o.bind(\"A\")\n-- >>> omagtd >>>\no.bind(\"B\")\n-- <<< omagtd <<<\n");
+}
