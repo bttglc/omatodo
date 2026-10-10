@@ -119,8 +119,9 @@ impl Help {
     }
 }
 
-/// The longest schedule read at the end of a title, in words.
-const MAX_SCHEDULE_WORDS: usize = 10;
+/// The longest schedule read at the end of a title, in words (`by oct 20 every monday and friday
+/// at 9:30 am on friday` is 12).
+const MAX_SCHEDULE_WORDS: usize = 12;
 
 /// Reads a typed line: markers anywhere (outside quotes), then the longest run of words at the
 /// end that is entirely schedule, leaving at least one word of title.
@@ -652,7 +653,10 @@ fn item_at(words: &[String], today: Day, order: DateOrder) -> Option<(Item, usiz
             let (when, used, _) = date_at(&words[1..], today, order)?;
             return Some((Item::Date(when), 1 + used, false));
         }
-        "at" => return Some((Item::Time(parse_time(words.get(1)?)?), 2, false)),
+        "at" => {
+            let (time, used) = time_at(&words[1..]).or_else(|| Some((parse_time(words.get(1)?)?, 1)))?;
+            return Some((Item::Time(time), 1 + used, false));
+        }
         "every" | "after" => {
             let rest = &words[1..];
             for take in (1..=rest.len().min(4)).rev() {
@@ -671,13 +675,32 @@ fn item_at(words: &[String], today: Day, order: DateOrder) -> Option<(Item, usiz
         let (when, _, _) = date_at(&[date.to_string()], today, order)?;
         return Some((Item::DateTime(when, parse_time(time)?), 1, false));
     }
-    let looks_like_time =
-        first.starts_with(|c: char| c.is_ascii_digit()) && (first.contains(':') || first.ends_with("am") || first.ends_with("pm"));
-    if looks_like_time {
-        return Some((Item::Time(parse_time(first)?), 1, false));
+    if let Some((time, used)) = time_at(words) {
+        return Some((Item::Time(time), used, false));
     }
     let (when, used, ambiguous) = date_at(words, today, order)?;
     Some((Item::Date(when), used, ambiguous))
+}
+
+/// A time starting at `words[0]` and how many words it took: `9am`, `9:30`, `9 am`, `9:30 p.m.`. A
+/// bare hour (`9`) is a time only with `am`/`pm` after it (after `at`, the caller takes it alone).
+fn time_at(words: &[String]) -> Option<(NaiveTime, usize)> {
+    use super::parse::parse_time;
+    let first = words.first()?.as_str();
+    if !first.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let meridiem = words.get(1).and_then(|w| match w.as_str() {
+        "am" | "a.m" => Some("am"),
+        "pm" | "p.m" => Some("pm"),
+        _ => None,
+    });
+    let attached = first.ends_with("am") || first.ends_with("pm") || first.ends_with("a.m") || first.ends_with("p.m");
+    match meridiem {
+        Some(meridiem) if !attached => Some((parse_time(&format!("{first}{meridiem}"))?, 2)),
+        _ if attached || first.contains(':') => Some((parse_time(first)?, 1)),
+        _ => None,
+    }
 }
 
 /// A date starting at `words[0]`: the When, how many words it took, and whether it is an
@@ -909,10 +932,38 @@ mod tests {
     }
 
     #[test]
+    fn am_and_pm_may_follow_a_space() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0);
+        let date = |text| Some(When::Date(from_text(text).unwrap()));
+        let cases: &[(&str, &str, Option<When>, Option<NaiveTime>)] = &[
+            ("Dentist tomorrow at 9 am", "Dentist", date("2026-10-11"), t(9, 0)),
+            ("Dentist Tomorrow at 9 AM", "Dentist", date("2026-10-11"), t(9, 0)),
+            ("Dentist tomorrow 9 am", "Dentist", date("2026-10-11"), t(9, 0)),
+            ("Dinner 9 pm tomorrow", "Dinner", date("2026-10-11"), t(21, 0)),
+            ("Call mom at 9:30 pm friday", "Call mom", date("2026-10-16"), t(21, 30)),
+            ("Call mom friday at 9 p.m.", "Call mom", date("2026-10-16"), t(21, 0)),
+            ("Call mom friday at 9p.m.", "Call mom", date("2026-10-16"), t(21, 0)),
+            ("Gate 9 am", "Gate", Some(When::Today), t(9, 0)),
+            ("Night bus at 12 am", "Night bus", Some(When::Today), t(0, 0)),
+            // still titles: a bare number, an hour that can't take am/pm
+            ("Buy 2 apples", "Buy 2 apples", None, None),
+            ("Read 9 am essays", "Read 9 am essays", None, None),
+            ("Train at 13 pm", "Train at 13 pm", None, None),
+        ];
+        for (line, title, when, time) in cases {
+            let p = parse(line, &places(), today(), YMD);
+            assert_eq!((p.title.as_str(), p.schedule.when, p.schedule.time), (*title, *when, *time), "{line:?}");
+        }
+        let prompt = schedule("tomorrow at 9 am", today(), YMD).unwrap();
+        assert_eq!((prompt.when, prompt.time), (date("2026-10-11"), t(9, 0)), "the When prompt too");
+        assert_eq!(schedule("9 pm", today(), YMD).unwrap().time, t(21, 0));
+    }
+
+    #[test]
     fn schedule_parts_in_any_order() {
         // Every way of writing each part, combined in every order, means the same schedule.
         let dates = ["friday", "on friday", "oct 16"];
-        let times = ["9am", "at 9am", "at 9", "9:00"];
+        let times = ["9am", "at 9am", "at 9", "9:00", "9 am", "at 9 am", "9:00 am", "at 9 AM", "9 a.m."];
         let repeat = "every 2 weeks";
         let deadlines = ["by oct 20"];
         let expected = Schedule {
@@ -939,7 +990,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, 3 * 4 * 24);
+        assert_eq!(checked, 3 * 9 * 24);
     }
 
     fn permutations(n: usize) -> Vec<Vec<usize>> {

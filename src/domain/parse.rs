@@ -110,11 +110,11 @@ fn parse_normalized(text: &str, today: Day, order: DateOrder) -> Option<When> {
     month_day(text, today).map(When::Date)
 }
 
-/// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`.
+/// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`, `9p.m` (a final `.` is already gone).
 pub(crate) fn parse_time(text: &str) -> Option<NaiveTime> {
-    let (clock, meridiem) = if let Some(c) = text.strip_suffix("am") {
+    let (clock, meridiem) = if let Some(c) = text.strip_suffix("am").or_else(|| text.strip_suffix("a.m")) {
         (c, Some(false))
-    } else if let Some(c) = text.strip_suffix("pm") {
+    } else if let Some(c) = text.strip_suffix("pm").or_else(|| text.strip_suffix("p.m")) {
         (c, Some(true))
     } else {
         (text, None)

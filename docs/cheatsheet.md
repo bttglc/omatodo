@@ -200,7 +200,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 
 | Type | Means |
 |---|---|
-| `fri 9am, 9am fri` | Friday, reminder at 09:00 (any order) |
+| `fri 9am, 9 am fri, fri at 9 a.m.` | Friday, reminder at 09:00 (any order, with or without a space) |
 | `tomorrow 18:30` | Tomorrow, reminder at 18:30 |
 | `fri at 6pm, at 6pm on fri` | Friday, reminder at 18:00 |
 | `2026-10-20@07:15` | That day, reminder at 07:15 |

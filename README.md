@@ -114,7 +114,7 @@ Standup +Work #calls weekdays 9:30 by fri
   word); a likely typo says `did you mean Kitchen? Tab`. Markers starting with a digit stay text,
   so `Score +1 for this` is safe; so does anything in quotes.
 - The schedule goes at the end, its parts in any order: a date (`tomorrow`, `fri`, `oct 20`,
-  `in 3 days`), a time (`9am`, `17:30`, `at 9`), a repeat (`daily`, `weekdays`, `every mon,thu`,
+  `in 3 days`), a time (`9am`, `9 am`, `17:30`, `at 9`), a repeat (`daily`, `weekdays`, `every mon,thu`,
   `every 3 days`) and a deadline (`by fri`). `on`, `at` and `next` may be there or not.
 - Short forms (`tom`, `fri`, `+3`, `3d`) count only next to a clear word, so `Call Tom` stays a title.
 - Text in quotes is always text: `Read "Tomorrow and tomorrow"`.
