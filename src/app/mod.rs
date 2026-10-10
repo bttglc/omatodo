@@ -681,8 +681,8 @@ impl App {
     /// the legend until something is recognized.
     pub fn new_todo_help(&self) -> Option<title::Help> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        if self.asking {
-            let names = self.parse_title(editor.text()).new_names;
+        let names = self.parse_title(editor.text()).new_names;
+        if self.asking && !names.is_empty() {
             return Some(title::Help::Question(format!("{}  Enter yes · Esc edit", crate::capture::question(&names))));
         }
         Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview()))
@@ -1179,6 +1179,8 @@ impl App {
 
     /// Pasted text goes into whatever is being typed; it is never read as keys.
     fn on_paste(&mut self, text: &str) {
+        // A changed line is asked about again.
+        self.asking = false;
         match &mut self.mode {
             Mode::EditTitle(editor, _)
             | Mode::When(editor, _)

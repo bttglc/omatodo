@@ -412,6 +412,11 @@ fn quick_entry_asks_before_creating() {
     assert_eq!(quick.handle(key(KeyCode::Esc), &store, now()).unwrap(), QuickOutcome::Continue, "Esc goes back to the line");
     assert_eq!(quick.editor.text(), "Fix fence +Garden");
     quick.handle(key(KeyCode::Enter), &store, now()).unwrap();
+    quick.paste("s");
+    assert!(!matches!(quick.help(now().date_naive()), crate::domain::title::Help::Question(_)), "a paste ends the question");
+    for code in [KeyCode::Backspace, KeyCode::Enter] {
+        quick.handle(key(code), &store, now()).unwrap();
+    }
     let saved = quick.handle(key(KeyCode::Enter), &store, now()).unwrap();
     assert_eq!(saved, QuickOutcome::Saved("Added \u{201c}Fix fence\u{201d} → Garden".to_string()));
     let tasks = store.all_tasks().unwrap();

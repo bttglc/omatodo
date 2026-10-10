@@ -1181,6 +1181,19 @@ fn question_esc_and_typing_go_back() {
 }
 
 #[test]
+fn a_paste_during_the_question_asks_again() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nFix fence +Garden\n", now);
+    assert!(question(&app).is_some());
+    app.handle(AppEvent::Paste("s".to_string()), now);
+    assert_eq!((editing_text(&app).as_deref(), question(&app)), (Some("Fix fence +Gardens"), None), "the paste goes into the line");
+    keys(&mut app, "\n", now);
+    assert!(app.tasks().is_empty(), "the changed line is not created without asking");
+    assert_eq!(question(&app).as_deref(), Some("Create project \"Gardens\"?  Enter yes · Esc edit"));
+}
+
+#[test]
 fn one_undo_removes_todo_and_new_names() {
     let now = at(10, 10);
     let mut app = app_with(LogbookMode::Daily, now);

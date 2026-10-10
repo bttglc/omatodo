@@ -260,9 +260,9 @@ impl Quick {
 
     /// The line under the input: a hint at the cursor, what the line means, or the legend.
     pub fn help(&self, today: Day) -> title::Help {
-        if self.asking {
-            let entry = Entry { title: self.editor.text(), ..Entry::default() };
-            let names = plan(&entry, &self.places, today, self.order).map(|p| p.parsed.new_names).unwrap_or_default();
+        let entry = Entry { title: self.editor.text(), ..Entry::default() };
+        let names = plan(&entry, &self.places, today, self.order).map(|p| p.parsed.new_names).unwrap_or_default();
+        if self.asking && !names.is_empty() {
             return title::Help::Question(format!("{}  Enter yes · Esc edit", question(&names)));
         }
         let meaning = (!self.editor.text().trim().is_empty()).then(|| self.preview(today));
@@ -299,6 +299,12 @@ impl Quick {
             EditOutcome::Cancel => Ok(QuickOutcome::Quit),
             EditOutcome::Continue => Ok(QuickOutcome::Continue),
         }
+    }
+
+    /// Pasted text goes into the line; a changed line is asked about again.
+    pub fn paste(&mut self, text: &str) {
+        self.asking = false;
+        self.editor.paste(text);
     }
 
     fn save(&mut self, store: &Store, now: DateTime<Local>, create: bool) -> Result<QuickOutcome> {

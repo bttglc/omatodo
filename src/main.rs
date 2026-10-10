@@ -295,7 +295,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
                     QuickOutcome::Continue => {}
                     QuickOutcome::Saved(_) | QuickOutcome::Quit => return Ok(()),
                 },
-                Event::Paste(text) => quick.editor.paste(&text),
+                Event::Paste(text) => quick.paste(&text),
                 _ => {}
             }
         }
