@@ -1,7 +1,25 @@
 //! Desktop notifications: `notify-send` (any freedesktop notification daemon: Omarchy's shell, mako…)
 //! or, on macOS, `osascript`.
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The `--icon` value: the installed icon's path when there is one. A long-running notification
+/// daemon (Omarchy's shell) may not see icons installed after it started when looking up a theme
+/// name, and draws a missing-image placeholder; a file path always loads.
+fn icon_arg(data_home: Option<&Path>) -> String {
+    data_home
+        .map(|d| d.join("icons/hicolor/scalable/apps/omagtd.svg"))
+        .filter(|p| p.is_file())
+        .map_or_else(|| "omagtd".to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// `$XDG_DATA_HOME`, or `~/.local/share` (where install.sh puts the icon).
+fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+}
 
 /// Shows a notification; returns whether a notifier ran successfully.
 pub fn send(title: &str, body: &str) -> bool {
@@ -9,7 +27,8 @@ pub fn send(title: &str, body: &str) -> bool {
         command.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     };
     let mut notify_send = Command::new("notify-send");
-    notify_send.args(["--app-name=omagtd", "--icon=omagtd", title, body]);
+    let icon = format!("--icon={}", icon_arg(data_home().as_deref()));
+    notify_send.args(["--app-name=omagtd", icon.as_str(), title, body]);
     if quiet(notify_send) {
         return true;
     }
@@ -20,4 +39,20 @@ pub fn send(title: &str, body: &str) -> bool {
         return quiet(osascript);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_is_the_installed_file_when_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(icon_arg(Some(dir.path())), "omagtd", "not installed: the theme name");
+        let svg = dir.path().join("icons/hicolor/scalable/apps/omagtd.svg");
+        std::fs::create_dir_all(svg.parent().unwrap()).unwrap();
+        std::fs::write(&svg, "<svg/>").unwrap();
+        assert_eq!(icon_arg(Some(dir.path())), svg.to_str().unwrap(), "installed: its path, no theme lookup");
+        assert_eq!(icon_arg(None), "omagtd");
+    }
 }
