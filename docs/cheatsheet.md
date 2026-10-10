@@ -6,6 +6,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 
 - `Super+Shift+T` — Open omagtd in a floating window
 - `Super+Alt+T` — Quick entry: type one line, Enter saves, Esc closes
+- `Super+Space` — Omarchy menu › Trigger › To-do: quick entry too
 
 ## Lists
 
@@ -242,6 +243,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `omagtd add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
 | `omagtd add --project Kitchen Brushes` | The same, without a marker |
 | `omagtd quick` | The quick-entry window |
+| `omagtd bar` | Today for a bar, as JSON lines (the Omarchy widget runs it) |
 | `omagtd export backup.json` | Everything as JSON (--markdown: a readable outline) |
 | `omagtd --db new.db import backup.json` | Into an empty database |
 | `omagtd --db ~/test.db` | Use another database |

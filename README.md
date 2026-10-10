@@ -15,9 +15,33 @@ This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, 
 - **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
 - a systemd user timer (`omagtd-notify`) that checks every minute and shows due reminders (and a daily
   notice of deadlines due) as desktop notifications, and keeps a daily backup
+- **Today on the Omarchy bar**, just before the clock (see below)
+- **Trigger › To-do** in the Omarchy menu (SUPER + SPACE): quick entry from anywhere
 
-Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`.
-`./install.sh --no-bind` skips the bindings; `./uninstall.sh` removes everything except your to-dos.
+Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`; the menu entry is a
+marked block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`. `./install.sh --no-bind` skips the
+bindings and the menu entry, `--no-bar` skips the bar; `./uninstall.sh` removes everything except your
+to-dos.
+
+### On the Omarchy bar
+
+The Today star and how many to-dos are open today (only the star when none are). Hover for Today's list,
+timed ones first with their time; click to open omagtd, right-click to add a to-do. It updates the moment
+anything changes, from omagtd, quick entry or the shell. It is an Omarchy shell plugin (`omagtd.today`):
+move it on the bar like any widget, or turn it off with `omarchy plugin disable omagtd.today` (a re-run
+of `install.sh` leaves it where you put it, and off if you turned it off).
+
+On Omarchy with Waybar (before Omarchy 4), add a custom module to `~/.config/waybar/config.jsonc` and
+put `"custom/omagtd"` in one of the `modules-*` lists:
+
+```jsonc
+"custom/omagtd": {
+  "exec": "omagtd bar",
+  "return-type": "json",
+  "on-click": "omarchy-launch-or-focus-tui omagtd",
+  "on-click-right": "omarchy-launch-tui --app-id=org.omarchy.omagtd-quick omagtd quick"
+}
+```
 
 Anywhere else: `cargo install --path .` and run `omagtd` (ANSI colors when no Omarchy theme is found).
 
@@ -108,6 +132,7 @@ omagtd add --notes "two bags" --when "fri 9am" Groceries
 omagtd add Buy paint +Kitchen             # → into a project (%Area for an area)
 omagtd add --project Kitchen Buy brushes  # the same, no marker needed
 omagtd quick                              # the quick-entry window
+omagtd bar                                # Today as JSON lines for a bar (--once: just one)
 omagtd notify                             # send due notifications (the systemd timer runs this)
 omagtd export backup.json                 # everything, as JSON (--markdown for a readable outline)
 omagtd --db new.db import backup.json     # into an empty database
