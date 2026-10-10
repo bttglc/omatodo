@@ -184,10 +184,13 @@ impl Store {
         )
     }
 
+    /// Sets When. A reminder rings on the start date, so it goes when the date does.
     pub fn apply_placement(&self, id: i64, placement: &Placement, now: i64) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "UPDATE task SET start = ?2, start_date = ?3, evening = ?4, modified = ?5 WHERE id = ?1",
+            "UPDATE task SET start = ?2, start_date = ?3, evening = ?4, modified = ?5,
+                             reminder = CASE WHEN ?3 IS NULL THEN NULL ELSE reminder END
+             WHERE id = ?1",
             params![
                 id,
                 placement.start.code(),

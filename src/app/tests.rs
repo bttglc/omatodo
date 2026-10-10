@@ -767,6 +767,19 @@ fn esc_asks_before_discarding_edited_notes() {
     assert!(matches!(app.mode(), Mode::Normal), "nothing typed, nothing to lose: Esc closes at once");
 }
 
+#[test]
+fn new_todos_in_a_tag_filtered_list_get_that_tag() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nDraft report\nTwork\n", now);
+    keys(&mut app, "#work\n", now);
+    assert!(app.tag_filter().is_some());
+    keys(&mut app, "nSend report\n", now);
+    assert_eq!(task_titles(&app), ["Draft report", "Send report"], "it stays visible");
+    let send = find(&app, "Send report");
+    assert_eq!(app.world().tags_of(send.id).iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["work"]);
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

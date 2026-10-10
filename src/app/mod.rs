@@ -1284,6 +1284,10 @@ impl App {
             }
         }
         let id = self.store.insert(new)?;
+        // In a tag-filtered list the new to-do takes the tag, so it stays in view.
+        if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t)) {
+            self.store.set_task_tags(id, std::slice::from_ref(&tag.title))?;
+        }
 
         // Position it next to the selection within its ordering group.
         self.reload_world()?;

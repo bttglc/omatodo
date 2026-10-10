@@ -480,6 +480,20 @@ fn reminder_set_on_a_repeating_todo_applies_to_later_ones() {
 }
 
 #[test]
+fn a_reminder_goes_with_the_date() {
+    // Reminders ring on the to-do's day; without a day (Anytime, Someday, Inbox) it could never ring.
+    let store = Store::in_memory().unwrap();
+    let today = d("2026-10-10");
+    let id = new(&store, "Call mom");
+    store.apply_placement(id, &placement(When::Today, today), 1).unwrap();
+    store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap()), 2).unwrap();
+    store.apply_placement(id, &placement(When::Date(d("2026-10-12")), today), 3).unwrap();
+    assert!(get(&store, id).reminder.is_some(), "a new date keeps the time");
+    store.apply_placement(id, &placement(When::Someday, today), 4).unwrap();
+    assert_eq!(get(&store, id).reminder, None);
+}
+
+#[test]
 fn undo_never_resends_a_reminder() {
     // A sent notification can't be taken back, so restoring older rows keeps "already reminded".
     let store = Store::in_memory().unwrap();
