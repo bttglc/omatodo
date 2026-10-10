@@ -68,8 +68,9 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 |---|---|
 | `+name` | Anywhere in a new to-do: put it in that project |
 | `%name` | Anywhere in a new to-do: put it in that area |
-| `#name` | Anywhere in a new to-do: add that tag (one that exists) |
-| `Tab` | Complete the name (again for the next match) |
+| `#name` | Anywhere in a new to-do: add that tag |
+| `Enter` | On a name that doesn't exist yet: asks once, Enter again creates it |
+| `Tab` | Complete the name (again for the next match), or take "did you mean" |
 | `"quotes"` | Keep words as text, never a date or a marker |
 | `Paste` | In a list: one to-do per line (one u undoes it) |
 
@@ -229,7 +230,9 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `File taxes by oct 20` | “File taxes”, deadline Oct 20 (by sets a deadline) |
 | `Buy paint +Kitchen #errands tomorrow` | “Buy paint”, in Kitchen, tagged errands, tomorrow |
 | `Read "Tomorrow and tomorrow"` | Stays as typed: quotes keep text |
-| `Score +1 for this` | Stays as typed: a marker that names nothing is just text |
+| `Fix fence +Garden work tomorrow` | Asks "Create project Garden work?"; Enter: new project, “Fix fence”, tomorrow |
+| `Buy +Kitchn paint` | Says "did you mean Kitchen? Tab" before you press Enter |
+| `Score +1 for this` | Stays as typed: a marker starting with a digit is just text |
 | `Call Tom` | Stays: short forms like tom, fri, +3 or 3d count only next to a clear word (Call Tom fri 9am) |
 
 ## From the shell

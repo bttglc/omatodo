@@ -37,7 +37,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("P  A  H", "New project / area / heading"),
         ("m", "Move to project/area/…"),
         ("+name %name", "In a new title: project / area"),
-        ("#name", "In a new title: tag"),
+        ("#name", "In a new title: tag (new: asks)"),
         ("Tab", "Complete +name %name #name"),
     ]),
     ("Edit", &[
