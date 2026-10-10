@@ -3,6 +3,7 @@
 
 pub mod editor;
 pub mod picker;
+pub mod settings;
 pub mod view;
 
 use anyhow::Result;
@@ -92,6 +93,8 @@ pub enum Mode {
     Checklist(ChecklistState),
     Confirm(ConfirmKind),
     Help,
+    /// The settings popup, with the cursor on this row.
+    Settings(usize),
 }
 
 /// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
@@ -154,6 +157,8 @@ pub struct App {
     tab_cycle: Option<(usize, Vec<String>, usize)>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
+    /// Where settings changes are saved (none in tests that don't ask for it).
+    config_path: Option<std::path::PathBuf>,
     /// `data_version` and minute (unix minutes) at the last reload, for ticks.
     seen_version: i64,
     seen_minute: i64,
@@ -186,6 +191,7 @@ impl App {
             undo_version: 0,
             tab_cycle: None,
             marked: Vec::new(),
+            config_path: None,
             seen_version: 0,
             seen_minute: 0,
         };
@@ -204,6 +210,8 @@ impl App {
                 self.status = None;
                 self.recording(|app| app.on_key(key, now))
             }
+            // A theme chosen in settings stays put when Omarchy switches its own.
+            AppEvent::ThemeChanged if self.config.theme.is_some() => Ok(()),
             AppEvent::ThemeChanged => {
                 let (theme, warning) = Theme::load();
                 self.theme = theme;
@@ -275,6 +283,11 @@ impl App {
     }
 
     // ----- read access for the UI and tests -----
+
+    /// Where the settings popup saves changes (the user's config.toml).
+    pub fn set_config_path(&mut self, path: std::path::PathBuf) {
+        self.config_path = Some(path);
+    }
 
     /// Turns on reminder notifications while the app runs.
     pub fn set_notifier(&mut self, notifier: Notifier) {
@@ -640,6 +653,7 @@ impl App {
         match mode {
             Mode::Normal => self.on_normal_key(key, now),
             Mode::Help => Ok(()),
+            Mode::Settings(cursor) => self.on_settings_key(cursor, key),
             Mode::Confirm(kind) => {
                 if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
                     self.confirm(kind, now)?;
@@ -821,6 +835,45 @@ impl App {
         }
     }
 
+    /// Keys in the settings popup: j/k move, l/h (or Enter/Space) change the value, Esc closes.
+    /// Every change applies at once and is saved.
+    fn on_settings_key(&mut self, cursor: usize, key: KeyEvent) -> Result<()> {
+        use settings::{change, ROWS};
+        let last = ROWS.len() - 1;
+        let forward = match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | ',') => return Ok(()),
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.mode = Mode::Settings((cursor + 1).min(last));
+                return Ok(());
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.mode = Mode::Settings(cursor.saturating_sub(1));
+                return Ok(());
+            }
+            KeyCode::Char('l' | ' ') | KeyCode::Right | KeyCode::Enter => true,
+            KeyCode::Char('h') | KeyCode::Left => false,
+            _ => {
+                self.mode = Mode::Settings(cursor);
+                return Ok(());
+            }
+        };
+        self.mode = Mode::Settings(cursor);
+        let row = ROWS[cursor.min(last)];
+        let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
+        change(row, &mut self.config, forward, &themes);
+        if row == settings::Row::Theme {
+            let (theme, warning) = Theme::load_choice(self.config.theme.as_deref());
+            self.theme = theme;
+            self.status = warning;
+        }
+        if let Some(path) = &self.config_path
+            && let Err(e) = self.config.save(path)
+        {
+            self.status = Some(format!("Could not save settings: {e}"));
+        }
+        Ok(())
+    }
+
     /// Tab after `+ki`: replace the marker with the first matching name; Tab again cycles.
     fn complete_marker(&mut self, editor: &mut LineEditor) {
         let before = editor.before_cursor();
@@ -863,7 +916,7 @@ impl App {
                 }
             }
             Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
-            Mode::Confirm(_) | Mode::Help => {}
+            Mode::Confirm(_) | Mode::Help | Mode::Settings(_) => {}
         }
     }
 
@@ -939,6 +992,7 @@ impl App {
             }
             Action::NewArea => self.mode = Mode::Prompt(PromptKind::NewArea, LineEditor::new("")),
             Action::Search => self.mode = Mode::Search(self.search_picker()),
+            Action::Settings => self.mode = Mode::Settings(0),
             Action::NewHeading => match self.place {
                 Place::Project(project) => {
                     self.mode = Mode::Prompt(PromptKind::NewHeading { project }, LineEditor::new(""));

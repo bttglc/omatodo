@@ -875,6 +875,30 @@ fn prompts_apply_to_every_marked_row() {
     assert_eq!(find(&app, "C").start_date, None);
 }
 
+#[test]
+fn settings_popup_changes_and_saves() {
+    use crate::config::Icons;
+    use crate::domain::parse::DateOrder;
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd/config.toml");
+    let mut app = app_with(LogbookMode::Daily, now);
+    app.set_config_path(path.clone());
+    keys(&mut app, ",", now);
+    assert!(matches!(app.mode(), Mode::Settings(0)));
+    keys(&mut app, "jl", now);
+    assert_eq!(app.config().date_order, DateOrder::DayMonthYear);
+    keys(&mut app, "jjl", now);
+    assert_eq!(app.config().icons, Icons::Ascii);
+    keys(&mut app, "jjjh", now);
+    assert_eq!(app.config().deadline_time, chrono::NaiveTime::from_hms_opt(8, 30, 0).unwrap());
+    keys(&mut app, "k ", now);
+    assert!(!app.config().notify_deadlines, "Space toggles too");
+    keys(&mut app, "\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(Config::load_from(&path), (app.config().clone(), None), "every change is saved");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

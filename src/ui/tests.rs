@@ -146,6 +146,16 @@ fn marked_rows_show_in_the_gutter_and_status() {
 }
 
 #[test]
+fn settings_popup_lists_settings_and_values() {
+    let mut app = seeded();
+    keys(&mut app, ",");
+    let screen = render(&app, 90, 24);
+    for expected in ["Settings", "Theme", "Follow Omarchy", "Date format", "YYYY-MM-DD", "Deadline notification time", "09:00"] {
+        assert!(screen.contains(expected), "missing {expected:?}\n{screen}");
+    }
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();

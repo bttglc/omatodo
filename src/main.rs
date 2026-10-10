@@ -38,7 +38,7 @@ Options:
 Environment:
   OMAGTD_NOW=2026-10-12T09:00   Pretend it is this local time (for trying day changes)
 
-Config: $XDG_CONFIG_HOME/omagtd/config.toml (logbook = immediately|daily|manual, icons = nerd|ascii)
+Config: $XDG_CONFIG_HOME/omagtd/config.toml — press , in omagtd to change settings
 Press ? inside omagtd for keys.
 ";
 
@@ -176,9 +176,10 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     require_terminal()?;
-    let (theme, _) = Theme::load();
+    let config = Config::load().0;
+    let (theme, _) = Theme::load_choice(config.theme.as_deref());
     let places = omagtd::capture::places(&store)?;
-    let mut quick = Quick { order: Config::load().0.date_order, places, ..Quick::default() };
+    let mut quick = Quick { order: config.date_order, places, ..Quick::default() };
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
     let result = (|| -> Result<()> {
@@ -221,8 +222,11 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let store = open_store(db)?;
     require_terminal()?;
     let (config, config_warning) = Config::load();
-    let (theme, theme_warning) = Theme::load();
+    let (theme, theme_warning) = Theme::load_choice(config.theme.as_deref());
     let mut app = App::new(store, config, theme, clock.now())?;
+    if let Some(path) = omagtd::config::config_path() {
+        app.set_config_path(path);
+    }
     app.set_status(config_warning.or(theme_warning));
     app.set_notifier(Box::new(|title: &str, body: &str| {
         omagtd::notify::send(title, body);

@@ -50,6 +50,8 @@ pub enum Action {
     Redo,
     /// `v`: mark or unmark the row (multi-select).
     Mark,
+    /// `,`: the settings popup.
+    Settings,
     /// Shift+↓ / Shift+↑: mark this row, move, mark the next.
     ExtendDown,
     ExtendUp,
@@ -118,6 +120,7 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'F' => Action::Search,
             'u' => Action::Undo,
             'v' => Action::Mark,
+            ',' => Action::Settings,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,

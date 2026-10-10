@@ -147,6 +147,39 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     frame.set_cursor_position((x, inner.y + (cursor.0 - scroll) as u16));
 }
 
+/// The settings popup: one row per setting, its value on the right, the cursor row highlighted.
+pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
+    use crate::app::settings::{label, value, ROWS};
+    let theme = app.theme();
+    let rect = centered(area, 60.min(area.width), ROWS.len() as u16 + 4);
+    frame.render_widget(Clear, rect);
+    let block = frame_block(theme, " Settings ".to_string())
+        .title_bottom(Span::styled(" j/k move · h/l change · Esc close ", Style::new().fg(theme.dim)));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    if inner.height == 0 || inner.width < 10 {
+        return;
+    }
+    for (i, row) in ROWS.iter().enumerate() {
+        let y = inner.y + 1 + i as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        let shown = value(*row, app.config());
+        let name = text::fit(label(*row), (inner.width as usize).saturating_sub(text::width(&shown) + 4));
+        let gap = (inner.width as usize).saturating_sub(text::width(&name) + text::width(&shown) + 3);
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(name, Style::new().fg(theme.fg)),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(shown, Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::raw(" "),
+        ]);
+        let style = if i == cursor { selection_style(theme) } else { Style::new() };
+        frame.render_widget(Paragraph::new(line).style(style), Rect::new(inner.x, y, inner.width, 1));
+    }
+}
+
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     let matches = picker.matches();
     let rect = centered(area, 56.min(area.width), (matches.len() as u16 + 4).clamp(6, 20));

@@ -63,6 +63,7 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
             overlay::picker(frame, main, app.theme(), picker)
         }
         Mode::Checklist(state) => overlay::checklist(frame, main, app, state),
+        Mode::Settings(cursor) => overlay::settings(frame, main, app, *cursor),
         _ => {}
     }
 }
@@ -162,6 +163,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Help => ("HELP", "any key closes"),
+                Mode::Settings(_) => ("SETTINGS", "changes apply and are saved at once"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
                 Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),
