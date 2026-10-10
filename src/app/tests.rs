@@ -895,7 +895,7 @@ fn settings_popup_changes_and_saves() {
     assert_eq!(app.config().date_order, DateOrder::DayMonthYear);
     keys(&mut app, "jjl", now);
     assert_eq!(app.config().icons, Icons::Ascii);
-    keys(&mut app, "jjjh", now);
+    keys(&mut app, "jjjjh", now);
     assert_eq!(app.config().deadline_time, chrono::NaiveTime::from_hms_opt(8, 30, 0).unwrap());
     keys(&mut app, "k ", now);
     assert!(!app.config().notify_deadlines, "Space toggles too");

@@ -12,6 +12,7 @@ pub enum Row {
     DateFormat,
     Logbook,
     Icons,
+    KeyHints,
     Reminders,
     Deadlines,
     DeadlineTime,
@@ -20,11 +21,12 @@ pub enum Row {
     HolidayPrompt,
 }
 
-pub const ROWS: [Row; 9] = [
+pub const ROWS: [Row; 10] = [
     Row::Theme,
     Row::DateFormat,
     Row::Logbook,
     Row::Icons,
+    Row::KeyHints,
     Row::Reminders,
     Row::Deadlines,
     Row::DeadlineTime,
@@ -38,6 +40,7 @@ pub fn label(row: Row) -> &'static str {
         Row::DateFormat => "Date format",
         Row::Logbook => "Move completed to Logbook",
         Row::Icons => "Icons",
+        Row::KeyHints => "Key hints at the bottom",
         Row::Reminders => "Reminder notifications",
         Row::Deadlines => "Deadline notifications",
         Row::DeadlineTime => "Deadline notification time",
@@ -70,6 +73,7 @@ pub fn value(row: Row, config: &Config) -> String {
             Icons::Ascii => "ASCII",
         }
         .to_string(),
+        Row::KeyHints => on_off(config.key_hints),
         Row::Reminders => on_off(config.notify_reminders),
         Row::Deadlines => on_off(config.notify_deadlines),
         Row::DeadlineTime => config.deadline_time.format("%H:%M").to_string(),
@@ -102,6 +106,7 @@ pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[String]) {
             config.logbook = step(&options, &config.logbook, forward);
         }
         Row::Icons => config.icons = step(&[Icons::Nerd, Icons::Ascii], &config.icons, forward),
+        Row::KeyHints => config.key_hints = !config.key_hints,
         Row::Reminders => config.notify_reminders = !config.notify_reminders,
         Row::Deadlines => config.notify_deadlines = !config.notify_deadlines,
         Row::DeadlineTime => {

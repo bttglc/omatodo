@@ -18,6 +18,8 @@ pub enum Icons {
 pub struct Config {
     pub logbook: LogbookMode,
     pub icons: Icons,
+    /// The keys for where you are, on the bottom line while nothing else is there.
+    pub key_hints: bool,
     /// How numeric dates are typed: `date_format = "DD-MM-YYYY"`.
     pub date_order: DateOrder,
     /// An installed Omarchy theme to use instead of following Omarchy's current one.
@@ -37,6 +39,7 @@ impl Default for Config {
         Config {
             logbook: LogbookMode::default(),
             icons: Icons::default(),
+            key_hints: true,
             date_order: DateOrder::default(),
             theme: None,
             holidays: None,
@@ -57,6 +60,10 @@ impl Config {
         for (key, value) in &table {
             let flag = || value.as_bool().ok_or_else(|| format!("`{key}` must be true or false"));
             match key.as_str() {
+                "key_hints" => {
+                    config.key_hints = flag()?;
+                    continue;
+                }
                 "holiday_prompt" => {
                     config.holiday_prompt = flag()?;
                     continue;
@@ -108,7 +115,7 @@ impl Config {
     }
 
     /// Every setting as config.toml spells it, in file order.
-    fn entries(&self) -> [(&'static str, toml::Value); 9] {
+    fn entries(&self) -> [(&'static str, toml::Value); 10] {
         let logbook = match self.logbook {
             LogbookMode::Immediately => "immediately",
             LogbookMode::Daily => "daily",
@@ -126,6 +133,7 @@ impl Config {
         [
             ("logbook", logbook.into()),
             ("icons", icons.into()),
+            ("key_hints", self.key_hints.into()),
             ("date_format", date_format.into()),
             ("theme", self.theme.as_deref().unwrap_or("omarchy").into()),
             ("holidays", self.holidays.as_deref().unwrap_or("none").into()),
@@ -320,6 +328,7 @@ mod tests {
         let config = Config {
             logbook: LogbookMode::Manual,
             icons: Icons::Ascii,
+            key_hints: false,
             date_order: crate::domain::parse::DateOrder::DayMonthYear,
             theme: Some("rose-pine".into()),
             holidays: Some("IT".into()),
@@ -334,6 +343,16 @@ mod tests {
         let path = dir.path().join("omagtd/config.toml");
         config.save(&path).unwrap();
         assert_eq!(Config::load_from(&path), (config, None));
+    }
+
+    #[test]
+    fn config_round_trips_key_hints() {
+        assert!(Config::default().key_hints, "on until turned off");
+        assert!(Config::default().to_toml().contains("key_hints = true"), "a new file shows it");
+        let off = Config::parse("key_hints = false").unwrap();
+        assert!(!off.key_hints);
+        assert_eq!(Config::parse(&off.to_toml()), Ok(off));
+        assert!(Config::parse("key_hints = \"no\"").unwrap_err().contains("true or false"));
     }
 
     fn day_first_with_ascii() -> &'static str {

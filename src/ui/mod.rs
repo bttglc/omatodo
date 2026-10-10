@@ -334,7 +334,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
                 Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),
                 Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
-                _ => ("", normal_keys(app)),
+                _ => ("", if app.config().key_hints { normal_keys(app) } else { "" }),
             };
             if !name.is_empty() {
                 spans.push(label(name));

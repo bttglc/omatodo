@@ -630,3 +630,24 @@ fn keys_list_shows_every_key() {
         }
     }
 }
+
+#[test]
+fn key_hints_can_be_turned_off() {
+    let mut app = project_world();
+    keys(&mut app, "1,");
+    assert!(render(&app, 121, 34).contains("Key hints at the bottom"), "a row in settings");
+    keys(&mut app, "jjjjl");
+    assert!(!app.config().key_hints, "l turns it off");
+    esc_key(&mut app);
+    assert_eq!(key_bar(&app).trim(), "", "nothing happening: an empty line");
+    keys(&mut app, "w");
+    assert!(key_bar(&app).contains("When ›"), "prompts still show: {}", key_bar(&app));
+    esc_key(&mut app);
+    keys(&mut app, "v");
+    assert!(key_bar(&app).contains("1 selected"), "marks still show: {}", key_bar(&app));
+    esc_key(&mut app);
+    keys(&mut app, "u");
+    assert!(key_bar(&app).contains("Undone: added"), "messages still show: {}", key_bar(&app));
+    keys(&mut app, "nTyping");
+    assert!(key_bar(&app).contains("Enter save"), "the keys of what you're typing stay: {}", key_bar(&app));
+}
