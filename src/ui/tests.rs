@@ -651,3 +651,13 @@ fn matched_letters_are_highlighted() {
     assert_ne!(buffer[(bank + 1, y as u16)].fg, ratatui::style::Color::Blue, "the a wasn't typed");
     assert_ne!(buffer[(at("Call"), y as u16)].fg, ratatui::style::Color::Blue, "an unmatched letter is not");
 }
+
+#[test]
+fn finder_rows_say_where_and_when() {
+    let mut app = project_world();
+    keys(&mut app, "1nDentist tomorrow 3pm\nnBuy tiles +Kitchen by fri\nTerrands\nF");
+    let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
+    for expected in ["Today  List", "Kitchen  Project · Home", "Home  Area", "#errands  Tag", "Dentist  Upcoming · Tomorrow at 15:00", "Buy tiles  Kitchen · due Fri, Oct 16"] {
+        assert!(screen.contains(expected), "missing {expected:?}:\n{screen}");
+    }
+}

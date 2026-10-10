@@ -1286,6 +1286,24 @@ fn undo_says_what_it_undid() {
     assert!(app.status().is_some_and(|s| s.starts_with("Undone: moved \"")), "a reorder is a move: {:?}", app.status());
 }
 
+#[test]
+fn finder_reaches_everything() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nPKitchen\n1nBuy milk\nTerrands\nnCall the bank about fees\n", now);
+    keys(&mut app, "Fupc\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Upcoming), "a list");
+    keys(&mut app, "Fkitch\n", now);
+    assert_eq!(app.place(), Place::Project(find_kind(&app, "Kitchen", Kind::Project).id), "a project");
+    keys(&mut app, "Fhome\n", now);
+    assert!(matches!(app.place(), Place::Area(_)), "an area");
+    keys(&mut app, "1Ferrnds\n", now);
+    assert_eq!(app.tag_filter(), Some(app.world().tags[0].id), "a tag filters the list");
+    keys(&mut app, "\x1b", now);
+    keys(&mut app, "Fbnkfee\n", now);
+    assert_eq!((app.place(), app.selected_task().map(|t| t.title.clone())), (Place::List(ListId::Inbox), Some("Call the bank about fees".to_string())), "a to-do, selected where it lives");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

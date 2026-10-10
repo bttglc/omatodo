@@ -1152,6 +1152,12 @@ impl App {
                         self.focus = Focus::List;
                         self.select_id = task;
                     }
+                    // A tag filters the list you're in, as `#` does.
+                    PickOutcome::Chosen(PickValue::Tag(tag)) => {
+                        self.tag_filter = tag;
+                        self.cursor = 0;
+                        self.focus = Focus::List;
+                    }
                     _ => {}
                 }
                 Ok(())
@@ -1688,8 +1694,11 @@ impl App {
             .map_or(Place::List(ListId::Anytime), Place::List)
     }
 
+    /// `F`: everything you can go to — the lists, to-dos and projects, areas, tags — each saying
+    /// where it lives and when.
     fn search_picker(&self) -> Picker {
-        let mut items = Vec::new();
+        let mut items: Vec<PickItem> =
+            ListId::ALL.iter().map(|&list| PickItem::new(self.place_title(Place::List(list)), "List", PickValue::Goto(Place::List(list), None))).collect();
         let mut tasks: Vec<&Task> = self
             .world
             .tasks
@@ -1706,7 +1715,9 @@ impl App {
                     None => "Project".to_string(),
                 }
             } else {
-                self.place_title(home)
+                let mut parts = vec![self.place_title(home)];
+                parts.extend(self.when_words(task, home));
+                parts.join(" · ")
             };
             if task.status != Status::Open {
                 hint.push_str(" · done");
@@ -1717,7 +1728,22 @@ impl App {
             items.push(item);
         }
         items.extend(self.world.areas.iter().map(|a| PickItem::new(a.title.clone(), "Area", PickValue::Goto(Place::Area(a.id), None))));
+        items.extend(self.world.tags.iter().map(|t| PickItem::new(format!("#{}", t.title), "Tag", PickValue::Tag(Some(t.id)))));
         Picker::new("Search", items)
+    }
+
+    /// When a to-do is set for, beyond what its list says: "Tomorrow at 15:00", "due Friday".
+    fn when_words(&self, task: &Task, home: Place) -> Option<String> {
+        let today = self.ctx.today;
+        let in_today = home == Place::List(ListId::Today);
+        let when = task.start_date.and_then(|day| match (day <= today && task.start == Start::Anytime, in_today) {
+            (true, true) => None,
+            (true, false) => Some(if task.evening { When::Evening } else { When::Today }),
+            (false, _) => Some(When::Date(day)),
+        });
+        let schedule = title::Schedule { when, time: when.and(task.reminder), deadline: task.deadline, repeat: None };
+        let words = crate::capture::describe(&schedule, today);
+        (!words.is_empty()).then_some(words)
     }
 
     fn move_picker(&self, task: &Task) -> Picker {
