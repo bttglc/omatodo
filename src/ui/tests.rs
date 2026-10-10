@@ -651,3 +651,13 @@ fn key_hints_can_be_turned_off() {
     keys(&mut app, "nTyping");
     assert!(key_bar(&app).contains("Enter save"), "the keys of what you're typing stay: {}", key_bar(&app));
 }
+
+#[test]
+fn finder_says_what_it_finds() {
+    let mut app = project_world();
+    keys(&mut app, "F");
+    assert!(render(&app, 121, 34).contains("╭ Find "), "{}", render(&app, 121, 34));
+    assert!(key_bar(&app).contains("FIND  type to find to-dos, projects, areas, lists, tags"), "{}", key_bar(&app));
+    keys(&mut app, "zzqx");
+    assert!(render(&app, 121, 34).contains("(the Trash isn't searched)"));
+}

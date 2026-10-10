@@ -1766,7 +1766,7 @@ impl App {
         }
         items.extend(self.world.areas.iter().map(|a| PickItem::new(a.title.clone(), "Area", PickValue::Goto(Place::Area(a.id), None))));
         items.extend(self.world.tags.iter().map(|t| PickItem::new(format!("#{}", t.title), "Tag", PickValue::Tag(Some(t.id)))));
-        Picker::new("Search", items)
+        Picker::new("Find", items)
     }
 
     /// When a to-do is set for, beyond what its list says: "Tomorrow at 15:00", "due Friday".

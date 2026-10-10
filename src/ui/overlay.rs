@@ -164,7 +164,7 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     // An empty list says why instead of staying blank.
     let typed = picker.query.text().trim();
     if matches.is_empty() && !typed.is_empty() {
-        let trash = if picker.title == "Search" { " (the Trash isn't searched)" } else { "" };
+        let trash = if picker.title == "Find" { " (the Trash isn't searched)" } else { "" };
         let note = text::fit(&format!(" Nothing matches \"{typed}\"{trash}"), inner.width as usize);
         frame.render_widget(Paragraph::new(Line::styled(note, Style::new().fg(theme.dim))), Rect::new(inner.x, inner.y + 1, inner.width, 1));
     }

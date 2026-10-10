@@ -332,7 +332,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::Links(..) => ("LINKS", "type to filter · ↑↓ choose · Enter open · Esc cancel"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
-                Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),
+                Mode::Search(..) => ("FIND", "type to find to-dos, projects, areas, lists, tags · ↑↓ choose · Enter go · Esc cancel"),
                 Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
                 _ => ("", if app.config().key_hints { normal_keys(app) } else { "" }),
             };

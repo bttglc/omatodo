@@ -88,15 +88,20 @@ until they're logged (at midnight by default).
 | `P` `A` `H` | new project / area / heading |
 | `J` `K` | reorder |
 | `d` / `r` / `E` | trash / restore / empty Trash |
-| `/` `F` `Esc` | filter this list / search everything / clear |
+| `/` `F` `Esc` | filter this list / find anything: to-dos, projects, areas, lists, tags / clear |
 | `u` / `Ctrl-r` | undo / redo |
 | `L` | log completed now |
 | `,` | settings |
-| `?` `q` | help (`j`/`k` scroll, `Esc` closes), quit |
+| `?` `q` | every key, the ones for here first (type to find one, `Enter` does it) / quit |
 
 omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual). The bottom
-line always shows the keys that matter where you are, and the prompts show what you can type and what
-is set now. Updated omagtd while a window was open? That window says so: quit it and reopen.
+line shows the keys that matter where you are (Settings › Key hints turns it off), and the prompts show
+what you can type and what is set now. Forgot a key? `?` lists them all, the ones that work here first;
+type a few letters (`dead`) and `Enter` does it.
+
+Every list you pick from (`F`, `m`, `#`, `?`…) matches the letters you type in order, even apart:
+`bnkfee` finds "Call the bank about fees", `jose` finds "José"; case and accents don't matter. Best
+matches come first and the matched letters light up. Updated omagtd while a window was open? That window says so: quit it and reopen.
 Pasted text never runs as keys: it goes into whatever you are typing, and pasted in a list it adds one
 to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste).
 
@@ -155,6 +160,7 @@ keeps your comments, blank lines and order (a file it can't read is kept as `con
 ```toml
 logbook = "daily"            # immediately | daily | manual
 icons = "nerd"               # nerd (Omarchy's default font) | ascii
+key_hints = true             # the keys for where you are, on the bottom line
 date_format = "YYYY-MM-DD"   # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
 theme = "omarchy"            # follow Omarchy, or an installed Omarchy theme's name
 holidays = "none"            # a country code (IT, FR, US…) to show its public holidays

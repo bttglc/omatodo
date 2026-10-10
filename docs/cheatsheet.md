@@ -1,6 +1,6 @@
 # omagtd cheatsheet
 
-Every key in omagtd. Inside the app, `?` shows the short version.
+Every key in omagtd. Inside the app, `?` lists them, the ones that work where you are first.
 
 ## From anywhere on Omarchy
 
@@ -106,7 +106,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `#` | Show only one tag |
 | `/` | Filter this list by text |
 | `Esc` | Clear the filter |
-| `F` | Search everything, titles and notes, and jump there |
+| `F` | Find anything: to-dos, projects, areas, lists, tags (letters in order, even apart), and go there |
 
 ## In the sidebar
 
@@ -151,14 +151,14 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `j` / `k` | Next / previous item |
 | `Esc` / `q` | Close |
 
-## Pickers: move, search, tag
+## Pickers: find, move, tag, keys
 
 | Keys | Does |
 |---|---|
-| `type` | Narrow the list (every word must match) |
+| `type` | Narrow the list: letters in order, even apart (bnkfee finds "bank about fees"); case and accents don't matter |
 | `↑` / `↓` | Choose |
 | `Ctrl+p` / `Ctrl+n` | Choose, without leaving the keyboard row |
-| `Enter` | Go / move / filter |
+| `Enter` | Go / move / filter / do it |
 | `Esc` | Close |
 
 ## Questions and help
@@ -166,8 +166,8 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | Keys | Does |
 |---|---|
 | `y` / `Enter` | Yes, when omagtd asks (any other key is no) |
-| `,` | Settings: theme, date format, holidays, notifications… |
-| `?` | Key help inside omagtd (j/k scroll, Esc closes) |
+| `,` | Settings: theme, date format, key hints, holidays, notifications… |
+| `?` | Every key, the ones for here first: type to find one, Enter does it, Esc closes |
 | `q` / `Ctrl+c` | Quit |
 
 ## Public holidays (asked at start)
