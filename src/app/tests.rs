@@ -753,6 +753,20 @@ fn repeating_todos_appear_once_in_their_project_and_area() {
     assert_eq!(task_titles(&app), ["Feed cat"]);
 }
 
+#[test]
+fn esc_asks_before_discarding_edited_notes() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nCall bank\nNask about fees\x1b", now);
+    assert!(matches!(app.mode(), Mode::EditNotes(..)), "the first Esc only warns");
+    assert!(app.status().is_some_and(|s| s.contains("Esc again")), "{:?}", app.status());
+    keys(&mut app, "\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(find(&app, "Call bank").notes, "");
+    keys(&mut app, "N\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal), "nothing typed, nothing to lose: Esc closes at once");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

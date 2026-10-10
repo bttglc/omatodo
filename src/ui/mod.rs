@@ -14,8 +14,7 @@ use ratatui::Frame;
 
 use crate::app::{App, ClickTarget, Mode};
 use crate::domain::sidebar::Place;
-use crate::domain::parse::parse_when;
-use crate::domain::when::When;
+use crate::domain::parse::{parse_when, parse_when_time};
 use crate::theme::Theme;
 
 const SIDEBAR_WIDTH: u16 = 24;
@@ -108,17 +107,6 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
     }
 }
 
-fn describe(when: When) -> String {
-    match when {
-        When::Today => "Today".to_string(),
-        When::Evening => "This Evening".to_string(),
-        When::Date(d) => d.format("%a, %b %-d").to_string(),
-        When::Anytime => "Anytime".to_string(),
-        When::Someday => "Someday".to_string(),
-        When::Inbox => "Inbox".to_string(),
-    }
-}
-
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
     let theme = app.theme();
     let label = |text: &'static str| Span::styled(text, Style::new().fg(theme.accent).add_modifier(Modifier::BOLD));
@@ -135,8 +123,17 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             cursor = Some(1 + text::width(name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
             if !editor.text().trim().is_empty() {
-                match parse_when(editor.text(), app.ctx().today) {
-                    Ok(when) => spans.push(Span::styled(format!("   → {}", describe(when)), Style::new().fg(theme.green))),
+                // Same parser as Enter: the When prompt takes a reminder time, a deadline doesn't.
+                let parsed = if matches!(app.mode(), Mode::When(..)) {
+                    parse_when_time(editor.text(), app.ctx().today)
+                } else {
+                    parse_when(editor.text(), app.ctx().today).map(|when| (when, None))
+                };
+                match parsed {
+                    Ok(scheduled) => spans.push(Span::styled(
+                        format!("   → {}", crate::capture::describe(Some(scheduled))),
+                        Style::new().fg(theme.green),
+                    )),
                     Err(_) => spans.push(Span::styled("   ?", Style::new().fg(theme.dim))),
                 }
             }
@@ -171,7 +168,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
         mode => {
             let (name, hint) = match mode {
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
-                Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc cancel"),
+                Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Help => ("HELP", "any key closes"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),

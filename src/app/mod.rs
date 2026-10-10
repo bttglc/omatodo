@@ -541,6 +541,9 @@ impl App {
             },
             Mode::EditNotes(mut area, id) => match area.handle(key) {
                 EditOutcome::Continue => {
+                    if area.discard_armed() {
+                        self.status = Some("Esc again discards your changes · Ctrl-S saves".to_string());
+                    }
                     self.mode = Mode::EditNotes(area, id);
                     Ok(())
                 }

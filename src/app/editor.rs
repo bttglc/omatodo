@@ -134,19 +134,27 @@ impl LineEditor {
     }
 }
 
-/// Multi-line editor for notes: Enter inserts a newline, Ctrl-S saves, Esc cancels.
+/// Multi-line editor for notes: Enter inserts a newline, Ctrl-S saves, Esc cancels. With unsaved
+/// changes the first Esc only arms the cancel, so a stray Esc can't throw a long note away.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextArea {
     buffer: Buffer,
+    original: String,
+    discard_armed: bool,
 }
 
 impl TextArea {
     pub fn new(initial: &str) -> TextArea {
-        TextArea { buffer: Buffer::new(initial) }
+        TextArea { buffer: Buffer::new(initial), original: initial.to_string(), discard_armed: false }
     }
 
     pub fn text(&self) -> &str {
         &self.buffer.text
+    }
+
+    /// True right after an Esc that would discard changes; the next Esc does.
+    pub fn discard_armed(&self) -> bool {
+        self.discard_armed
     }
 
     fn line_lengths(&self) -> Vec<usize> {
@@ -176,9 +184,11 @@ impl TextArea {
     pub fn handle(&mut self, key: KeyEvent) -> EditOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let (row, col) = self.cursor_row_col();
+        let armed = std::mem::take(&mut self.discard_armed);
         match key.code {
             KeyCode::Char('s') if ctrl => return EditOutcome::Submit(self.buffer.text.clone()),
-            KeyCode::Esc => return EditOutcome::Cancel,
+            KeyCode::Esc if armed || self.buffer.text == self.original => return EditOutcome::Cancel,
+            KeyCode::Esc => self.discard_armed = true,
             KeyCode::Enter => self.buffer.insert("\n"),
             KeyCode::Up if row > 0 => self.move_to(row - 1, col),
             KeyCode::Down => self.move_to(row + 1, col),
@@ -274,6 +284,9 @@ mod tests {
         area.handle(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(area.cursor_row_col(), (1, 1));
         assert_eq!(area.handle(ctrl('s')), EditOutcome::Submit("ab\nc".to_string()));
-        assert_eq!(area.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), EditOutcome::Cancel);
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(area.handle(esc), EditOutcome::Continue, "changed text: the first Esc arms");
+        assert!(area.discard_armed());
+        assert_eq!(area.handle(esc), EditOutcome::Cancel);
     }
 }

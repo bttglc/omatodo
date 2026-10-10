@@ -97,6 +97,14 @@ fn when_prompt_previews_parsed_date() {
 }
 
 #[test]
+fn when_prompt_previews_a_reminder_time() {
+    let mut app = seeded();
+    keys(&mut app, "wfri 9am");
+    let screen = render(&app, 80, 20);
+    assert!(screen.contains("Fri, Oct 16 at 09:00"), "Enter accepts this, so the preview must too:\n{screen}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();
