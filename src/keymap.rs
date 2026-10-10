@@ -45,6 +45,7 @@ pub enum Action {
     TagFilter,
     Checklist,
     Repeat,
+    Search,
 }
 
 pub fn action_for(key: KeyEvent) -> Option<Action> {
@@ -100,6 +101,7 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             '#' => Action::TagFilter,
             'c' => Action::Checklist,
             'R' => Action::Repeat,
+            'F' => Action::Search,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,

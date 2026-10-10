@@ -683,3 +683,23 @@ fn new_title_with_date_schedules_it() {
     keys(&mut app, "nCall Tom\n", now);
     assert_eq!(task_titles(&app), ["Call Tom"], "no date in that title");
 }
+
+#[test]
+fn search_finds_across_lists_and_jumps() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\n", now);
+    keys(&mut app, "PKitchen\nnPaint walls\nNuse blue", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    keys(&mut app, "2F", now);
+    assert!(matches!(app.mode(), Mode::Search(_)));
+    keys(&mut app, "blue\n", now);
+    assert_eq!(app.place(), Place::Project(kitchen), "found through its notes");
+    assert_eq!(app.selected_task().unwrap().title, "Paint walls");
+    keys(&mut app, "Fmilk\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
+    assert_eq!(app.selected_task().unwrap().title, "Buy milk");
+    key(&mut app, KeyCode::Backspace, now);
+    assert_eq!(app.place(), Place::Project(kitchen), "search jumps are remembered for Backspace");
+}

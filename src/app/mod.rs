@@ -85,6 +85,7 @@ pub enum Mode {
     Prompt(PromptKind, LineEditor),
     Move(Picker, i64),
     TagPick(Picker),
+    Search(Picker),
     Checklist(ChecklistState),
     Confirm(ConfirmKind),
     Help,
@@ -587,6 +588,18 @@ impl App {
                 Ok(())
             }
             Mode::Checklist(state) => self.on_checklist_key(state, key),
+            Mode::Search(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Search(picker),
+                    PickOutcome::Chosen(PickValue::Goto(place, task)) => {
+                        self.show_place(place, true);
+                        self.focus = Focus::List;
+                        self.select_id = task;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
             Mode::Move(mut picker, id) => match picker.handle(key) {
                 PickOutcome::Continue => {
                     self.mode = Mode::Move(picker, id);
@@ -673,12 +686,8 @@ impl App {
                 self.tag_filter = None;
             }
             Action::TagFilter => {
-                let mut items = vec![PickItem { label: "All to-dos".to_string(), hint: String::new(), value: PickValue::Tag(None) }];
-                items.extend(self.world.tags.iter().map(|t| PickItem {
-                    label: format!("#{}", t.title),
-                    hint: String::new(),
-                    value: PickValue::Tag(Some(t.id)),
-                }));
+                let mut items = vec![PickItem::new("All to-dos", "", PickValue::Tag(None))];
+                items.extend(self.world.tags.iter().map(|t| PickItem::new(format!("#{}", t.title), "", PickValue::Tag(Some(t.id)))));
                 self.mode = Mode::TagPick(Picker::new("Filter by tag", items));
             }
             Action::Open => self.open_selected(now)?,
@@ -699,6 +708,7 @@ impl App {
                 self.mode = Mode::Prompt(PromptKind::NewProject { area }, LineEditor::new(""));
             }
             Action::NewArea => self.mode = Mode::Prompt(PromptKind::NewArea, LineEditor::new("")),
+            Action::Search => self.mode = Mode::Search(self.search_picker()),
             Action::NewHeading => match self.place {
                 Place::Project(project) => {
                     self.mode = Mode::Prompt(PromptKind::NewHeading { project }, LineEditor::new(""));
@@ -997,13 +1007,52 @@ impl App {
         self.world.tasks.iter().filter(|t| sibling(t)).map(|t| t.index).max().map_or(0, |m| m + INDEX_STEP)
     }
 
+    /// Where a task lives: its project, its area, or the first list that shows it.
+    fn home_of(&self, task: &Task) -> Place {
+        if task.kind == Kind::Project {
+            return Place::Project(task.id);
+        }
+        if let Some(project) = self.world.project_of(task) {
+            return Place::Project(project.id);
+        }
+        if let Some(area) = task.area {
+            return Place::Area(area);
+        }
+        [ListId::Today, ListId::Inbox, ListId::Upcoming, ListId::Anytime, ListId::Someday, ListId::Logbook]
+            .into_iter()
+            .find(|l| crate::domain::rules::in_list(task, *l, &self.world, &self.ctx))
+            .map_or(Place::List(ListId::Anytime), Place::List)
+    }
+
+    fn search_picker(&self) -> Picker {
+        let mut items = Vec::new();
+        let mut tasks: Vec<&Task> = self
+            .world
+            .tasks
+            .iter()
+            .filter(|t| t.kind != Kind::Heading && !t.is_template() && !t.trashed)
+            .collect();
+        // Open items first, then most recently touched.
+        tasks.sort_by_key(|t| (t.status != Status::Open, std::cmp::Reverse(t.modified), t.id));
+        for task in tasks {
+            let home = self.home_of(task);
+            let mut hint = self.place_title(home);
+            if task.status != Status::Open {
+                hint.push_str(" · done");
+            }
+            let select = (task.kind != Kind::Project).then_some(task.id);
+            let mut item = PickItem::new(task.title.clone(), hint, PickValue::Goto(home, select));
+            item.search = task.notes.clone();
+            items.push(item);
+        }
+        items.extend(self.world.areas.iter().map(|a| PickItem::new(a.title.clone(), "Area", PickValue::Goto(Place::Area(a.id), None))));
+        Picker::new("Search", items)
+    }
+
     fn move_picker(&self, task: &Task) -> Picker {
         let mut items = Vec::new();
-        let item = |label: String, hint: &str, destination: Destination| PickItem {
-            label,
-            hint: hint.to_string(),
-            value: PickValue::Destination(destination),
-        };
+        let item =
+            |label: String, hint: &str, destination: Destination| PickItem::new(label, hint, PickValue::Destination(destination));
         let mut areas: Vec<_> = self.world.areas.iter().collect();
         areas.sort_by_key(|a| (a.index, a.id));
         if task.kind == Kind::Project {

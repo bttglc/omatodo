@@ -21,7 +21,15 @@ pub struct PickItem {
     pub label: String,
     /// Dim context shown after the label (e.g. "Area", the project of a heading).
     pub hint: String,
+    /// Extra text that matches but is not shown (e.g. notes).
+    pub search: String,
     pub value: PickValue,
+}
+
+impl PickItem {
+    pub fn new(label: impl Into<String>, hint: impl Into<String>, value: PickValue) -> PickItem {
+        PickItem { label: label.into(), hint: hint.into(), search: String::new(), value }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +59,7 @@ impl Picker {
         self.items
             .iter()
             .filter(|item| {
-                let haystack = format!("{} {}", item.label, item.hint).to_lowercase();
+                let haystack = format!("{} {} {}", item.label, item.hint, item.search).to_lowercase();
                 words.iter().all(|w| haystack.contains(w))
             })
             .collect()
@@ -85,7 +93,7 @@ mod tests {
     use super::*;
 
     fn item(label: &str, hint: &str, area: i64) -> PickItem {
-        PickItem { label: label.into(), hint: hint.into(), value: PickValue::Destination(Destination::Area(area)) }
+        PickItem::new(label, hint, PickValue::Destination(Destination::Area(area)))
     }
 
     fn press(p: &mut Picker, code: KeyCode) -> PickOutcome {

@@ -22,6 +22,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("1 … 7", "Inbox … Trash"),
         ("/  Esc", "Filter / clear filter"),
         ("#", "Filter by tag"),
+        ("F", "Search everything"),
     ]),
     ("When", &[
         ("t", "Today"),

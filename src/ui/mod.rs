@@ -100,7 +100,9 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
             let title = app.tasks().iter().find(|t| t.id == *id).map_or("", |t| t.title.as_str());
             overlay::notes(frame, main, app.theme(), title, editor);
         }
-        Mode::Move(picker, _) | Mode::TagPick(picker) => overlay::picker(frame, main, app.theme(), picker),
+        Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) => {
+            overlay::picker(frame, main, app.theme(), picker)
+        }
         Mode::Checklist(state) => overlay::checklist(frame, main, app, state),
         _ => {}
     }
@@ -174,6 +176,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::Help => ("HELP", "any key closes"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
+                Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),
                 Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
                 _ => ("", "n new · x done · t today · e evening · w when · ? help"),
             };
