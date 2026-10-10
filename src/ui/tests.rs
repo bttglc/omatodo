@@ -115,6 +115,18 @@ fn notes_editor_wraps_long_lines() {
 }
 
 #[test]
+fn quick_entry_keeps_the_cursor_end_in_view() {
+    let mut quick = crate::capture::Quick::default();
+    for c in "Write the quarterly report for the board and send it to everyone tomorrow".chars() {
+        quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let mut terminal = Terminal::new(TestBackend::new(40, 3)).unwrap();
+    terminal.draw(|frame| draw_quick(frame, &quick, &Theme::ansi(), now().date_naive())).unwrap();
+    let input: String = (0..40).map(|x| terminal.backend().buffer()[(x, 1)].symbol().to_string()).collect();
+    assert!(input.contains("everyone tomorrow"), "{input:?}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();

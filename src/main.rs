@@ -171,10 +171,6 @@ fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Res
 /// The floating quick-entry window: one line, live preview, Enter saves and closes.
 fn quick(db: Option<PathBuf>) -> Result<()> {
     use omagtd::capture::{Quick, QuickOutcome};
-    use ratatui::layout::Rect;
-    use ratatui::style::{Modifier, Style};
-    use ratatui::text::{Line, Span};
-    use ratatui::widgets::Paragraph;
 
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
@@ -185,33 +181,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let result = (|| -> Result<()> {
         loop {
             let today = clock.now().date_naive();
-            terminal.draw(|frame| {
-                let area = frame.area();
-                if area.height < 3 || area.width < 10 {
-                    return;
-                }
-                let title = Line::from(Span::styled(
-                    " New to-do",
-                    Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
-                ));
-                frame.render_widget(Paragraph::new(title), Rect::new(area.x, area.y, area.width, 1));
-                let input = Line::from(vec![
-                    Span::styled(" › ", Style::new().fg(theme.accent)),
-                    Span::styled(quick.editor.text().to_string(), Style::new().fg(theme.bright)),
-                ]);
-                frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
-                let cursor = 3 + unicode_width::UnicodeWidthStr::width(quick.editor.before_cursor()) as u16;
-                frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
-                let preview = if quick.editor.text().trim().is_empty() {
-                    "   Enter saves to the Inbox · end with a date to schedule (tomorrow, fri 9am) · Esc closes".to_string()
-                } else {
-                    format!("   {}", quick.preview(today))
-                };
-                frame.render_widget(
-                    Paragraph::new(Line::styled(preview, Style::new().fg(theme.dim))),
-                    Rect::new(area.x, area.y + 2, area.width, 1),
-                );
-            })?;
+            terminal.draw(|frame| ui::draw_quick(frame, &quick, &theme, today))?;
             if let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
             {

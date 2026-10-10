@@ -107,6 +107,36 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
     }
 }
 
+/// The quick-entry window: a title line, the input, and where the to-do will go.
+pub fn draw_quick(frame: &mut Frame, quick: &crate::capture::Quick, theme: &Theme, today: crate::domain::day::Day) {
+    let area = frame.area();
+    if area.height < 3 || area.width < 10 {
+        return;
+    }
+    let title = Line::from(Span::styled(" New to-do", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
+    frame.render_widget(Paragraph::new(title), Rect::new(area.x, area.y, area.width, 1));
+    // Scroll sideways so the text before the cursor stays in view.
+    let room = (area.width as usize).saturating_sub(4);
+    let before = text::tail(quick.editor.before_cursor(), room);
+    let shown_from = quick.editor.before_cursor().len() - before.len();
+    let input = Line::from(vec![
+        Span::styled(" › ", Style::new().fg(theme.accent)),
+        Span::styled(quick.editor.text()[shown_from..].to_string(), Style::new().fg(theme.bright)),
+    ]);
+    frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
+    let cursor = 3 + text::width(before) as u16;
+    frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
+    let preview = if quick.editor.text().trim().is_empty() {
+        "   Enter saves to the Inbox · end with a date to schedule (tomorrow, fri 9am) · Esc closes".to_string()
+    } else {
+        format!("   {}", quick.preview(today))
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled(preview, Style::new().fg(theme.dim))),
+        Rect::new(area.x, area.y + 2, area.width, 1),
+    );
+}
+
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
     let theme = app.theme();
     let label = |text: &'static str| Span::styled(text, Style::new().fg(theme.accent).add_modifier(Modifier::BOLD));
