@@ -97,7 +97,8 @@ pub enum Mode {
     Search(Picker),
     Checklist(ChecklistState),
     Confirm(ConfirmKind),
-    Help,
+    /// `?`: every key, the ones that apply here first; Enter runs one.
+    Keys(Picker),
     /// The settings popup, with the cursor on this row.
     Settings(usize),
     /// "Show public holidays?" at start.
@@ -187,9 +188,7 @@ pub struct App {
     discard_armed: bool,
     /// omagtd was installed again while this one runs.
     updated: bool,
-    /// How far the help is scrolled, and how far it can go (set by the screen that draws it).
-    help_scroll: usize,
-    help_max: std::cell::Cell<usize>,
+
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -240,8 +239,7 @@ impl App {
             pending_paste: None,
             discard_armed: false,
             updated: false,
-            help_scroll: 0,
-            help_max: std::cell::Cell::new(0),
+
             marked: Vec::new(),
             config_path: None,
             jobs: None,
@@ -703,16 +701,6 @@ impl App {
         self.updated
     }
 
-    /// How far the help is scrolled.
-    pub fn help_scroll(&self) -> usize {
-        self.help_scroll
-    }
-
-    /// Where the screen tells how far the help can scroll at its current size.
-    pub fn help_max(&self) -> &std::cell::Cell<usize> {
-        &self.help_max
-    }
-
     /// Whether the new to-do's line is waiting for the answer to "Create …?".
     pub fn asking(&self) -> bool {
         self.asking
@@ -917,22 +905,19 @@ impl App {
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         match mode {
             Mode::Normal => self.on_normal_key(key, now),
-            Mode::Help => {
-                let max = self.help_max.get();
-                let page = 10;
-                self.help_scroll = match key.code {
-                    // These close it (the mode is already back to Normal).
-                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?' | 'q') => return Ok(()),
-                    KeyCode::Char('j') | KeyCode::Down => (self.help_scroll + 1).min(max),
-                    KeyCode::Char('k') | KeyCode::Up => self.help_scroll.saturating_sub(1),
-                    KeyCode::Char('g') | KeyCode::Home => 0,
-                    KeyCode::Char('G') | KeyCode::End => max,
-                    KeyCode::PageDown | KeyCode::Char(' ') => (self.help_scroll + page).min(max),
-                    KeyCode::PageUp => self.help_scroll.saturating_sub(page),
-                    _ => self.help_scroll,
-                };
-                self.mode = Mode::Help;
-                Ok(())
+            Mode::Keys(mut picker) => {
+                // `?` closes it again; everything else goes to the list.
+                if key.code == KeyCode::Char('?') {
+                    return Ok(());
+                }
+                match picker.handle(key) {
+                    PickOutcome::Chosen(PickValue::Action(Some(action))) => self.perform(action, now),
+                    PickOutcome::Cancel => Ok(()),
+                    _ => {
+                        self.mode = Mode::Keys(picker);
+                        Ok(())
+                    }
+                }
             }
             Mode::Settings(cursor) => self.on_settings_key(cursor, key),
             Mode::HolidayPrompt => {
@@ -1283,12 +1268,67 @@ impl App {
                     editor.paste(text);
                 }
             }
-            Mode::Normal | Mode::Confirm(_) | Mode::Help | Mode::Settings(_) | Mode::HolidayPrompt => {}
+            Mode::Keys(picker) => {
+                picker.query.paste(text);
+                picker.selected = 0;
+            }
+            Mode::Normal | Mode::Confirm(_) | Mode::Settings(_) | Mode::HolidayPrompt => {}
         }
     }
 
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
-        let Some(action) = action_for(key) else { return Ok(()) };
+        match action_for(key) {
+            Some(action) => self.perform(action, now),
+            None => Ok(()),
+        }
+    }
+
+    /// The keys list: every key, the ones that apply here first and the others dim.
+    fn keys_picker(&self) -> Picker {
+        let mut rows: Vec<PickItem> = crate::keymap::KEYS
+            .iter()
+            .map(|row| {
+                let mut item = PickItem::new(format!("{:<12}{}", row.keys, row.what), "", PickValue::Action(row.action));
+                item.muted = row.action.is_some_and(|action| !self.applies(action));
+                item
+            })
+            .collect();
+        rows.sort_by_key(|item| item.muted);
+        Picker::new("Keys", rows)
+    }
+
+    /// Whether an action does something where you are (the keys list dims the others).
+    fn applies(&self, action: Action) -> bool {
+        let selected = self.selected_task();
+        let (in_logbook, in_trash) = (self.place == Place::List(ListId::Logbook), self.place == Place::List(ListId::Trash));
+        match action {
+            Action::Complete
+            | Action::Cancel
+            | Action::When(_)
+            | Action::WhenPrompt
+            | Action::Deadline
+            | Action::Repeat
+            | Action::EditTags
+            | Action::EditTitle
+            | Action::EditNotes
+            | Action::Checklist
+            | Action::Move
+            | Action::Mark
+            | Action::ExtendDown
+            | Action::ExtendUp
+            | Action::Trash => selected.is_some() && !in_trash,
+            Action::MoveUp | Action::MoveDown => selected.is_some() && !in_trash && !in_logbook,
+            Action::OpenLinks => selected.is_some_and(|t| !crate::links::find(&t.notes).is_empty()),
+            Action::Restore => selected.is_some() && in_trash,
+            Action::EmptyTrash => in_trash,
+            Action::NewBelow | Action::NewAbove => !in_trash && !in_logbook,
+            Action::NewHeading => matches!(self.place, Place::Project(_)),
+            _ => true,
+        }
+    }
+
+    /// Runs a normal-mode action, from its key or from the keys list.
+    fn perform(&mut self, action: Action, now: DateTime<Local>) -> Result<()> {
         let ts = now.timestamp();
         if self.focus == Focus::Sidebar
             && let Some(done) = self.on_sidebar_action(action, now)?
@@ -1297,10 +1337,7 @@ impl App {
         }
         match action {
             Action::Quit => self.quit = true,
-            Action::Help => {
-                self.help_scroll = 0;
-                self.mode = Mode::Help;
-            }
+            Action::Help => self.mode = Mode::Keys(self.keys_picker()),
             Action::FocusSidebar => self.focus = Focus::Sidebar,
             Action::FocusList => self.focus = Focus::List,
             Action::ToggleFocus => {

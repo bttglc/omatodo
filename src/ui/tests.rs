@@ -78,28 +78,6 @@ fn renders_tiny_terminal() {
 }
 
 #[test]
-fn help_overlay_lists_keys() {
-    let mut app = seeded();
-    keys(&mut app, "?");
-    let screen = render(&app, 120, 40);
-    for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash", "Settings", "Mark", "+name %name", "Open links"] {
-        assert!(screen.contains(expected), "missing {expected:?} in\n{screen}");
-    }
-    assert!(!screen.contains("Mouse"), "keyboard only:\n{screen}");
-}
-
-#[test]
-fn help_fits_the_floating_window() {
-    let mut app = seeded();
-    keys(&mut app, "?");
-    // omagtd's floating window on Omarchy, as measured: 121×34.
-    let screen = render(&app, 121, 34);
-    for expected in ["Search everything", "This help / quit", "Clear the marks", "Complete +name"] {
-        assert!(screen.contains(expected), "cut off: {expected:?}\n{screen}");
-    }
-}
-
-#[test]
 fn when_prompt_previews_parsed_date() {
     let mut app = seeded();
     keys(&mut app, "wfri");
@@ -462,37 +440,6 @@ fn overlays_never_cover_the_sidebar() {
 }
 
 #[test]
-fn help_scrolls_to_every_entry() {
-    let mut app = seeded();
-    keys(&mut app, "?");
-    let mut seen = String::new();
-    let mut last = Vec::new();
-    for _ in 0..80 {
-        let rows = screen_text(&render_buffer(&app, 80, 24));
-        seen.push_str(&rows.join("\n"));
-        last = rows;
-        keys(&mut app, "j");
-    }
-    for (_, entries) in crate::ui::overlay::HELP {
-        for (key, what) in *entries {
-            let words: Vec<&str> = what.split_whitespace().collect();
-            assert!(seen.contains(key.trim()), "{key} never shown");
-            assert!(words.iter().all(|w| seen.contains(w)), "{what:?} never shown whole");
-        }
-    }
-    keys(&mut app, "k");
-    assert_ne!(screen_text(&render_buffer(&app, 80, 24)), last, "one k moves back at once from the end");
-    keys(&mut app, "x");
-    assert!(matches!(app.mode(), Mode::Help), "only Esc, ? or q close help");
-    keys(&mut app, "q");
-    assert!(!matches!(app.mode(), Mode::Help));
-    let mut wide = seeded();
-    keys(&mut wide, "?");
-    let rows = screen_text(&render_buffer(&wide, 121, 34));
-    assert!(!rows.iter().any(|r| r.contains("more")), "the real window shows it all at once:\n{}", rows.join("\n"));
-}
-
-#[test]
 fn new_row_line_wraps() {
     let mut app = seeded();
     keys(&mut app, "1n");
@@ -659,5 +606,27 @@ fn finder_rows_say_where_and_when() {
     let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
     for expected in ["Today  List", "Kitchen  Project · Home", "Home  Area", "#errands  Tag", "Dentist  Upcoming · Tomorrow at 15:00", "Buy tiles  Kitchen · due Fri, Oct 16"] {
         assert!(screen.contains(expected), "missing {expected:?}:\n{screen}");
+    }
+}
+
+#[test]
+fn keys_list_shows_every_key() {
+    let down = |app: &mut App| app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)), now());
+    for (w, h) in [(121u16, 34u16), (80, 24)] {
+        let mut app = seeded();
+        keys(&mut app, "?");
+        let mut seen = String::new();
+        for _ in 0..crate::keymap::KEYS.len() + 2 {
+            seen.push_str(&screen_text(&render_buffer(&app, w, h)).join("\n"));
+            down(&mut app);
+        }
+        assert!(seen.contains("Keys") && !seen.contains("Mouse"), "{w}x{h}");
+        for row in crate::keymap::KEYS {
+            let first_word = row.what.split_whitespace().next().unwrap();
+            assert!(seen.contains(first_word), "{w}x{h}: {:?} never shown", row.what);
+            if w == 121 {
+                assert!(seen.contains(row.what), "121x34: {:?} shown whole", row.what);
+            }
+        }
     }
 }

@@ -61,7 +61,7 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
         main
     };
     match app.mode() {
-        Mode::Help => overlay::help(frame, pane, app.theme(), app.help_scroll(), app.help_max()),
+        Mode::Keys(picker) => overlay::picker(frame, pane, app.theme(), picker),
         Mode::EditNotes(editor, id) => {
             let title = app.tasks().iter().find(|t| t.id == *id).map_or("", |t| t.title.as_str());
             overlay::notes(frame, pane, app.theme(), title, editor);
@@ -325,7 +325,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
-                Mode::Help => ("HELP", "j/k scroll · Esc closes"),
+                Mode::Keys(..) => ("KEYS", "type to find · ↑↓ choose · Enter do it · Esc close"),
                 Mode::Settings(_) => ("SETTINGS", "j/k move · h/l change · Esc close · changes are saved at once"),
                 Mode::HolidayPrompt => ("HOLIDAYS", "Enter pick a country · n not now · d don't ask again"),
                 Mode::Countries(..) => ("HOLIDAYS", "type to filter · ↑↓ choose · Enter pick · Esc cancel"),

@@ -19,6 +19,8 @@ pub enum PickValue {
     Country(Option<usize>),
     /// A link to open: an index into the links offered.
     Link(usize),
+    /// A key's action, from the keys list (`None`: a reference row).
+    Action(Option<crate::keymap::Action>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

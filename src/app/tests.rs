@@ -265,9 +265,10 @@ fn sidebar_navigation_switches_lists() {
     keys(&mut app, "l", now);
     assert_eq!(app.focus(), Focus::List);
     keys(&mut app, "?", now);
-    assert!(matches!(app.mode(), Mode::Help));
+    assert!(matches!(app.mode(), Mode::Keys(_)));
     keys(&mut app, "q", now);
-    assert!(!app.should_quit(), "q closes help first");
+    assert!(!app.should_quit() && matches!(app.mode(), Mode::Keys(_)), "q types into the keys list's search");
+    keys(&mut app, "\x1b", now);
     keys(&mut app, "q", now);
     assert!(app.should_quit());
 }
@@ -1302,6 +1303,60 @@ fn finder_reaches_everything() {
     keys(&mut app, "\x1b", now);
     keys(&mut app, "Fbnkfee\n", now);
     assert_eq!((app.place(), app.selected_task().map(|t| t.title.clone())), (Place::List(ListId::Inbox), Some("Call the bank about fees".to_string())), "a to-do, selected where it lives");
+}
+
+fn key_rows(app: &App) -> Vec<(String, bool)> {
+    match app.mode() {
+        Mode::Keys(picker) => picker.matches().iter().map(|m| (m.item.label.clone(), m.item.muted)).collect(),
+        other => panic!("not the keys list: {other:?}"),
+    }
+}
+
+#[test]
+fn keys_here_first_rest_dim() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\n?", now);
+    let rows = key_rows(&app);
+    let first_dim = rows.iter().position(|(_, muted)| *muted).expect("some keys don't apply in the Inbox");
+    assert!(rows[first_dim..].iter().all(|(_, muted)| *muted), "everything that applies comes first");
+    let dim = |what: &str| rows.iter().find(|(label, _)| label.contains(what)).map(|(_, m)| *m);
+    assert_eq!((dim("Complete"), dim("Restore"), dim("Empty the Trash"), dim("New heading")), (Some(false), Some(true), Some(true), Some(true)));
+}
+
+#[test]
+fn typing_narrows_keys() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\n?dead", now);
+    assert!(key_rows(&app)[0].0.contains("Deadline"), "{:?}", key_rows(&app));
+    keys(&mut app, "\x1b?!", now);
+    assert!(key_rows(&app)[0].0.contains("Deadline"), "a key finds its row: {:?}", key_rows(&app));
+}
+
+#[test]
+fn keys_act_like_the_key() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nOne\nnTwo\n?complete\n", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(find(&app, "Two").status, Status::Completed);
+    keys(&mut app, "u", now);
+    assert_eq!(find(&app, "Two").status, Status::Open, "one undo");
+    keys(&mut app, "kvjv?complete\n", now);
+    assert_eq!((find(&app, "One").status, find(&app, "Two").status), (Status::Completed, Status::Completed), "marked rows, as with x");
+    keys(&mut app, "?when\n", now);
+    assert!(matches!(app.mode(), Mode::When(..)), "a prompt opens as with w");
+}
+
+#[test]
+fn reference_rows_do_nothing() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "?paste\n", now);
+    assert!(matches!(app.mode(), Mode::Keys(_)), "Enter on a reference row keeps the list open");
+    keys(&mut app, "?", now);
+    assert!(matches!(app.mode(), Mode::Normal), "? closes it");
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

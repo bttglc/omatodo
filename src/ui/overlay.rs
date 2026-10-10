@@ -14,57 +14,6 @@ use crate::app::{App, ChecklistState};
 use crate::domain::task::Status;
 use crate::theme::Theme;
 
-pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
-    ("Move", &[
-        ("j k  ↓ ↑", "Next / previous"),
-        ("g G", "Top / bottom"),
-        ("h l  Tab", "Sidebar / list"),
-        ("1 … 7", "Inbox … Trash"),
-        ("Enter", "Open project/area · edit"),
-        ("Backspace", "Back"),
-        ("/  Esc", "Filter / clear"),
-        ("#", "Filter by tag"),
-        ("F", "Search everything"),
-    ]),
-    ("When", &[
-        ("t  e", "Today / This Evening"),
-        ("a  s  I", "Anytime / Someday / Inbox"),
-        ("w", "When: fri 9am, every mon 7am"),
-        ("!", "Deadline"),
-        ("R", "Repeat: daily, every mon,thu"),
-    ]),
-    ("Projects", &[
-        ("P  A  H", "New project / area / heading"),
-        ("m", "Move to project/area/…"),
-        ("+name %name", "In a new title: project / area"),
-        ("#name", "In a new title: tag (new: asks)"),
-        ("Tab", "Complete +name %name #name"),
-    ]),
-    ("Edit", &[
-        ("n o Space", "New to-do below"),
-        ("O", "New to-do above"),
-        ("i  N", "Edit title / notes"),
-        ("x  X", "Complete / cancel"),
-        ("T  c", "Tags / checklist"),
-        ("J K", "Move down / up"),
-        ("d  r", "Trash / restore"),
-        ("u  Ctrl-r", "Undo / redo"),
-        ("U", "Open links in notes"),
-        ("Paste", "In a list: a to-do per line"),
-    ]),
-    ("Select", &[
-        ("v", "Mark / unmark"),
-        ("Shift ↓ ↑", "Extend the marks"),
-        ("Esc", "Clear the marks"),
-    ]),
-    ("Lists", &[
-        ("L", "Log completed now"),
-        ("E", "Empty Trash"),
-        (",", "Settings"),
-        ("?  q", "This help / quit"),
-    ]),
-];
-
 pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let w = width.min(area.width);
     let h = height.min(area.height);
@@ -76,68 +25,6 @@ fn frame_block(theme: &Theme, title: String) -> Block<'static> {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(theme.accent))
         .title(Span::styled(title, Style::new().fg(theme.bright).add_modifier(Modifier::BOLD)))
-}
-
-/// The width of a help entry's key column.
-const HELP_KEY: usize = 15;
-/// The narrowest a help column may be before help falls back to one column.
-const HELP_COLUMN: usize = 40;
-
-/// A group of help entries as lines `width` wide, descriptions wrapped under their key.
-fn help_group(theme: &Theme, group: &str, entries: &[(&str, &str)], width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled(group.to_string(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD))];
-    for (key, what) in entries {
-        for (i, part) in text::wrap_text(what, width.saturating_sub(HELP_KEY).max(8)).into_iter().enumerate() {
-            let key = if i == 0 { format!("  {key:<w$}", w = HELP_KEY - 2) } else { " ".repeat(HELP_KEY) };
-            lines.push(Line::from(vec![
-                Span::styled(key, Style::new().fg(theme.bright)),
-                Span::styled(part, Style::new().fg(theme.fg)),
-            ]));
-        }
-    }
-    lines
-}
-
-/// Key reference over the list's pane: two columns when there is room, else one; it scrolls
-/// (`scroll`, clamped) instead of cutting, and tells `max_scroll` how far it can go.
-pub fn help(frame: &mut Frame, area: Rect, theme: &Theme, scroll: usize, max_scroll: &std::cell::Cell<usize>) {
-    let rect = if area.width > 6 && area.height > 4 {
-        Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
-    } else {
-        area
-    };
-    let inner_width = (rect.width as usize).saturating_sub(4);
-    let columns = if inner_width >= 2 * HELP_COLUMN + 3 { 2 } else { 1 };
-    let column_width = if columns == 2 { (inner_width - 3) / 2 } else { inner_width };
-    let groups: Vec<Vec<Line<'static>>> =
-        HELP.iter().map(|(group, entries)| help_group(theme, group, entries, column_width)).collect();
-    // Groups fill the left column until it holds about half, then the right one.
-    let total: usize = groups.iter().map(|g| g.len() + 1).sum();
-    let (mut left, mut right): (Vec<Line<'static>>, Vec<Line<'static>>) = (Vec::new(), Vec::new());
-    for group in groups {
-        let target = if columns == 2 && left.len() >= total / 2 { &mut right } else { &mut left };
-        if !target.is_empty() {
-            target.push(Line::raw(""));
-        }
-        target.extend(group);
-    }
-    let visible = (rect.height as usize).saturating_sub(2);
-    let max = left.len().max(right.len()).saturating_sub(visible);
-    max_scroll.set(max);
-    let scroll = scroll.min(max) as u16;
-    frame.render_widget(Clear, rect);
-    let more = if (scroll as usize) < max { " ↓ more · j/k scroll · Esc closes " } else { " Esc closes " };
-    let block = frame_block(theme, " Keys ".to_string()).title_bottom(Span::styled(more, Style::new().fg(theme.dim)));
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
-    let column = |i: u16| {
-        let x = inner.x + 1 + i * (column_width as u16 + 3);
-        Rect::new(x, inner.y, (column_width as u16).min(inner.right().saturating_sub(x)), inner.height)
-    };
-    frame.render_widget(Paragraph::new(left).scroll((scroll, 0)), column(0));
-    if columns == 2 {
-        frame.render_widget(Paragraph::new(right).scroll((scroll, 0)), column(1));
-    }
 }
 
 pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, editor: &TextArea) {
@@ -237,7 +124,8 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     let matches = picker.matches();
     let width = (area.width * 8 / 10).max(40).min(area.width);
-    let rect = centered(area, width, (matches.len() as u16 + 4).clamp(6, 20));
+    let tallest = area.height.saturating_sub(4).max(6);
+    let rect = centered(area, width, (matches.len() as u16 + 4).clamp(6, tallest));
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, format!(" {} ", picker.title));
     let inner = block.inner(rect);
