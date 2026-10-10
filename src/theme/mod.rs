@@ -1,0 +1,233 @@
+//! Colors from the active Omarchy theme (`colors.toml`), with ANSI fallbacks so omagtd also
+//! looks right in any terminal. The background is never painted.
+
+pub mod watch;
+
+use std::path::{Path, PathBuf};
+
+use ratatui::style::Color;
+
+use crate::domain::task::ListId;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    /// Body text.
+    pub fg: Color,
+    /// Borders and separators.
+    pub muted: Color,
+    /// Secondary text: dates, counts, completed items.
+    pub dim: Color,
+    /// Headings and the selected row's text.
+    pub bright: Color,
+    pub accent: Color,
+    /// Selected-row background; `None` means use reversed video.
+    pub selection: Option<Color>,
+    pub red: Color,
+    pub yellow: Color,
+    pub green: Color,
+    pub cyan: Color,
+    pub blue: Color,
+    pub magenta: Color,
+    pub brown: Color,
+    pub bright_blue: Color,
+    /// True when colors came from an Omarchy theme file.
+    pub from_omarchy: bool,
+}
+
+impl Theme {
+    pub fn ansi() -> Theme {
+        Theme {
+            fg: Color::Reset,
+            muted: Color::DarkGray,
+            dim: Color::DarkGray,
+            bright: Color::White,
+            accent: Color::Blue,
+            selection: None,
+            red: Color::Red,
+            yellow: Color::Yellow,
+            green: Color::Green,
+            cyan: Color::Cyan,
+            blue: Color::Blue,
+            magenta: Color::Magenta,
+            brown: Color::Yellow,
+            bright_blue: Color::LightBlue,
+            from_omarchy: false,
+        }
+    }
+
+    /// Parses Omarchy's `colors.toml`. Missing or invalid keys fall back to ANSI one by one.
+    pub fn parse(text: &str) -> Result<Theme, String> {
+        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        let hex = |key: &str| table.get(key).and_then(|v| v.as_str()).and_then(parse_hex);
+        let ansi = Theme::ansi();
+        Ok(Theme {
+            fg: hex("foreground").unwrap_or(ansi.fg),
+            muted: hex("muted").unwrap_or(ansi.muted),
+            dim: hex("dark_foreground").unwrap_or(ansi.dim),
+            bright: hex("bright_foreground").unwrap_or(ansi.bright),
+            accent: hex("accent").unwrap_or(ansi.accent),
+            selection: hex("selection"),
+            red: hex("red").unwrap_or(ansi.red),
+            yellow: hex("yellow").unwrap_or(ansi.yellow),
+            green: hex("green").unwrap_or(ansi.green),
+            cyan: hex("cyan").unwrap_or(ansi.cyan),
+            blue: hex("blue").unwrap_or(ansi.blue),
+            magenta: hex("magenta").unwrap_or(ansi.magenta),
+            brown: hex("brown").or_else(|| hex("orange")).unwrap_or(ansi.brown),
+            bright_blue: hex("bright_blue").unwrap_or(ansi.bright_blue),
+            from_omarchy: true,
+        })
+    }
+
+    /// Loads the active Omarchy theme; returns ANSI colors and a warning when that is impossible.
+    pub fn load() -> (Theme, Option<String>) {
+        Theme::load_from(&theme_path_candidates(), on_omarchy())
+    }
+
+    /// Off Omarchy, terminal colors are the normal look, so a missing theme is only worth a
+    /// warning on Omarchy itself.
+    pub fn load_from(candidates: &[PathBuf], on_omarchy: bool) -> (Theme, Option<String>) {
+        let Some(path) = candidates.iter().find(|p| p.is_file()) else {
+            let warning = on_omarchy.then(|| "No Omarchy theme found; using terminal colors".to_string());
+            return (Theme::ansi(), warning);
+        };
+        match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Theme::parse(&t)) {
+            Ok(theme) => (theme, None),
+            Err(e) => (Theme::ansi(), Some(format!("Could not read {}: {e}", display(path)))),
+        }
+    }
+
+    pub fn evening(&self) -> Color {
+        self.bright_blue
+    }
+}
+
+fn display(path: &Path) -> String {
+    path.display().to_string()
+}
+
+fn parse_hex(value: &str) -> Option<Color> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some(Color::Rgb(byte(0)?, byte(2)?, byte(4)?))
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// Omarchy sets `OMARCHY_PATH` in the session and installs itself to `~/.local/share/omarchy`.
+fn on_omarchy() -> bool {
+    std::env::var_os("OMARCHY_PATH").is_some() || home().is_some_and(|h| h.join(".local/share/omarchy").is_dir())
+}
+
+/// Directories Omarchy keeps the active theme in, newest layout first.
+pub fn theme_dir_candidates() -> Vec<PathBuf> {
+    home()
+        .map(|h| vec![h.join(".local/state/omarchy/current/theme"), h.join(".config/omarchy/current/theme")])
+        .unwrap_or_default()
+}
+
+pub fn theme_path_candidates() -> Vec<PathBuf> {
+    theme_dir_candidates().into_iter().map(|d| d.join("colors.toml")).collect()
+}
+
+/// List colors: blue Inbox, yellow Today, red Upcoming, teal Anytime, tan Someday, green Logbook.
+pub fn list_color(theme: &Theme, list: ListId) -> Color {
+    match list {
+        ListId::Inbox => theme.blue,
+        ListId::Today => theme.yellow,
+        ListId::Upcoming => theme.red,
+        ListId::Anytime => theme.cyan,
+        ListId::Someday => theme.brown,
+        ListId::Logbook => theme.green,
+        ListId::Trash => theme.dim,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::task::ListId;
+    use ratatui::style::Color;
+    use std::path::PathBuf;
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!("{}/tests/fixtures/{name}.toml", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn parses_tokyo_night() {
+        let theme = Theme::parse(&fixture("tokyo-night")).unwrap();
+        assert!(theme.from_omarchy);
+        assert_eq!(theme.accent, Color::Rgb(0x7a, 0xa2, 0xf7));
+        assert_eq!(theme.selection, Some(Color::Rgb(0x29, 0x2e, 0x42)));
+        assert_eq!(theme.fg, Color::Rgb(0xa9, 0xb1, 0xd6));
+        assert_eq!(theme.dim, Color::Rgb(0x56, 0x5f, 0x89));
+        assert_eq!(theme.brown, Color::Rgb(0x75, 0x49, 0x3d));
+    }
+
+    #[test]
+    fn parses_light_theme() {
+        let theme = Theme::parse(&fixture("catppuccin-latte")).unwrap();
+        assert_eq!(theme.accent, Color::Rgb(0x1e, 0x66, 0xf5));
+        assert_eq!(theme.selection, Some(Color::Rgb(0xcc, 0xd0, 0xda)));
+    }
+
+    #[test]
+    fn partial_and_invalid_theme_falls_back_per_key() {
+        let theme = Theme::parse("accent = \"#zzz\"\nblue = \"#112233\"\n").unwrap();
+        let ansi = Theme::ansi();
+        assert_eq!(theme.accent, ansi.accent);
+        assert_eq!(theme.blue, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(theme.red, ansi.red);
+        assert_eq!(theme.selection, None);
+        assert!(theme.from_omarchy);
+    }
+
+    #[test]
+    fn unparsable_file_is_an_error() {
+        assert!(Theme::parse("accent = = nope").is_err());
+    }
+
+    #[test]
+    fn missing_file_gives_ansi_and_warning() {
+        let (theme, warning) = Theme::load_from(&[PathBuf::from("/nonexistent/omarchy/colors.toml")], true);
+        assert_eq!(theme, Theme::ansi());
+        assert!(!theme.from_omarchy);
+        assert!(warning.unwrap().contains("No Omarchy theme"));
+    }
+
+    #[test]
+    fn missing_theme_is_quiet_off_omarchy() {
+        let (theme, warning) = Theme::load_from(&[PathBuf::from("/nonexistent/omarchy/colors.toml")], false);
+        assert_eq!(theme, Theme::ansi());
+        assert_eq!(warning, None, "terminal colors are the normal look elsewhere");
+    }
+
+    #[test]
+    fn half_written_file_falls_back_with_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("colors.toml");
+        std::fs::write(&path, "accent = \"#7aa2").unwrap();
+        let (theme, warning) = Theme::load_from(&[path], true);
+        assert!(!theme.from_omarchy);
+        assert!(warning.is_some());
+    }
+
+    #[test]
+    fn list_colors_follow_theme() {
+        let theme = Theme::parse(&fixture("tokyo-night")).unwrap();
+        assert_eq!(list_color(&theme, ListId::Inbox), theme.blue);
+        assert_eq!(list_color(&theme, ListId::Today), theme.yellow);
+        assert_eq!(list_color(&theme, ListId::Upcoming), theme.red);
+        assert_eq!(list_color(&theme, ListId::Anytime), theme.cyan);
+        assert_eq!(list_color(&theme, ListId::Someday), theme.brown);
+        assert_eq!(list_color(&theme, ListId::Logbook), theme.green);
+        assert_eq!(list_color(&theme, ListId::Trash), theme.dim);
+        assert_eq!(theme.evening(), theme.bright_blue);
+    }
+}

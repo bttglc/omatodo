@@ -1,0 +1,784 @@
+use super::*;
+use crate::config::Config;
+use crate::domain::rules::LogbookMode;
+use crate::domain::sidebar::Place;
+use crate::domain::task::{Kind, ListId, Status};
+use crate::store::Store;
+use crate::theme::Theme;
+use crate::domain::task::{Start, Task};
+use chrono::{Duration, Local, TimeZone};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+fn at(day: u32, hour: u32) -> DateTime<Local> {
+    Local.with_ymd_and_hms(2026, 10, day, hour, 0, 0).single().unwrap()
+}
+
+fn app_with(mode: LogbookMode, now: DateTime<Local>) -> App {
+    let config = Config { logbook: mode, ..Config::default() };
+    App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap()
+}
+
+fn key(app: &mut App, code: KeyCode, now: DateTime<Local>) {
+    app.handle(AppEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)), now);
+}
+
+/// Sends each char as a key press; `\n` is Enter, `\x1b` is Esc.
+fn keys(app: &mut App, text: &str, now: DateTime<Local>) {
+    for c in text.chars() {
+        let code = match c {
+            '\n' => KeyCode::Enter,
+            '\x1b' => KeyCode::Esc,
+            c => KeyCode::Char(c),
+        };
+        key(app, code, now);
+    }
+}
+
+fn titles(app: &App) -> Vec<String> {
+    app.view()
+        .rows
+        .iter()
+        .map(|r| match r {
+            Row::Header(title, _) => format!("# {title}"),
+            Row::Task(t, _) => t.title.clone(),
+            Row::Empty(msg) => format!("({msg})"),
+        })
+        .collect()
+}
+
+fn task_titles(app: &App) -> Vec<String> {
+    app.view().rows.iter().filter_map(|r| match r { Row::Task(t, _) => Some(t.title.clone()), _ => None }).collect()
+}
+
+fn find(app: &App, title: &str) -> Task {
+    app.tasks().iter().find(|t| t.title == title).cloned().unwrap()
+}
+
+#[test]
+fn create_in_today_then_complete_daily_stays_until_midnight() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nPay rent\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Today));
+    assert_eq!(task_titles(&app), ["Pay rent"]);
+    assert_eq!(app.selected_task().unwrap().title, "Pay rent");
+    keys(&mut app, "x", now);
+    assert_eq!(find(&app, "Pay rent").status, Status::Completed);
+    assert_eq!(task_titles(&app), ["Pay rent"], "completed item stays until the day ends");
+    let tomorrow = at(10, 8);
+    app.handle(AppEvent::Tick, tomorrow);
+    assert_eq!(task_titles(&app), Vec::<String>::new());
+    keys(&mut app, "6", tomorrow);
+    assert_eq!(task_titles(&app), ["Pay rent"]);
+}
+
+#[test]
+fn schedule_tomorrow_moves_to_upcoming_then_promotes_next_day() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nCall bank\n", now);
+    keys(&mut app, "wtomorrow\n", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "left the Inbox");
+    keys(&mut app, "3", now);
+    assert_eq!(titles(&app)[0..2], ["# Tomorrow", "Call bank"]);
+    let next_day = at(10, 7);
+    app.handle(AppEvent::Tick, next_day);
+    keys(&mut app, "2", next_day);
+    assert_eq!(task_titles(&app), ["Call bank"]);
+}
+
+#[test]
+fn day_change_promotes_and_advances_log_cutoff() {
+    let now = at(9, 23);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nWrap up\n", now);
+    keys(&mut app, "x", now);
+    keys(&mut app, "1nLater thing\n", now);
+    keys(&mut app, "w+1\n", now);
+    keys(&mut app, "2", now);
+    assert_eq!(task_titles(&app), ["Wrap up"]);
+    let after_midnight = now + Duration::hours(2);
+    app.handle(AppEvent::Tick, after_midnight);
+    assert_eq!(task_titles(&app), ["Later thing"]);
+}
+
+#[test]
+fn cursor_clamps_when_task_leaves_list() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Immediately, now);
+    keys(&mut app, "1nA\nnB\nnC\n", now);
+    assert_eq!(task_titles(&app), ["A", "B", "C"]);
+    keys(&mut app, "G", now);
+    assert_eq!(app.selected_task().unwrap().title, "C");
+    keys(&mut app, "x", now);
+    assert_eq!(task_titles(&app), ["A", "B"]);
+    assert_eq!(app.selected_task().unwrap().title, "B");
+    keys(&mut app, "kx", now);
+    keys(&mut app, "x", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new());
+    assert!(app.selected_task().is_none());
+    assert_eq!(titles(&app), ["(Inbox is empty)"]);
+    keys(&mut app, "jkGgx", now);
+}
+
+#[test]
+fn someday_and_anytime_keys() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nIdea\n", now);
+    keys(&mut app, "s", now);
+    keys(&mut app, "5", now);
+    assert_eq!(task_titles(&app), ["Idea"]);
+    keys(&mut app, "a", now);
+    keys(&mut app, "4", now);
+    assert_eq!(task_titles(&app), ["Idea"]);
+    keys(&mut app, "e", now);
+    keys(&mut app, "2", now);
+    assert_eq!(titles(&app), ["# This Evening", "Idea"]);
+    keys(&mut app, "I", now);
+    keys(&mut app, "1", now);
+    assert_eq!(task_titles(&app), ["Idea"]);
+}
+
+#[test]
+fn reorder_with_j_k_in_today_uses_today_index() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nA\nnB\nnC\n", now);
+    assert_eq!(task_titles(&app), ["A", "B", "C"]);
+    keys(&mut app, "K", now);
+    assert_eq!(task_titles(&app), ["A", "C", "B"]);
+    assert_eq!(app.selected_task().unwrap().title, "C");
+    keys(&mut app, "ggJ", now);
+    assert_eq!(task_titles(&app), ["C", "A", "B"]);
+    assert_eq!(find(&app, "A").index, 0, "Inbox index untouched");
+}
+
+#[test]
+fn new_task_above_and_below_cursor() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnC\nkoB\nggO0\n", now);
+    assert_eq!(task_titles(&app), ["0", "A", "B", "C"]);
+}
+
+#[test]
+fn trash_restore_and_empty_with_confirm() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nJunk\nnKeep\n", now);
+    keys(&mut app, "ggd", now);
+    assert_eq!(task_titles(&app), ["Keep"]);
+    keys(&mut app, "7", now);
+    assert_eq!(task_titles(&app), ["Junk"]);
+    keys(&mut app, "r", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new());
+    keys(&mut app, "1ggd7E", now);
+    assert!(matches!(app.mode(), Mode::Confirm(_)));
+    keys(&mut app, "n", now);
+    assert_eq!(task_titles(&app), ["Junk"], "anything but y cancels");
+    keys(&mut app, "Ey", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new());
+    assert_eq!(app.tasks().len(), 1);
+}
+
+#[test]
+fn filter_narrows_rows() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nnCall mom\nnBuy bread\n", now);
+    keys(&mut app, "/buy", now);
+    assert_eq!(task_titles(&app), ["Buy milk", "Buy bread"]);
+    keys(&mut app, "\n", now);
+    assert_eq!(app.filter(), "buy");
+    keys(&mut app, "/zzz\n", now);
+    assert_eq!(titles(&app), ["(No matches)"]);
+    keys(&mut app, "\x1b", now);
+    assert_eq!(task_titles(&app).len(), 3);
+}
+
+#[test]
+fn cannot_create_in_logbook() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "6n", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert!(app.status().unwrap().contains("Logbook"));
+}
+
+#[test]
+fn log_now_in_manual_mode() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Manual, now);
+    keys(&mut app, "2nRead\n", now);
+    keys(&mut app, "x", now);
+    let later = at(12, 9);
+    app.handle(AppEvent::Tick, later);
+    assert_eq!(task_titles(&app), ["Read"], "manual mode keeps completed items");
+    keys(&mut app, "L", later);
+    assert_eq!(task_titles(&app), Vec::<String>::new());
+    keys(&mut app, "6", later);
+    assert_eq!(task_titles(&app), ["Read"]);
+}
+
+#[test]
+fn when_prompt_parses_and_applies() {
+    let now = at(9, 10); // Friday
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nReview\n", now);
+    keys(&mut app, "wblurp\n", now);
+    assert!(matches!(app.mode(), Mode::When(..)), "bad input keeps the prompt open");
+    assert!(app.status().unwrap().contains("Unrecognized"));
+    key(&mut app, KeyCode::Esc, now);
+    keys(&mut app, "wfri\n", now);
+    let t = find(&app, "Review");
+    assert_eq!(t.start_date, Some(crate::domain::day::from_text("2026-10-16").unwrap()));
+}
+
+#[test]
+fn edit_title_and_notes() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nDraft\n", now);
+    keys(&mut app, "i v2\n", now);
+    assert_eq!(task_titles(&app), ["Draft v2"]);
+    keys(&mut app, "Nline one", now);
+    key(&mut app, KeyCode::Enter, now);
+    keys(&mut app, "two", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    assert_eq!(find(&app, "Draft v2").notes, "line one\ntwo");
+    keys(&mut app, "i\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+}
+
+#[test]
+fn sidebar_navigation_switches_lists() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    assert_eq!(app.place(), Place::List(ListId::Today), "opens on Today");
+    keys(&mut app, "hj", now);
+    assert_eq!(app.focus(), Focus::Sidebar);
+    assert_eq!(app.place(), Place::List(ListId::Upcoming));
+    keys(&mut app, "kkk", now);
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
+    keys(&mut app, "l", now);
+    assert_eq!(app.focus(), Focus::List);
+    keys(&mut app, "?", now);
+    assert!(matches!(app.mode(), Mode::Help));
+    keys(&mut app, "q", now);
+    assert!(!app.should_quit(), "q closes help first");
+    keys(&mut app, "q", now);
+    assert!(app.should_quit());
+}
+
+#[test]
+fn counts_show_open_items() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\n2nC\nx", now);
+    let counts = app.counts();
+    assert_eq!(counts.iter().find(|(l, _)| *l == ListId::Inbox).unwrap().1, 2);
+    assert_eq!(counts.iter().find(|(l, _)| *l == ListId::Today).unwrap().1, 0);
+}
+
+fn row_of(app: &App, title: &str) -> usize {
+    app.view().rows.iter().position(|r| matches!(r, Row::Task(t, _) if t.title == title)).unwrap()
+}
+
+fn click(app: &mut App, target: ClickTarget, now: DateTime<Local>) {
+    app.handle(AppEvent::Click(target), now);
+}
+
+#[test]
+fn click_on_sidebar_switches_list() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "h", now);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Someday)), now);
+    assert_eq!(app.place(), Place::List(ListId::Someday));
+    assert_eq!(app.focus(), Focus::List);
+}
+
+#[test]
+fn click_on_task_selects_it() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\n", now);
+    let row = row_of(&app, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, now);
+    assert_eq!(app.selected_task().unwrap().title, "A");
+    assert_eq!(find(&app, "A").status, Status::Open, "a plain click does not complete");
+}
+
+#[test]
+fn click_on_checkbox_completes_and_reopens() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nA\nnB\n", now);
+    let row = row_of(&app, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: true }, now);
+    assert_eq!(find(&app, "A").status, Status::Completed);
+    assert_eq!(app.selected_task().unwrap().title, "A");
+    click(&mut app, ClickTarget::Row { row, checkbox: true }, now + Duration::seconds(5));
+    assert_eq!(find(&app, "A").status, Status::Open);
+}
+
+#[test]
+fn double_click_edits_title() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\n", now);
+    let row = row_of(&app, "A");
+    let later = now + Duration::seconds(10);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, later);
+    assert!(matches!(app.mode(), Mode::Normal));
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, later + Duration::milliseconds(250));
+    assert!(matches!(app.mode(), Mode::EditTitle(_, Target::Existing(_))));
+    keys(&mut app, "\x1b", later);
+    let slow = later + Duration::seconds(3);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow);
+    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow + Duration::seconds(1));
+    assert!(matches!(app.mode(), Mode::Normal), "two slow clicks are not a double-click");
+}
+
+#[test]
+fn scroll_moves_selection_or_list() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\ngg", now);
+    app.handle(AppEvent::Scroll { sidebar: false, down: true }, now);
+    assert_eq!(app.selected_task().unwrap().title, "B");
+    app.handle(AppEvent::Scroll { sidebar: true, down: true }, now);
+    assert_eq!(app.place(), Place::List(ListId::Today));
+    assert_eq!(app.focus(), Focus::List, "scrolling the sidebar keeps list focus");
+}
+
+#[test]
+fn click_closes_help_and_is_ignored_while_editing() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\n?", now);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(app.place(), Place::List(ListId::Inbox), "the click only closed help");
+    keys(&mut app, "i", now);
+    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
+    assert!(matches!(app.mode(), Mode::EditTitle(..)));
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
+}
+
+
+fn find_kind(app: &App, title: &str, kind: Kind) -> Task {
+    app.tasks().iter().find(|t| t.title == title && t.kind == kind).cloned().unwrap()
+}
+
+thread_local! {
+    static CLICK_CLOCK: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// Single-clicks a header; successive calls are seconds apart so they never form a double-click.
+fn select_header(app: &mut App, title: &str, now: DateTime<Local>) {
+    let row = app.view().rows.iter().position(|r| matches!(r, Row::Header(t, _) if t == title)).unwrap();
+    let tick = CLICK_CLOCK.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    app.handle(AppEvent::Click(ClickTarget::Row { row, checkbox: false }), now + Duration::seconds(tick));
+}
+
+#[test]
+fn enter_opens_project_and_backspace_returns() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n", now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project);
+    assert_eq!(app.place(), Place::Project(kitchen.id), "a new project opens");
+    key(&mut app, KeyCode::Backspace, now);
+    assert_eq!(app.place(), Place::List(ListId::Today));
+    keys(&mut app, "4", now);
+    assert_eq!(titles(&app), ["# Kitchen"], "an empty Anytime project still heads its section");
+    select_header(&mut app, "Kitchen", now);
+    key(&mut app, KeyCode::Enter, now);
+    assert_eq!(app.place(), Place::Project(kitchen.id));
+}
+
+#[test]
+fn new_project_in_area_opens_it() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\n", now);
+    let home = app.world().areas[0].id;
+    assert_eq!(app.place(), Place::Area(home));
+    keys(&mut app, "PGarden\n", now);
+    let garden = find_kind(&app, "Garden", Kind::Project);
+    assert_eq!(garden.area, Some(home));
+    assert_eq!(app.place(), Place::Project(garden.id));
+    keys(&mut app, "nWater plants\n", now);
+    let todo = find(&app, "Water plants");
+    assert_eq!((todo.project, todo.area, todo.start), (Some(garden.id), None, Start::Anytime));
+}
+
+#[test]
+fn new_todo_in_project_heading_section() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PTrip\nnBook flights\nHPacking\n", now);
+    let heading = find_kind(&app, "Packing", Kind::Heading);
+    assert_eq!(titles(&app), ["Book flights", "# Packing"]);
+    select_header(&mut app, "Packing", now);
+    keys(&mut app, "nPassport\n", now);
+    let passport = find(&app, "Passport");
+    assert_eq!((passport.heading, passport.project), (Some(heading.id), heading.project));
+    assert_eq!(titles(&app), ["Book flights", "# Packing", "Passport"]);
+}
+
+#[test]
+fn move_picker_filters_and_moves() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n", now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project);
+    keys(&mut app, "1nBuy paint\n", now);
+    keys(&mut app, "mkit", now);
+    assert!(matches!(app.mode(), Mode::Move(..)));
+    key(&mut app, KeyCode::Enter, now);
+    let paint = find(&app, "Buy paint");
+    assert_eq!((paint.project, paint.start), (Some(kitchen.id), Start::Anytime));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "left the Inbox");
+    assert!(app.status().unwrap().contains("Kitchen"));
+}
+
+#[test]
+fn complete_project_confirms_children() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Immediately, now);
+    keys(&mut app, "AWork\nPReport\nnDraft\nnReview\n", now);
+    let report = find_kind(&app, "Report", Kind::Project);
+    key(&mut app, KeyCode::Backspace, now);
+    let area = app.world().areas[0].id;
+    assert_eq!(app.place(), Place::Area(area));
+    assert_eq!(task_titles(&app), ["Report"]);
+    keys(&mut app, "x", now);
+    assert!(matches!(app.mode(), Mode::Confirm(_)));
+    assert!(app.status().unwrap().contains("2"));
+    keys(&mut app, "y", now);
+    for title in ["Report", "Draft", "Review"] {
+        assert_eq!(app.tasks().iter().find(|t| t.title == title).unwrap().status, Status::Completed, "{title}");
+    }
+    assert_eq!(find_kind(&app, "Report", Kind::Project).id, report.id);
+}
+
+#[test]
+fn sidebar_rename_and_delete_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nnFix tap\n", now);
+    let home = app.world().areas[0].id;
+    keys(&mut app, "h", now);
+    assert_eq!(app.focus(), Focus::Sidebar);
+    keys(&mut app, "i", now);
+    assert!(matches!(app.mode(), Mode::Prompt(..)));
+    keys(&mut app, "\x1b", now);
+    key(&mut app, KeyCode::Char('i'), now);
+    for _ in 0..4 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "House\n", now);
+    assert_eq!(app.world().area(home).unwrap().title, "House");
+    keys(&mut app, "dy", now);
+    assert!(app.world().areas.is_empty());
+    assert!(find(&app, "Fix tap").trashed);
+    assert_eq!(app.place(), Place::List(ListId::Today), "leaves the deleted area");
+}
+
+#[test]
+fn heading_rename_and_delete_keeps_todos() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PMove\nHBoxes\n", now);
+    select_header(&mut app, "Boxes", now);
+    keys(&mut app, "nTape\n", now);
+    select_header(&mut app, "Boxes", now);
+    keys(&mut app, "i!\n", now);
+    assert_eq!(titles(&app), ["# Boxes!", "Tape"]);
+    select_header(&mut app, "Boxes!", now);
+    keys(&mut app, "d", now);
+    assert_eq!(titles(&app), ["Tape"]);
+    assert_eq!(find(&app, "Tape").heading, None);
+    assert!(app.tasks().iter().all(|t| t.kind != Kind::Heading));
+}
+
+
+#[test]
+fn when_action_out_of_today_suppresses_deadline() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "4nRenew passport\n", now);
+    keys(&mut app, "!today\n", now);
+    keys(&mut app, "2", now);
+    assert_eq!(task_titles(&app), ["Renew passport"], "a due deadline brings it into Today");
+    keys(&mut app, "a", now);
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "moving it to Anytime removes it from Today");
+    app.handle(AppEvent::Tick, now + Duration::hours(2));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "and it does not bounce back");
+    keys(&mut app, "4", now);
+    keys(&mut app, "!tomorrow\n", now);
+    app.handle(AppEvent::Tick, at(11, 9));
+    keys(&mut app, "2", at(11, 9));
+    assert_eq!(task_titles(&app), ["Renew passport"], "a new deadline is honored again");
+}
+
+fn tag_names(app: &App, title: &str) -> Vec<String> {
+    let id = find(app, title).id;
+    app.world().tags_of(id).iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn tag_editor_sets_tags() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nTerrand, home\n", now);
+    assert_eq!(tag_names(&app, "Buy milk"), ["errand", "home"]);
+    keys(&mut app, "T", now);
+    assert!(matches!(app.mode(), Mode::Prompt(PromptKind::Tags(_), e) if e.text() == "errand, home"), "prefilled");
+    for _ in 0..6 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "\n", now);
+    assert_eq!(tag_names(&app, "Buy milk"), ["errand"]);
+}
+
+#[test]
+fn tag_filter_includes_inherited() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PReport\nnDraft\n", now);
+    key(&mut app, KeyCode::Backspace, now);
+    keys(&mut app, "4", now);
+    select_header(&mut app, "Report", now);
+    keys(&mut app, "Twork\n", now);
+    keys(&mut app, "1nStray\na4", now);
+    keys(&mut app, "#work", now);
+    assert!(matches!(app.mode(), Mode::TagPick(_)));
+    key(&mut app, KeyCode::Enter, now);
+    assert_eq!(task_titles(&app), ["Draft"], "Draft inherits the project's tag; Stray has none");
+    keys(&mut app, "\x1b", now);
+    assert_eq!(task_titles(&app).len(), 2, "Esc clears the tag filter");
+}
+
+#[test]
+fn checklist_overlay_toggle_add_delete() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPack\nc", now);
+    assert!(matches!(app.mode(), Mode::Checklist(_)));
+    keys(&mut app, "nSocks\nShirts\nHat\n\n", now);
+    let items = |app: &App| -> Vec<(String, bool)> {
+        let id = find(app, "Pack").id;
+        app.world().checklist(id).iter().map(|i| (i.title.clone(), i.done)).collect()
+    };
+    assert_eq!(items(&app), [("Socks".into(), false), ("Shirts".into(), false), ("Hat".into(), false)]);
+    keys(&mut app, "kx", now);
+    keys(&mut app, "jd", now);
+    assert_eq!(items(&app), [("Socks".into(), false), ("Shirts".into(), true)]);
+    keys(&mut app, "K", now);
+    assert_eq!(items(&app)[0].0, "Shirts", "K moves the item up");
+    keys(&mut app, "\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+}
+
+#[test]
+fn deadline_prompt_sets_and_clears() {
+    let now = at(10, 10); // Saturday
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nTaxes\n!fri\n", now);
+    assert_eq!(find(&app, "Taxes").deadline, Some(crate::domain::day::from_text("2026-10-16").unwrap()));
+    keys(&mut app, "!someday\n", now);
+    assert!(matches!(app.mode(), Mode::Deadline(..)), "a deadline needs a date");
+    key(&mut app, KeyCode::Esc, now);
+    keys(&mut app, "!", now);
+    for _ in 0..10 {
+        key(&mut app, KeyCode::Backspace, now);
+    }
+    keys(&mut app, "\n", now);
+    assert_eq!(find(&app, "Taxes").deadline, None);
+}
+
+#[test]
+fn repeat_prompt_sets_rule() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nWater plants\nRevery 2 days\n", now);
+    let instance = find(&app, "Water plants");
+    let template = instance.repeat_template.expect("now repeating");
+    assert!(app.status().unwrap().contains("Every 2 days"));
+    keys(&mut app, "3", now);
+    assert!(titles(&app).contains(&"# Repeating".to_string()), "{:?}", titles(&app));
+    keys(&mut app, "2", now);
+    keys(&mut app, "Rsometimes\n", now);
+    assert!(matches!(app.mode(), Mode::Repeat(..)), "bad rule keeps the prompt open");
+    key(&mut app, KeyCode::Esc, now);
+    keys(&mut app, "R", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "none\n", now);
+    assert!(app.tasks().iter().all(|t| t.id != template), "stopped");
+}
+
+#[test]
+fn repeat_instances_appear_when_due() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nStretch\nRdaily\nx", now);
+    let tomorrow = at(11, 8);
+    app.handle(AppEvent::Tick, tomorrow);
+    assert_eq!(task_titles(&app), ["Stretch"], "a new instance lands in Today");
+    let shown = app.view().rows.iter().find_map(|r| match r { Row::Task(t, _) => Some(t.clone()), _ => None }).unwrap();
+    assert_eq!(shown.status, Status::Open);
+}
+
+#[test]
+fn completing_after_completion_instance_schedules_next() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nHaircut\nRafter 3 weeks\nx", now);
+    let open: Vec<Task> = app.tasks().iter().filter(|t| t.title == "Haircut" && t.status == Status::Open && !t.is_template()).cloned().collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].start_date, Some(crate::domain::day::from_text("2026-10-31").unwrap()));
+}
+
+#[test]
+fn when_with_time_sets_reminder() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nCall mom\nwtomorrow 9:00\n", now);
+    let t = find(&app, "Call mom");
+    assert_eq!(t.start_date, Some(crate::domain::day::from_text("2026-10-11").unwrap()));
+    assert_eq!(t.reminder, chrono::NaiveTime::from_hms_opt(9, 0, 0));
+}
+
+#[test]
+fn reminders_notify_once() {
+    use std::sync::{Arc, Mutex};
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = sent.clone();
+    app.set_notifier(Box::new(move |title: &str, _body: &str| sink.lock().unwrap().push(title.to_string())));
+    keys(&mut app, "1nCall mom\nwtoday 11:00\n", now);
+    app.handle(AppEvent::Tick, now + Duration::minutes(30));
+    assert!(sent.lock().unwrap().is_empty());
+    app.handle(AppEvent::Tick, now + Duration::minutes(61));
+    app.handle(AppEvent::Tick, now + Duration::minutes(62));
+    assert_eq!(*sent.lock().unwrap(), ["Call mom"]);
+}
+
+#[test]
+fn new_title_with_date_schedules_it() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPay rent tomorrow\n", now);
+    let t = find(&app, "Pay rent");
+    assert_eq!(t.start_date, Some(crate::domain::day::from_text("2026-10-11").unwrap()));
+    assert_eq!(task_titles(&app), Vec::<String>::new(), "scheduled, so it left the Inbox");
+    keys(&mut app, "nCall Tom\n", now);
+    assert_eq!(task_titles(&app), ["Call Tom"], "no date in that title");
+}
+
+#[test]
+fn search_finds_across_lists_and_jumps() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\n", now);
+    keys(&mut app, "PKitchen\nnPaint walls\nNuse blue", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    keys(&mut app, "2F", now);
+    assert!(matches!(app.mode(), Mode::Search(_)));
+    keys(&mut app, "blue\n", now);
+    assert_eq!(app.place(), Place::Project(kitchen), "found through its notes");
+    assert_eq!(app.selected_task().unwrap().title, "Paint walls");
+    keys(&mut app, "Fmilk\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Inbox));
+    assert_eq!(app.selected_task().unwrap().title, "Buy milk");
+    key(&mut app, KeyCode::Backspace, now);
+    assert_eq!(app.place(), Place::Project(kitchen), "search jumps are remembered for Backspace");
+}
+
+#[test]
+fn search_finds_logged_todos_in_the_logbook() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Immediately, now);
+    keys(&mut app, "PKitchen\nnPaint walls\nx", now);
+    assert_eq!(find(&app, "Paint walls").status, Status::Completed);
+    keys(&mut app, "Fpaint\n", now);
+    assert_eq!(app.place(), Place::List(ListId::Logbook), "logged, so it's shown in the Logbook");
+    assert_eq!(app.selected_task().unwrap().title, "Paint walls");
+}
+
+#[test]
+fn empty_trash_key_only_acts_in_the_trash() {
+    let now = at(9, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nJunk\nd", now);
+    keys(&mut app, "E", now);
+    assert!(matches!(app.mode(), Mode::Normal), "no confirmation outside the Trash");
+    assert!(app.status().is_some_and(|s| s.contains("Trash")), "{:?}", app.status());
+    keys(&mut app, "7", now);
+    assert_eq!(task_titles(&app), ["Junk"]);
+}
+
+#[test]
+fn filtering_upcoming_hides_empty_days() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nDentist\nw+3d\n", now);
+    keys(&mut app, "3", now);
+    assert!(titles(&app).contains(&"# Tomorrow".to_string()), "unfiltered, the week is laid out");
+    keys(&mut app, "/dent\n", now);
+    assert_eq!(titles(&app), ["# Tue 13", "Dentist"]);
+    keys(&mut app, "/zzz\n", now);
+    assert_eq!(titles(&app), ["(No matches)"]);
+}
+
+fn ctrl_r(app: &mut App, now: DateTime<Local>) {
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
+}
+
+#[test]
+fn undo_restores_previous_state() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Completed);
+    keys(&mut app, "jkjk", now);
+    keys(&mut app, "u", now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Open, "navigation does not use up undo steps");
+    keys(&mut app, "u", now);
+    assert!(app.tasks().is_empty(), "creating it is undone too");
+    keys(&mut app, "u", now);
+    assert_eq!(app.status(), Some("Nothing to undo"));
+}
+
+#[test]
+fn redo_reapplies() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    keys(&mut app, "u", now);
+    ctrl_r(&mut app, now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Completed);
+    ctrl_r(&mut app, now);
+    assert_eq!(app.status(), Some("Nothing to redo"));
+}
+
+#[test]
+fn new_change_clears_redo() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    keys(&mut app, "u", now);
+    keys(&mut app, "s", now);
+    ctrl_r(&mut app, now);
+    assert_eq!(app.status(), Some("Nothing to redo"));
+    assert_eq!(find(&app, "Buy milk").status, Status::Open);
+}

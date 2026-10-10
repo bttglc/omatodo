@@ -1,0 +1,307 @@
+//! Parses what people type into the When prompt.
+
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Weekday};
+
+use super::day::{from_text, Day};
+use super::when::When;
+
+const WEEKDAYS: [(Weekday, &str, &str); 7] = [
+    (Weekday::Mon, "mon", "monday"),
+    (Weekday::Tue, "tue", "tuesday"),
+    (Weekday::Wed, "wed", "wednesday"),
+    (Weekday::Thu, "thu", "thursday"),
+    (Weekday::Fri, "fri", "friday"),
+    (Weekday::Sat, "sat", "saturday"),
+    (Weekday::Sun, "sun", "sunday"),
+];
+
+const MONTHS: [(&str, &str); 12] = [
+    ("jan", "january"),
+    ("feb", "february"),
+    ("mar", "march"),
+    ("apr", "april"),
+    ("may", "may"),
+    ("jun", "june"),
+    ("jul", "july"),
+    ("aug", "august"),
+    ("sep", "september"),
+    ("oct", "october"),
+    ("nov", "november"),
+    ("dec", "december"),
+];
+
+pub fn parse_when(input: &str, today: Day) -> Result<When, String> {
+    let text = input.trim().to_lowercase();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    parse_normalized(&text, today).ok_or_else(|| format!("Unrecognized date: {}", input.trim()))
+}
+
+fn parse_normalized(text: &str, today: Day) -> Option<When> {
+    let date = |d: Day| Some(When::Date(d));
+    match text {
+        "today" | "tod" => return Some(When::Today),
+        "evening" | "tonight" | "this evening" => return Some(When::Evening),
+        "tomorrow" | "tom" | "tmr" => return date(today + Duration::days(1)),
+        "anytime" => return Some(When::Anytime),
+        "someday" => return Some(When::Someday),
+        "inbox" => return Some(When::Inbox),
+        "next week" => return date(next_weekday(today, Weekday::Mon)),
+        "next month" => return date(first_of_next_month(today)),
+        _ => {}
+    }
+    if let Some((weekday, _, _)) = WEEKDAYS.iter().find(|(_, short, long)| text == *short || text == *long) {
+        return date(next_weekday(today, *weekday));
+    }
+    if let Some(days) = relative_days(text) {
+        return date(today + Duration::days(days));
+    }
+    if let Some(d) = from_text(text) {
+        return date(d);
+    }
+    month_day(text, today).map(When::Date)
+}
+
+/// Like `parse_when`, plus an optional time of day for a reminder: `tomorrow 9:00`, `fri at 6pm`,
+/// `2026-10-20@07:15`, or just `9am` (today).
+pub fn parse_when_time(input: &str, today: Day) -> Result<(When, Option<NaiveTime>), String> {
+    let text = input.trim().to_lowercase();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (date_part, time) = split_time(&text);
+    let Some(time) = time else { return parse_when(input, today).map(|w| (w, None)) };
+    let time = time.ok_or_else(|| format!("Unrecognized time in: {}", input.trim()))?;
+    let when = if date_part.is_empty() { When::Today } else { parse_when(date_part, today)? };
+    match when {
+        When::Today | When::Evening | When::Date(_) => Ok((when, Some(time))),
+        _ => Err("A reminder needs a day (today, tomorrow, fri, oct 20…)".to_string()),
+    }
+}
+
+/// A When plus an optional reminder time.
+pub type Scheduled = (When, Option<NaiveTime>);
+
+/// Pulls a When phrase off the end of a new to-do's title (Todoist-style): `Pay rent tomorrow`,
+/// `Call mom friday 9am`. Only unambiguous phrases count, so `Call Tom` or `Check inbox` stay titles.
+pub fn split_title_when(title: &str, today: Day) -> (String, Option<Scheduled>) {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    for n in (1..words.len().min(6)).rev() {
+        let phrase = words[words.len() - n..].join(" ");
+        if !safe_in_title(&phrase) {
+            continue;
+        }
+        if let Ok((when, time)) = parse_when_time(&phrase, today)
+            && !matches!(when, When::Inbox | When::Anytime)
+        {
+            return (words[..words.len() - n].join(" "), Some((when, time)));
+        }
+    }
+    (title.trim().to_string(), None)
+}
+
+/// Rejects short forms that are too likely to be ordinary words in a title.
+fn safe_in_title(phrase: &str) -> bool {
+    const AMBIGUOUS: [&str; 12] = ["tod", "tom", "tmr", "inbox", "anytime", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    phrase.split_whitespace().all(|word| {
+        let word = word.to_lowercase();
+        let compact_relative = word.starts_with('+')
+            || (word.len() > 1
+                && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit())
+                && (word.ends_with('d') || word.ends_with('w')));
+        !AMBIGUOUS.contains(&word.as_str()) && !compact_relative
+    })
+}
+
+/// Splits a trailing time off. `None` = no time-looking suffix; `Some(None)` = a suffix that is not
+/// a valid time.
+fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
+    if let Some((date, time)) = text.rsplit_once('@') {
+        return (date.trim(), Some(parse_time(time.trim())));
+    }
+    let (rest, last) = match text.rsplit_once(' ') {
+        Some((rest, last)) => (rest, last),
+        None => ("", text),
+    };
+    let looks_like_time = last.contains(':') || last.ends_with("am") || last.ends_with("pm");
+    if !looks_like_time || !last.starts_with(|c: char| c.is_ascii_digit()) {
+        return (text, None);
+    }
+    let date = rest.strip_suffix(" at").or_else(|| (rest == "at").then_some("")).unwrap_or(rest);
+    (date.trim(), Some(parse_time(last)))
+}
+
+/// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`.
+fn parse_time(text: &str) -> Option<NaiveTime> {
+    let (clock, meridiem) = if let Some(c) = text.strip_suffix("am") {
+        (c, Some(false))
+    } else if let Some(c) = text.strip_suffix("pm") {
+        (c, Some(true))
+    } else {
+        (text, None)
+    };
+    let (h, m) = match clock.split_once(':') {
+        Some((h, m)) => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        None => (clock.parse::<u32>().ok()?, 0),
+    };
+    let h = match meridiem {
+        Some(_) if h == 0 || h > 12 => return None,
+        Some(false) => h % 12,
+        Some(true) => h % 12 + 12,
+        None => h,
+    };
+    NaiveTime::from_hms_opt(h, m, 0)
+}
+
+/// The next `weekday` strictly after `today`.
+fn next_weekday(today: Day, weekday: Weekday) -> Day {
+    let ahead = (weekday.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 7) % 7;
+    today + Duration::days(if ahead == 0 { 7 } else { ahead })
+}
+
+fn first_of_next_month(today: Day) -> Day {
+    let (year, month) = if today.month() == 12 { (today.year() + 1, 1) } else { (today.year(), today.month() + 1) };
+    NaiveDate::from_ymd_opt(year, month, 1).expect("first of month exists")
+}
+
+/// `+3`, `3d`, `+3d`, `in 3 days`, `2w`, `in 2 weeks` as a number of days.
+fn relative_days(text: &str) -> Option<i64> {
+    let body = text.strip_prefix("in ").unwrap_or(text);
+    if let Some(n) = body.strip_prefix('+') {
+        return n.parse().ok().or_else(|| relative_days(n));
+    }
+    let (number, unit) = match body.split_once(' ') {
+        Some((n, unit)) => (n, unit),
+        None => body.split_at(body.find(|c: char| !c.is_ascii_digit())?),
+    };
+    let n: i64 = number.parse().ok()?;
+    match unit {
+        "d" | "day" | "days" => Some(n),
+        "w" | "week" | "weeks" => Some(n * 7),
+        _ => None,
+    }
+}
+
+/// `oct 20`, `20 oct`, `october 20`: this year, or next year if that day has passed.
+fn month_day(text: &str, today: Day) -> Option<Day> {
+    let (a, b) = text.split_once(' ')?;
+    let month_of = |word: &str| MONTHS.iter().position(|(short, long)| word == *short || word == *long);
+    let (month, day) = match (month_of(a), month_of(b)) {
+        (Some(m), None) => (m, b.parse::<u32>().ok()?),
+        (None, Some(m)) => (m, a.parse::<u32>().ok()?),
+        _ => return None,
+    };
+    let month = month as u32 + 1;
+    let this_year = NaiveDate::from_ymd_opt(today.year(), month, day);
+    match this_year {
+        Some(d) if d >= today => Some(d),
+        _ => NaiveDate::from_ymd_opt(today.year() + 1, month, day),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::day::{from_text, Day};
+    use crate::domain::when::When;
+
+    fn d(text: &str) -> Day {
+        from_text(text).unwrap()
+    }
+
+    fn today() -> Day {
+        d("2026-10-09") // a Friday
+    }
+
+    #[test]
+    fn parses_all_documented_forms() {
+        let cases: &[(&str, When)] = &[
+            ("today", When::Today),
+            ("TOD", When::Today),
+            ("evening", When::Evening),
+            ("tonight", When::Evening),
+            ("this evening", When::Evening),
+            ("tomorrow", When::Date(d("2026-10-10"))),
+            ("tom", When::Date(d("2026-10-10"))),
+            ("tmr", When::Date(d("2026-10-10"))),
+            ("anytime", When::Anytime),
+            ("someday", When::Someday),
+            ("inbox", When::Inbox),
+            ("fri", When::Date(d("2026-10-16"))),
+            ("friday", When::Date(d("2026-10-16"))),
+            ("mon", When::Date(d("2026-10-12"))),
+            ("Saturday", When::Date(d("2026-10-10"))),
+            ("next week", When::Date(d("2026-10-12"))),
+            ("next month", When::Date(d("2026-11-01"))),
+            ("+3", When::Date(d("2026-10-12"))),
+            ("3d", When::Date(d("2026-10-12"))),
+            ("+3d", When::Date(d("2026-10-12"))),
+            ("+2w", When::Date(d("2026-10-23"))),
+            ("in 3 days", When::Date(d("2026-10-12"))),
+            ("in 1 day", When::Date(d("2026-10-10"))),
+            ("2w", When::Date(d("2026-10-23"))),
+            ("in 2 weeks", When::Date(d("2026-10-23"))),
+            ("2026-10-20", When::Date(d("2026-10-20"))),
+            ("oct 20", When::Date(d("2026-10-20"))),
+            ("20 oct", When::Date(d("2026-10-20"))),
+            ("October 20", When::Date(d("2026-10-20"))),
+            ("oct 9", When::Date(d("2026-10-09"))),
+            ("oct 8", When::Date(d("2027-10-08"))),
+            ("jan 5", When::Date(d("2027-01-05"))),
+            ("  Tomorrow  ", When::Date(d("2026-10-10"))),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(parse_when(input, today()), Ok(*expected), "input {input:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        for input in ["blurp", "2026-13-01", "", "feb 30", "in x days"] {
+            let err = parse_when(input, today()).unwrap_err();
+            assert!(err.starts_with("Unrecognized date"), "{input:?} -> {err}");
+        }
+    }
+
+    #[test]
+    fn parses_times() {
+        use chrono::NaiveTime;
+        let t = |h, m| Some(NaiveTime::from_hms_opt(h, m, 0).unwrap());
+        let cases: &[(&str, When, Option<NaiveTime>)] = &[
+            ("tomorrow 9:00", When::Date(d("2026-10-10")), t(9, 0)),
+            ("fri at 18:30", When::Date(d("2026-10-16")), t(18, 30)),
+            ("today 8am", When::Today, t(8, 0)),
+            ("tonight 9pm", When::Evening, t(21, 0)),
+            ("2026-10-20@07:15", When::Date(d("2026-10-20")), t(7, 15)),
+            ("oct 20 at 12pm", When::Date(d("2026-10-20")), t(12, 0)),
+            ("12am", When::Today, t(0, 0)),
+            ("someday", When::Someday, None),
+            ("oct 20", When::Date(d("2026-10-20")), None),
+        ];
+        for (input, when, time) in cases {
+            assert_eq!(parse_when_time(input, today()), Ok((*when, *time)), "{input:?}");
+        }
+        assert!(parse_when_time("tomorrow 25:00", today()).is_err());
+        assert!(parse_when_time("someday 9am", today()).is_err(), "times need a day");
+    }
+
+    #[test]
+    fn extracts_trailing_when_phrases() {
+        use chrono::NaiveTime;
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let cases: &[(&str, &str, Option<Scheduled>)] = &[
+            ("Pay rent tomorrow", "Pay rent", Some((When::Date(d("2026-10-10")), None))),
+            ("Call mom friday 9am", "Call mom", Some((When::Date(d("2026-10-16")), nine))),
+            ("Learn guitar someday", "Learn guitar", Some((When::Someday, None))),
+            ("Review PR in 3 days", "Review PR", Some((When::Date(d("2026-10-12")), None))),
+            ("Dentist oct 20 at 9:00", "Dentist", Some((When::Date(d("2026-10-20")), nine))),
+            ("Read tonight", "Read", Some((When::Evening, None))),
+            ("Plan trip next week", "Plan trip", Some((When::Date(d("2026-10-12")), None))),
+            ("Call Tom", "Call Tom", None),
+            ("Check inbox", "Check inbox", None),
+            ("Buy 2 apples", "Buy 2 apples", None),
+            ("Enjoy the sun", "Enjoy the sun", None),
+            ("tomorrow", "tomorrow", None),
+        ];
+        for (input, title, when) in cases {
+            assert_eq!(split_title_when(input, today()), (title.to_string(), *when), "{input:?}");
+        }
+    }
+}

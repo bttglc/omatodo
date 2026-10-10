@@ -1,0 +1,1288 @@
+//! Application state: which place is shown, the cursor, the input mode, and how key presses
+//! become store changes. The clock is passed in so behavior across midnight is testable.
+
+pub mod editor;
+pub mod picker;
+pub mod view;
+
+use anyhow::Result;
+use chrono::{DateTime, FixedOffset, Local};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+use crate::config::Config;
+use crate::domain::parse::{parse_when, parse_when_time, split_title_when};
+use crate::domain::repeat;
+use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
+use crate::domain::sections::SectionKey;
+use crate::domain::sidebar::{sidebar_entries, Place, SidebarEntry};
+use crate::domain::task::{Kind, ListId, Start, Status, Task};
+use crate::domain::when::{placement, When};
+use crate::domain::world::World;
+use crate::keymap::{action_for, Action};
+use crate::store::{Destination, NewTask, OrderField, Snapshot, Store};
+use crate::theme::Theme;
+use editor::{EditOutcome, LineEditor, TextArea};
+use picker::{PickItem, PickOutcome, PickValue, Picker};
+pub use view::{Row, View};
+
+/// Setting key holding the unix time of the last "Log Completed".
+const MANUAL_LOG_KEY: &str = "manual_log_time";
+/// Gap between manual positions of newly appended items.
+const INDEX_STEP: i64 = 10;
+/// How many places Backspace remembers.
+const HISTORY: usize = 50;
+/// How many changes `u` can undo.
+const UNDO_LEVELS: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Sidebar,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Existing(i64),
+    New { above: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmKind {
+    EmptyTrash,
+    /// Complete or cancel a project together with its open to-dos.
+    CloseProject { id: i64, status: Status },
+    DeleteArea(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    NewProject { area: Option<i64> },
+    NewArea,
+    NewHeading { project: i64 },
+    RenameArea(i64),
+    Tags(i64),
+}
+
+impl PromptKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            PromptKind::NewProject { .. } => "New project",
+            PromptKind::NewArea => "New area",
+            PromptKind::NewHeading { .. } => "New heading",
+            PromptKind::RenameArea(_) => "Rename area",
+            PromptKind::Tags(_) => "Tags (comma-separated)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    EditTitle(LineEditor, Target),
+    EditNotes(TextArea, i64),
+    When(LineEditor, i64),
+    Deadline(LineEditor, i64),
+    Repeat(LineEditor, i64),
+    Filter(LineEditor),
+    Prompt(PromptKind, LineEditor),
+    Move(Picker, i64),
+    TagPick(Picker),
+    Search(Picker),
+    Checklist(ChecklistState),
+    Confirm(ConfirmKind),
+    Help,
+}
+
+/// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
+/// edited (`None` = a new item appended at the end).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChecklistState {
+    pub task: i64,
+    pub cursor: usize,
+    pub edit: Option<(LineEditor, Option<i64>)>,
+}
+
+/// What a mouse click landed on, as resolved by the UI's hit map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickTarget {
+    Place(Place),
+    /// A row of the list pane (index into `view.rows`); `checkbox` when the click hit its box.
+    Row { row: usize, checkbox: bool },
+    /// Empty space; only closes overlays.
+    Elsewhere,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppEvent {
+    Key(KeyEvent),
+    Click(ClickTarget),
+    /// Mouse wheel over the sidebar (switches places) or the list (moves the selection).
+    Scroll { sidebar: bool, down: bool },
+    ThemeChanged,
+    Tick,
+    Resize,
+}
+
+/// Delivers a reminder: (title, body).
+pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
+
+/// Two clicks on the same row within this many milliseconds open/edit it.
+const DOUBLE_CLICK_MS: i64 = 400;
+
+pub struct App {
+    store: Store,
+    config: Config,
+    theme: Theme,
+    place: Place,
+    history: Vec<Place>,
+    focus: Focus,
+    /// Index into `view.selectable`.
+    cursor: usize,
+    sidebar: Vec<SidebarEntry>,
+    filter: String,
+    tag_filter: Option<i64>,
+    mode: Mode,
+    status: Option<String>,
+    quit: bool,
+    world: World,
+    ctx: Ctx,
+    offset: FixedOffset,
+    view: View,
+    /// Task to select after the next reload (e.g. one just created).
+    select_id: Option<i64>,
+    /// Row and time (ms) of the previous click, for double-click detection.
+    last_click: Option<(usize, i64)>,
+    /// Delivers due reminders (title, body); none in tests unless set.
+    notifier: Option<Notifier>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+}
+
+impl App {
+    pub fn new(store: Store, config: Config, theme: Theme, now: DateTime<Local>) -> Result<App> {
+        let mut app = App {
+            store,
+            config,
+            theme,
+            place: Place::List(ListId::Today),
+            history: Vec::new(),
+            focus: Focus::List,
+            cursor: 0,
+            sidebar: Vec::new(),
+            filter: String::new(),
+            tag_filter: None,
+            mode: Mode::Normal,
+            status: None,
+            quit: false,
+            world: World::default(),
+            ctx: Ctx { today: now.date_naive(), now: now.timestamp(), log_cutoff: i64::MIN },
+            offset: *now.offset(),
+            view: View::default(),
+            select_id: None,
+            last_click: None,
+            notifier: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        app.reload(now)?;
+        Ok(app)
+    }
+
+    pub fn handle(&mut self, event: AppEvent, now: DateTime<Local>) {
+        let result = match event {
+            AppEvent::Key(key) if self.mode == Mode::Normal && matches!(action_for(key), Some(Action::Undo | Action::Redo)) => {
+                self.status = None;
+                self.undo_redo(action_for(key) == Some(Action::Undo))
+            }
+            AppEvent::Key(key) => {
+                self.status = None;
+                self.recording(|app| app.on_key(key, now))
+            }
+            AppEvent::ThemeChanged => {
+                let (theme, warning) = Theme::load();
+                self.theme = theme;
+                self.status = warning;
+                Ok(())
+            }
+            AppEvent::Click(target) => {
+                self.status = None;
+                self.recording(|app| app.on_click(target, now))
+            }
+            AppEvent::Scroll { sidebar, down } => {
+                if self.mode == Mode::Normal {
+                    let action = if down { Action::Down } else { Action::Up };
+                    if sidebar {
+                        self.move_sidebar(action);
+                    } else {
+                        self.focus = Focus::List;
+                        self.move_cursor(action);
+                    }
+                }
+                Ok(())
+            }
+            AppEvent::Tick | AppEvent::Resize => Ok(()),
+        };
+        if let Err(e) = result.and_then(|_| self.reload(now)) {
+            self.status = Some(format!("Error: {e:#}"));
+        }
+    }
+
+    /// Runs a user action; if it wrote anything, the state before it becomes an undo step.
+    fn recording(&mut self, action: impl FnOnce(&mut App) -> Result<()>) -> Result<()> {
+        let before = self.store.total_changes()?;
+        let snapshot = self.store.snapshot()?;
+        let result = action(self);
+        if self.store.total_changes()? != before {
+            self.undo.push(snapshot);
+            if self.undo.len() > UNDO_LEVELS {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        result
+    }
+
+    fn undo_redo(&mut self, undo: bool) -> Result<()> {
+        let (from, label) = if undo { (&mut self.undo, "undo") } else { (&mut self.redo, "redo") };
+        let Some(target) = from.pop() else {
+            self.status = Some(format!("Nothing to {label}"));
+            return Ok(());
+        };
+        let current = self.store.snapshot()?;
+        self.store.restore(&target)?;
+        if undo { self.redo.push(current) } else { self.undo.push(current) }
+        self.status = Some(if undo { "Undone".to_string() } else { "Redone".to_string() });
+        Ok(())
+    }
+
+    // ----- read access for the UI and tests -----
+
+    /// Turns on reminder notifications while the app runs.
+    pub fn set_notifier(&mut self, notifier: Notifier) {
+        self.notifier = Some(notifier);
+    }
+
+    pub fn place(&self) -> Place {
+        self.place
+    }
+
+    pub fn focus(&self) -> Focus {
+        self.focus
+    }
+
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    pub fn set_status(&mut self, message: Option<String>) {
+        self.status = message;
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    pub fn tag_filter(&self) -> Option<i64> {
+        self.tag_filter
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub fn sidebar(&self) -> &[SidebarEntry] {
+        &self.sidebar
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.world.tasks
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn ctx(&self) -> &Ctx {
+        &self.ctx
+    }
+
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    /// Display name of a place.
+    pub fn place_title(&self, place: Place) -> String {
+        match place {
+            Place::List(list) => list.title().to_string(),
+            Place::Project(id) => self.world.task(id).map_or_else(String::new, |t| t.title.clone()),
+            Place::Area(id) => self.world.area(id).map_or_else(String::new, |a| a.title.clone()),
+        }
+    }
+
+    /// Index into `view.rows` of the cursor, if the view has anything selectable.
+    pub fn selected_row_index(&self) -> Option<usize> {
+        self.view.selectable.get(self.cursor).copied()
+    }
+
+    fn selected_row(&self) -> Option<&Row> {
+        self.selected_row_index().map(|i| &self.view.rows[i])
+    }
+
+    pub fn selected_task(&self) -> Option<&Task> {
+        match self.selected_row()? {
+            Row::Task(task, _) => Some(task),
+            _ => None,
+        }
+    }
+
+    /// The selected task, including projects and headings that appear as section headers.
+    fn selected_item(&self) -> Option<Task> {
+        match self.selected_row()? {
+            Row::Task(task, _) => Some(task.clone()),
+            Row::Header(_, SectionKey::Project(id) | SectionKey::Heading(id)) => self.world.task(*id).cloned(),
+            _ => None,
+        }
+    }
+
+    fn selected_key(&self) -> Option<&SectionKey> {
+        match self.selected_row()? {
+            Row::Task(_, key) | Row::Header(_, key) => Some(key),
+            Row::Empty(_) => None,
+        }
+    }
+
+    /// The place the sidebar cursor is on (the current place when the list has focus).
+    pub fn sidebar_place(&self) -> Place {
+        self.place
+    }
+
+    /// Open to-dos per list, for the sidebar badges.
+    pub fn counts(&self) -> Vec<(ListId, usize)> {
+        ListId::ALL.iter().map(|l| (*l, open_count(&self.world, *l, &self.ctx))).collect()
+    }
+
+    // ----- loading -----
+
+    fn reload(&mut self, now: DateTime<Local>) -> Result<()> {
+        let previous = self.select_id.take().or_else(|| self.selected_task().map(|t| t.id));
+        let today = now.date_naive();
+        self.store.run_repeats(today, now.timestamp())?;
+        self.store.promote_due(today, now.timestamp())?;
+        if let Some(notify) = &self.notifier {
+            for task in self.store.due_reminders(now.naive_local())? {
+                let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+                notify(&task.title, &format!("Reminder · {time}"));
+                self.store.mark_reminded(task.id, today)?;
+            }
+        }
+        self.reload_world()?;
+
+        let manual: Option<i64> = self.store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
+        let midnight = today
+            .and_hms_opt(0, 0, 0)
+            .and_then(|m| m.and_local_timezone(Local).earliest())
+            .map_or(now.timestamp(), |m| m.timestamp());
+        let cutoff = log_cutoff(self.config.logbook, now.timestamp(), midnight, manual).max(manual.unwrap_or(i64::MIN));
+        self.ctx = Ctx { today, now: now.timestamp(), log_cutoff: cutoff };
+        self.offset = *now.offset();
+        self.sidebar = sidebar_entries(&self.world, &self.ctx);
+
+        if !self.place_exists(self.place) {
+            self.place = Place::List(ListId::Today);
+            self.cursor = 0;
+        }
+        let history = std::mem::take(&mut self.history);
+        self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
+        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+
+        let found = previous.and_then(|id| {
+            self.view
+                .selectable
+                .iter()
+                .position(|&i| matches!(&self.view.rows[i], Row::Task(t, _) if t.id == id))
+        });
+        let last = self.view.selectable.len().saturating_sub(1);
+        self.cursor = found.unwrap_or(self.cursor.min(last));
+        Ok(())
+    }
+
+    fn world_has(&self, place: Place) -> bool {
+        match place {
+            Place::List(_) => true,
+            Place::Project(id) => self.world.task(id).is_some_and(|t| t.kind == Kind::Project),
+            Place::Area(id) => self.world.area(id).is_some(),
+        }
+    }
+
+    fn place_exists(&self, place: Place) -> bool {
+        self.world_has(place)
+    }
+
+    // ----- navigation -----
+
+    fn sidebar_places(&self) -> Vec<Place> {
+        self.sidebar
+            .iter()
+            .filter_map(|e| match e {
+                SidebarEntry::Place(p, _) => Some(*p),
+                SidebarEntry::Spacer => None,
+            })
+            .collect()
+    }
+
+    /// Shows `place`; `remember` pushes the current place for Backspace.
+    fn show_place(&mut self, place: Place, remember: bool) {
+        if self.place == place {
+            return;
+        }
+        if remember {
+            self.history.push(self.place);
+            if self.history.len() > HISTORY {
+                self.history.remove(0);
+            }
+        }
+        self.place = place;
+        self.cursor = 0;
+        self.filter.clear();
+        self.tag_filter = None;
+        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+    }
+
+    fn go_back(&mut self) {
+        while let Some(previous) = self.history.pop() {
+            if self.world_has(previous) {
+                self.show_place(previous, false);
+                return;
+            }
+        }
+    }
+
+    fn move_sidebar(&mut self, action: Action) {
+        let places = self.sidebar_places();
+        let current = places.iter().position(|p| *p == self.place).unwrap_or(0);
+        let next = match action {
+            Action::Up => current.saturating_sub(1),
+            Action::Down => (current + 1).min(places.len() - 1),
+            Action::Top => 0,
+            _ => places.len() - 1,
+        };
+        self.show_place(places[next], false);
+    }
+
+    fn move_cursor(&mut self, action: Action) {
+        if self.focus == Focus::Sidebar {
+            self.move_sidebar(action);
+            return;
+        }
+        let last = self.view.selectable.len().saturating_sub(1);
+        self.cursor = match action {
+            Action::Up => self.cursor.saturating_sub(1),
+            Action::Down => (self.cursor + 1).min(last),
+            Action::Top => 0,
+            _ => last,
+        };
+    }
+
+    // ----- input -----
+
+    fn on_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
+        let mode = std::mem::replace(&mut self.mode, Mode::Normal);
+        match mode {
+            Mode::Normal => self.on_normal_key(key, now),
+            Mode::Help => Ok(()),
+            Mode::Confirm(kind) => {
+                if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
+                    self.confirm(kind, now)?;
+                }
+                Ok(())
+            }
+            Mode::EditTitle(mut editor, target) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::EditTitle(editor, target);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
+            },
+            Mode::EditNotes(mut area, id) => match area.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::EditNotes(area, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => self.store.update_notes(id, text.trim_end(), now.timestamp()),
+            },
+            Mode::When(mut editor, id) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::When(editor, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today) {
+                    Ok((when, time)) => {
+                        self.apply_when(id, when, now)?;
+                        if time.is_some() {
+                            self.store.set_reminder(id, time, now.timestamp())?;
+                        }
+                        Ok(())
+                    }
+                    Err(message) => {
+                        self.status = Some(message);
+                        self.mode = Mode::When(editor, id);
+                        Ok(())
+                    }
+                },
+            },
+            Mode::Repeat(mut editor, id) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::Repeat(editor, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => match repeat::parse_rule(&text) {
+                    Ok(rule) => {
+                        self.store.set_repeat(id, rule.as_ref(), self.ctx.today, now.timestamp())?;
+                        self.status = Some(match &rule {
+                            Some(rule) => format!("Repeats: {}", repeat::describe(rule)),
+                            None => "Stopped repeating".to_string(),
+                        });
+                        Ok(())
+                    }
+                    Err(message) => {
+                        self.status = Some(message);
+                        self.mode = Mode::Repeat(editor, id);
+                        Ok(())
+                    }
+                },
+            },
+            Mode::Deadline(mut editor, id) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::Deadline(editor, id);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => {
+                    let trimmed = text.trim().to_lowercase();
+                    if trimmed.is_empty() || trimmed == "none" {
+                        return self.store.set_deadline(id, None, now.timestamp());
+                    }
+                    let day = match parse_when(&text, self.ctx.today) {
+                        Ok(When::Date(d)) => Ok(d),
+                        Ok(When::Today | When::Evening) => Ok(self.ctx.today),
+                        Ok(_) => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
+                        Err(e) => Err(e),
+                    };
+                    match day {
+                        Ok(d) => self.store.set_deadline(id, Some(d), now.timestamp()),
+                        Err(message) => {
+                            self.status = Some(message);
+                            self.mode = Mode::Deadline(editor, id);
+                            Ok(())
+                        }
+                    }
+                }
+            },
+            Mode::Filter(mut editor) => {
+                match editor.handle(key) {
+                    EditOutcome::Continue => {
+                        self.filter = editor.text().to_string();
+                        self.mode = Mode::Filter(editor);
+                    }
+                    EditOutcome::Submit(text) => self.filter = text,
+                    EditOutcome::Cancel => self.filter.clear(),
+                }
+                Ok(())
+            }
+            Mode::Prompt(kind, mut editor) => match editor.handle(key) {
+                EditOutcome::Continue => {
+                    self.mode = Mode::Prompt(kind, editor);
+                    Ok(())
+                }
+                EditOutcome::Cancel => Ok(()),
+                EditOutcome::Submit(text) => self.submit_prompt(kind, text.trim(), now),
+            },
+            Mode::TagPick(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::TagPick(picker),
+                    PickOutcome::Cancel => {}
+                    PickOutcome::Chosen(PickValue::Tag(tag)) => {
+                        self.tag_filter = tag;
+                        self.cursor = 0;
+                    }
+                    PickOutcome::Chosen(_) => {}
+                }
+                Ok(())
+            }
+            Mode::Checklist(state) => self.on_checklist_key(state, key),
+            Mode::Search(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Search(picker),
+                    PickOutcome::Chosen(PickValue::Goto(place, task)) => {
+                        self.show_place(place, true);
+                        self.focus = Focus::List;
+                        self.select_id = task;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+            Mode::Move(mut picker, id) => match picker.handle(key) {
+                PickOutcome::Continue => {
+                    self.mode = Mode::Move(picker, id);
+                    Ok(())
+                }
+                PickOutcome::Cancel => Ok(()),
+                PickOutcome::Chosen(value) => {
+                    let label = picker.matches().get(picker.selected).map(|i| i.label.clone()).unwrap_or_default();
+                    if let PickValue::Destination(destination) = value {
+                        self.store.move_task(id, destination, now.timestamp())?;
+                        self.status = Some(format!("Moved to {label}"));
+                    }
+                    Ok(())
+                }
+            },
+        }
+    }
+
+    fn on_click(&mut self, target: ClickTarget, now: DateTime<Local>) -> Result<()> {
+        match self.mode {
+            Mode::Help => {
+                self.mode = Mode::Normal;
+                return Ok(());
+            }
+            Mode::Normal => {}
+            // Editing and prompts stay keyboard-driven; a stray click must not lose typed text.
+            _ => return Ok(()),
+        }
+        match target {
+            ClickTarget::Place(place) => {
+                self.show_place(place, true);
+                self.focus = Focus::List;
+            }
+            ClickTarget::Row { row, checkbox } => {
+                let Some(position) = self.view.selectable.iter().position(|&i| i == row) else {
+                    return Ok(());
+                };
+                self.cursor = position;
+                self.focus = Focus::List;
+                let ms = now.timestamp_millis();
+                if checkbox {
+                    self.last_click = None;
+                    if let Some(task) = self.selected_task().cloned() {
+                        return self.on_task_action(Action::Complete, task, now);
+                    }
+                    return Ok(());
+                }
+                let double = matches!(self.last_click, Some((r, t)) if r == row && ms - t <= DOUBLE_CLICK_MS);
+                self.last_click = if double { None } else { Some((row, ms)) };
+                if double {
+                    return self.open_selected(now);
+                }
+            }
+            ClickTarget::Elsewhere => {}
+        }
+        Ok(())
+    }
+
+    fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
+        let Some(action) = action_for(key) else { return Ok(()) };
+        let ts = now.timestamp();
+        if self.focus == Focus::Sidebar
+            && let Some(done) = self.on_sidebar_action(action, now)?
+        {
+            return Ok(done);
+        }
+        match action {
+            Action::Quit => self.quit = true,
+            Action::Help => self.mode = Mode::Help,
+            Action::FocusSidebar => self.focus = Focus::Sidebar,
+            Action::FocusList => self.focus = Focus::List,
+            Action::ToggleFocus => {
+                self.focus = if self.focus == Focus::List { Focus::Sidebar } else { Focus::List };
+            }
+            Action::Jump(list) => {
+                self.show_place(Place::List(list), true);
+                self.focus = Focus::List;
+            }
+            Action::Back => self.go_back(),
+            Action::Up | Action::Down | Action::Top | Action::Bottom => self.move_cursor(action),
+            Action::Filter => self.mode = Mode::Filter(LineEditor::new(&self.filter)),
+            Action::ClearFilter => {
+                self.filter.clear();
+                self.tag_filter = None;
+            }
+            Action::TagFilter => {
+                let mut items = vec![PickItem::new("All to-dos", "", PickValue::Tag(None))];
+                items.extend(self.world.tags.iter().map(|t| PickItem::new(format!("#{}", t.title), "", PickValue::Tag(Some(t.id)))));
+                self.mode = Mode::TagPick(Picker::new("Filter by tag", items));
+            }
+            Action::Open => self.open_selected(now)?,
+            Action::NewBelow | Action::NewAbove => {
+                if matches!(self.place, Place::List(ListId::Logbook | ListId::Trash)) {
+                    self.status = Some(format!("Can't add to-dos to {}", self.place_title(self.place)));
+                } else {
+                    self.focus = Focus::List;
+                    self.mode = Mode::EditTitle(LineEditor::new(""), Target::New { above: action == Action::NewAbove });
+                }
+            }
+            Action::NewProject => {
+                let area = match self.place {
+                    Place::Area(id) => Some(id),
+                    Place::Project(id) => self.world.task(id).and_then(|p| p.area),
+                    Place::List(_) => None,
+                };
+                self.mode = Mode::Prompt(PromptKind::NewProject { area }, LineEditor::new(""));
+            }
+            Action::NewArea => self.mode = Mode::Prompt(PromptKind::NewArea, LineEditor::new("")),
+            Action::Search => self.mode = Mode::Search(self.search_picker()),
+            Action::NewHeading => match self.place {
+                Place::Project(project) => {
+                    self.mode = Mode::Prompt(PromptKind::NewHeading { project }, LineEditor::new(""));
+                }
+                _ => self.status = Some("Open a project to add headings".to_string()),
+            },
+            Action::LogNow => {
+                self.store.set_setting(MANUAL_LOG_KEY, &ts.to_string())?;
+                self.status = Some("Moved completed to-dos to the Logbook".to_string());
+            }
+            Action::EmptyTrash if self.place != Place::List(ListId::Trash) => {
+                self.status = Some("E empties the Trash; open it with 7".to_string());
+            }
+            Action::EmptyTrash => {
+                self.mode = Mode::Confirm(ConfirmKind::EmptyTrash);
+                self.status = Some("Empty Trash permanently? (y/n)".to_string());
+            }
+            _ => {
+                if let Some(task) = self.selected_item() {
+                    self.on_task_action(action, task, now)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sidebar-specific meaning of a few keys; `None` lets the normal handling run.
+    fn on_sidebar_action(&mut self, action: Action, now: DateTime<Local>) -> Result<Option<()>> {
+        let ts = now.timestamp();
+        match (action, self.place) {
+            (Action::Open, _) => self.focus = Focus::List,
+            (Action::EditTitle, Place::Area(id)) => {
+                let title = self.place_title(Place::Area(id));
+                self.mode = Mode::Prompt(PromptKind::RenameArea(id), LineEditor::new(&title));
+            }
+            (Action::EditTitle, Place::Project(id)) => {
+                let title = self.place_title(Place::Project(id));
+                self.mode = Mode::EditTitle(LineEditor::new(&title), Target::Existing(id));
+            }
+            (Action::Trash, Place::Area(id)) => {
+                self.mode = Mode::Confirm(ConfirmKind::DeleteArea(id));
+                self.status = Some(format!(
+                    "Delete area \"{}\"? Its projects and to-dos go to the Trash. (y/n)",
+                    self.place_title(Place::Area(id))
+                ));
+            }
+            (Action::Trash, Place::Project(id)) => self.store.set_trashed(id, true, ts)?,
+            (Action::EditTitle | Action::Trash, Place::List(_)) => {}
+            _ => return Ok(None),
+        }
+        Ok(Some(()))
+    }
+
+    fn open_selected(&mut self, now: DateTime<Local>) -> Result<()> {
+        let Some(row) = self.selected_row().cloned() else { return Ok(()) };
+        match row {
+            Row::Header(_, SectionKey::Project(id)) => self.show_place(Place::Project(id), true),
+            Row::Header(_, SectionKey::Area(id)) => self.show_place(Place::Area(id), true),
+            Row::Task(task, _) if task.kind == Kind::Project => self.show_place(Place::Project(task.id), true),
+            _ => {
+                if let Some(task) = self.selected_item() {
+                    self.on_task_action(Action::EditTitle, task, now)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn on_task_action(&mut self, action: Action, task: Task, now: DateTime<Local>) -> Result<()> {
+        let ts = now.timestamp();
+        let heading = task.kind == Kind::Heading;
+        if task.is_template() {
+            // Repeat templates only take title, notes and rule edits; trashing stops the repeat.
+            return match action {
+                Action::EditTitle => {
+                    self.mode = Mode::EditTitle(LineEditor::new(&task.title), Target::Existing(task.id));
+                    Ok(())
+                }
+                Action::EditNotes => {
+                    self.mode = Mode::EditNotes(TextArea::new(&task.notes), task.id);
+                    Ok(())
+                }
+                Action::Repeat => {
+                    let rule = task.repeat_rule.clone().unwrap_or_default();
+                    self.mode = Mode::Repeat(LineEditor::new(&rule), task.id);
+                    Ok(())
+                }
+                Action::Trash => {
+                    self.store.set_repeat(task.id, None, self.ctx.today, ts)?;
+                    self.status = Some("Stopped repeating".to_string());
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+        match action {
+            Action::Complete | Action::Cancel if heading => {}
+            Action::Complete | Action::Cancel => {
+                let target = if action == Action::Complete { Status::Completed } else { Status::Canceled };
+                let next = if task.status == target { Status::Open } else { target };
+                self.change_status(&task, next, ts)?;
+            }
+            Action::When(_) | Action::WhenPrompt if heading => {}
+            Action::When(_) if task.trashed => self.status = Some("Restore it first (r)".to_string()),
+            Action::When(when) => self.apply_when(task.id, when, now)?,
+            Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), task.id),
+            Action::EditTags if !heading => {
+                let current: Vec<String> = self.world.tags_of(task.id).iter().map(|t| t.title.clone()).collect();
+                self.mode = Mode::Prompt(PromptKind::Tags(task.id), LineEditor::new(&current.join(", ")));
+            }
+            Action::Checklist if task.kind == Kind::Todo => {
+                self.mode = Mode::Checklist(ChecklistState { task: task.id, cursor: 0, edit: None });
+            }
+            Action::Repeat if task.kind == Kind::Todo => {
+                let rule = task.repeat_template.and_then(|t| self.world.task(t)).and_then(|t| t.repeat_rule.clone());
+                self.mode = Mode::Repeat(LineEditor::new(&rule.unwrap_or_default()), task.id);
+            }
+            Action::Deadline => {
+                let current = task.deadline.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+                self.mode = Mode::Deadline(LineEditor::new(&current), task.id);
+            }
+            Action::EditTitle => self.mode = Mode::EditTitle(LineEditor::new(&task.title), Target::Existing(task.id)),
+            Action::EditNotes if !heading => self.mode = Mode::EditNotes(TextArea::new(&task.notes), task.id),
+            Action::Trash if heading => self.store.delete_heading(task.id, ts)?,
+            Action::Trash if !task.trashed => self.store.set_trashed(task.id, true, ts)?,
+            Action::Restore if task.trashed => self.store.set_trashed(task.id, false, ts)?,
+            Action::MoveUp | Action::MoveDown if !heading => self.move_task(&task, action == Action::MoveUp)?,
+            Action::Move if !heading => self.mode = Mode::Move(self.move_picker(&task), task.id),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Projects with open to-dos ask before closing them all; everything else changes directly.
+    fn change_status(&mut self, task: &Task, status: Status, ts: i64) -> Result<()> {
+        if task.kind == Kind::Project && status != Status::Open {
+            let open = self.world.children(task.id).iter().filter(|t| t.status == Status::Open && !t.trashed).count();
+            if open > 0 {
+                let verb = if status == Status::Completed { "Complete" } else { "Cancel" };
+                self.mode = Mode::Confirm(ConfirmKind::CloseProject { id: task.id, status });
+                self.status = Some(format!(
+                    "{verb} \"{}\" and its {open} open to-do{}? (y/n)",
+                    task.title,
+                    if open == 1 { "" } else { "s" }
+                ));
+                return Ok(());
+            }
+            self.store.set_status_with_children(task.id, status, ts)?;
+            return Ok(());
+        }
+        self.store.set_status(task.id, status, ts)?;
+        if status != Status::Open && task.repeat_template.is_some() {
+            self.store.on_completed(task.id, self.ctx.today, ts)?;
+        }
+        Ok(())
+    }
+
+    fn confirm(&mut self, kind: ConfirmKind, now: DateTime<Local>) -> Result<()> {
+        let ts = now.timestamp();
+        match kind {
+            ConfirmKind::EmptyTrash => {
+                let deleted = self.store.empty_trash()?;
+                self.status = Some(format!("Deleted {deleted} item{}", if deleted == 1 { "" } else { "s" }));
+            }
+            ConfirmKind::CloseProject { id, status } => {
+                self.store.set_status_with_children(id, status, ts)?;
+            }
+            ConfirmKind::DeleteArea(id) => {
+                self.store.delete_area(id, ts)?;
+                if self.place == Place::Area(id) {
+                    self.place = Place::List(ListId::Today);
+                    self.cursor = 0;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
+        if let PromptKind::Tags(task) = kind {
+            let names: Vec<String> = text.split(',').map(|n| n.trim().to_string()).collect();
+            return self.store.set_task_tags(task, &names);
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        let ts = now.timestamp();
+        match kind {
+            PromptKind::NewProject { area } => {
+                let index = self.next_index(|t| t.kind == Kind::Project && t.area == area);
+                let id = self.store.insert(NewTask {
+                    kind: Kind::Project,
+                    title: text.to_string(),
+                    area,
+                    start: Start::Anytime,
+                    index,
+                    now: ts,
+                    ..NewTask::default()
+                })?;
+                self.reload_world()?;
+                self.show_place(Place::Project(id), true);
+                self.focus = Focus::List;
+            }
+            PromptKind::NewArea => {
+                let id = self.store.insert_area(text)?;
+                self.reload_world()?;
+                self.show_place(Place::Area(id), true);
+                self.focus = Focus::List;
+            }
+            PromptKind::NewHeading { project } => {
+                let index = self.next_index(|t| t.project == Some(project));
+                self.store.insert(NewTask {
+                    kind: Kind::Heading,
+                    title: text.to_string(),
+                    project: Some(project),
+                    start: Start::Anytime,
+                    index,
+                    now: ts,
+                    ..NewTask::default()
+                })?;
+            }
+            PromptKind::RenameArea(id) => self.store.rename_area(id, text)?,
+            PromptKind::Tags(_) => unreachable!("tags are submitted before the empty check"),
+        }
+        Ok(())
+    }
+
+    fn on_checklist_key(&mut self, mut state: ChecklistState, key: KeyEvent) -> Result<()> {
+        let items: Vec<i64> = self.world.checklist(state.task).iter().map(|i| i.id).collect();
+        if let Some((mut editor, item)) = state.edit.take() {
+            match editor.handle(key) {
+                EditOutcome::Continue => state.edit = Some((editor, item)),
+                EditOutcome::Cancel => {}
+                EditOutcome::Submit(text) => {
+                    let text = text.trim();
+                    match (item, text.is_empty()) {
+                        (_, true) => {}
+                        (Some(id), false) => self.store.rename_checklist_item(id, text)?,
+                        (None, false) => {
+                            self.store.add_checklist_item(state.task, text)?;
+                            state.cursor = items.len();
+                            // Keep going: Enter on an empty line ends entry.
+                            state.edit = Some((LineEditor::new(""), None));
+                        }
+                    }
+                }
+            }
+            self.mode = Mode::Checklist(state);
+            return Ok(());
+        }
+        let selected = items.get(state.cursor).copied();
+        let last = items.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
+            KeyCode::Char('j') | KeyCode::Down => state.cursor = (state.cursor + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => state.cursor = state.cursor.saturating_sub(1),
+            KeyCode::Char('n' | 'o') => state.edit = Some((LineEditor::new(""), None)),
+            KeyCode::Char('x' | ' ') => {
+                if let Some(id) = selected {
+                    let done = self.world.checklist(state.task).iter().any(|i| i.id == id && i.done);
+                    self.store.set_checklist_done(id, !done)?;
+                }
+            }
+            KeyCode::Char('i') | KeyCode::Enter => {
+                if let Some(item) = self.world.checklist(state.task).into_iter().find(|i| Some(i.id) == selected) {
+                    state.edit = Some((LineEditor::new(&item.title), Some(item.id)));
+                }
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if let Some(id) = selected {
+                    self.store.delete_checklist_item(id)?;
+                    state.cursor = state.cursor.min(items.len().saturating_sub(2));
+                }
+            }
+            KeyCode::Char(c @ ('J' | 'K')) => {
+                let other = if c == 'K' { state.cursor.checked_sub(1) } else { Some(state.cursor + 1).filter(|&p| p < items.len()) };
+                if let Some(other) = other {
+                    let mut ids = items.clone();
+                    ids.swap(state.cursor, other);
+                    self.store.reorder_checklist(&ids)?;
+                    state.cursor = other;
+                }
+            }
+            _ => {}
+        }
+        self.mode = Mode::Checklist(state);
+        Ok(())
+    }
+
+    fn reload_world(&mut self) -> Result<()> {
+        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?)
+            .with_tags(self.store.all_tags()?, self.store.task_tag_links()?)
+            .with_checklists(self.store.all_checklist_items()?);
+        Ok(())
+    }
+
+    /// Manual position after every task matching `sibling`.
+    fn next_index(&self, sibling: impl Fn(&Task) -> bool) -> i64 {
+        self.world.tasks.iter().filter(|t| sibling(t)).map(|t| t.index).max().map_or(0, |m| m + INDEX_STEP)
+    }
+
+    /// Where a task lives: its project, its area, or the first list that shows it. Logged to-dos
+    /// live in the Logbook (projects hide them).
+    fn home_of(&self, task: &Task) -> Place {
+        if task.kind == Kind::Project {
+            return Place::Project(task.id);
+        }
+        if crate::domain::rules::in_list(task, ListId::Logbook, &self.world, &self.ctx) {
+            return Place::List(ListId::Logbook);
+        }
+        if let Some(project) = self.world.project_of(task) {
+            return Place::Project(project.id);
+        }
+        if let Some(area) = task.area {
+            return Place::Area(area);
+        }
+        [ListId::Today, ListId::Inbox, ListId::Upcoming, ListId::Anytime, ListId::Someday, ListId::Logbook]
+            .into_iter()
+            .find(|l| crate::domain::rules::in_list(task, *l, &self.world, &self.ctx))
+            .map_or(Place::List(ListId::Anytime), Place::List)
+    }
+
+    fn search_picker(&self) -> Picker {
+        let mut items = Vec::new();
+        let mut tasks: Vec<&Task> = self
+            .world
+            .tasks
+            .iter()
+            .filter(|t| t.kind != Kind::Heading && !t.is_template() && !t.trashed)
+            .collect();
+        // Open items first, then most recently touched.
+        tasks.sort_by_key(|t| (t.status != Status::Open, std::cmp::Reverse(t.modified), t.id));
+        for task in tasks {
+            let home = self.home_of(task);
+            let mut hint = self.place_title(home);
+            if task.status != Status::Open {
+                hint.push_str(" · done");
+            }
+            let select = (task.kind != Kind::Project).then_some(task.id);
+            let mut item = PickItem::new(task.title.clone(), hint, PickValue::Goto(home, select));
+            item.search = task.notes.clone();
+            items.push(item);
+        }
+        items.extend(self.world.areas.iter().map(|a| PickItem::new(a.title.clone(), "Area", PickValue::Goto(Place::Area(a.id), None))));
+        Picker::new("Search", items)
+    }
+
+    fn move_picker(&self, task: &Task) -> Picker {
+        let mut items = Vec::new();
+        let item =
+            |label: String, hint: &str, destination: Destination| PickItem::new(label, hint, PickValue::Destination(destination));
+        let mut areas: Vec<_> = self.world.areas.iter().collect();
+        areas.sort_by_key(|a| (a.index, a.id));
+        if task.kind == Kind::Project {
+            items.push(item("No area".to_string(), "", Destination::NoArea));
+            items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
+            return Picker::new("Move project to", items);
+        }
+        items.push(item("Inbox".to_string(), "", Destination::Inbox));
+        items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
+        let mut projects: Vec<&Task> =
+            self.world.tasks.iter().filter(|t| t.kind == Kind::Project && is_live(t, &self.ctx)).collect();
+        projects.sort_by_key(|p| (p.index, p.id));
+        for project in projects {
+            let hint = self.world.area_of(project).map_or("Project".to_string(), |a| a.title.clone());
+            items.push(item(project.title.clone(), &hint, Destination::Project(project.id)));
+            for heading in self.world.headings(project.id).into_iter().filter(|h| is_live(h, &self.ctx)) {
+                items.push(item(format!("{} › {}", project.title, heading.title), "Heading", Destination::Heading(heading.id)));
+            }
+        }
+        Picker::new("Move to", items)
+    }
+
+    // ----- edits -----
+
+    fn apply_when(&mut self, id: i64, when: When, now: DateTime<Local>) -> Result<()> {
+        let mut place = placement(when, self.ctx.today);
+        // Taking a deadline-due task out of Today keeps it out until the deadline changes.
+        if let Some(task) = self.world.task(id)
+            && crate::domain::rules::deadline_due(task, &self.ctx)
+            && !matches!(when, When::Today | When::Evening)
+        {
+            self.store.suppress_deadline(id, now.timestamp())?;
+        }
+        if let Some(task) = self.world.task(id)
+            && is_today(task, &self.ctx)
+            && place.start == Start::Anytime
+            && place.start_date.is_some()
+            && task.evening == place.evening
+        {
+            place.to_today_top = false;
+        }
+        self.store.apply_placement(id, &place, now.timestamp())
+    }
+
+    /// Tasks that share a manual order with `like` in the current place, in display order.
+    fn order_group(&self, like: &Task) -> Vec<i64> {
+        let same_container = |t: &Task| t.project == like.project && t.area == like.area;
+        let ids = |tasks: Vec<&Task>| tasks.into_iter().map(|t| t.id).collect();
+        match self.place {
+            Place::List(list) => list_tasks(&self.world, list, &self.ctx)
+                .into_iter()
+                .filter(|t| match list {
+                    ListId::Today => t.evening == like.evening,
+                    ListId::Upcoming => t.start_date == like.start_date,
+                    ListId::Anytime | ListId::Someday => t.kind == like.kind && same_container(t),
+                    _ => true,
+                })
+                .map(|t| t.id)
+                .collect(),
+            Place::Project(project) => ids(
+                self.world
+                    .children(project)
+                    .into_iter()
+                    .filter(|t| is_live(t, &self.ctx) && t.heading == like.heading)
+                    .collect(),
+            ),
+            Place::Area(area) => {
+                let mut members: Vec<&Task> = self
+                    .world
+                    .tasks
+                    .iter()
+                    .filter(|t| t.kind == like.kind && t.area == Some(area) && is_live(t, &self.ctx))
+                    .collect();
+                members.sort_by_key(|t| (t.index, t.id));
+                ids(members)
+            }
+        }
+    }
+
+    fn order_field(&self) -> OrderField {
+        if self.place == Place::List(ListId::Today) { OrderField::TodayIndex } else { OrderField::Index }
+    }
+
+    fn move_task(&mut self, task: &Task, up: bool) -> Result<()> {
+        if matches!(self.place, Place::List(ListId::Logbook | ListId::Trash)) {
+            return Ok(());
+        }
+        if !self.filter.is_empty() {
+            self.status = Some("Clear the filter to reorder".to_string());
+            return Ok(());
+        }
+        let mut ids = self.order_group(task);
+        let Some(pos) = ids.iter().position(|&id| id == task.id) else { return Ok(()) };
+        let other = if up { pos.checked_sub(1) } else { Some(pos + 1).filter(|&p| p < ids.len()) };
+        if let Some(other) = other {
+            ids.swap(pos, other);
+            self.store.reorder(&ids, self.order_field())?;
+        }
+        Ok(())
+    }
+
+    fn submit_title(&mut self, title: &str, target: Target, now: DateTime<Local>) -> Result<()> {
+        if title.is_empty() {
+            return Ok(());
+        }
+        match target {
+            Target::Existing(id) => self.store.update_title(id, title, now.timestamp()),
+            Target::New { above } => self.create_task(title, above, now),
+        }
+    }
+
+    fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
+        let today = self.ctx.today;
+        let (title, when) = split_title_when(title, today);
+        let title = title.as_str();
+        let selected = self.selected_task().cloned();
+        let key = self.selected_key().cloned();
+        let mut new = NewTask { title: title.to_string(), now: now.timestamp(), ..NewTask::default() };
+        let container_from_key = |new: &mut NewTask| match &key {
+            Some(SectionKey::Project(p)) => new.project = Some(*p),
+            Some(SectionKey::Area(a)) => new.area = Some(*a),
+            _ => {}
+        };
+        match self.place {
+            Place::List(ListId::Inbox) => new.start = Start::Inbox,
+            Place::List(ListId::Today) => {
+                new.start = Start::Anytime;
+                new.start_date = Some(today);
+                new.evening = key == Some(SectionKey::Evening);
+            }
+            Place::List(ListId::Anytime) => {
+                new.start = Start::Anytime;
+                container_from_key(&mut new);
+            }
+            Place::List(ListId::Someday) => {
+                new.start = Start::Later;
+                container_from_key(&mut new);
+            }
+            Place::List(ListId::Upcoming) => {
+                let date = selected.as_ref().and_then(|t| t.start_date).or(match key {
+                    Some(SectionKey::Day(d)) | Some(SectionKey::Range(d, _)) => Some(d),
+                    _ => None,
+                });
+                new.start = Start::Later;
+                new.start_date = Some(date.unwrap_or(today + chrono::Duration::days(1)));
+            }
+            Place::List(ListId::Logbook | ListId::Trash) => return Ok(()),
+            Place::Project(project) => {
+                new.start = Start::Anytime;
+                new.project = Some(project);
+                if let Some(SectionKey::Heading(h)) = key {
+                    new.heading = Some(h);
+                }
+            }
+            Place::Area(area) => {
+                new.start = Start::Anytime;
+                new.area = Some(area);
+            }
+        }
+        let id = self.store.insert(new)?;
+
+        // Position it next to the selection within its ordering group.
+        self.reload_world()?;
+        let created = self.world.task(id).cloned().expect("just inserted");
+        let mut ids: Vec<i64> = self.order_group(&created).into_iter().filter(|&i| i != id).collect();
+        let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
+        let at = match (anchor, above) {
+            (Some(p), true) => p,
+            (Some(p), false) => p + 1,
+            (None, true) => 0,
+            (None, false) => ids.len(),
+        };
+        ids.insert(at, id);
+        self.store.reorder(&ids, self.order_field())?;
+        self.select_id = Some(id);
+        // A date at the end of the title schedules it ("Pay rent tomorrow").
+        if let Some((when, time)) = when {
+            self.apply_when(id, when, now)?;
+            if time.is_some() {
+                self.store.set_reminder(id, time, now.timestamp())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
