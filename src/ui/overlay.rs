@@ -36,6 +36,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ("Projects", &[
         ("P  A  H", "New project / area / heading"),
         ("m", "Move to project/area/…"),
+        ("+name %name", "In a new title: project / area"),
+        ("Tab", "Complete +name / %name"),
     ]),
     ("Edit", &[
         ("n o Space", "New to-do below"),
@@ -46,17 +48,18 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("J K", "Move down / up"),
         ("d  r", "Trash / restore"),
         ("u  Ctrl-r", "Undo / redo"),
+        ("U", "Open links in notes"),
+    ]),
+    ("Select", &[
+        ("v", "Mark / unmark"),
+        ("Shift ↓ ↑", "Extend the marks"),
+        ("Esc", "Clear the marks"),
     ]),
     ("Lists", &[
         ("L", "Log completed now"),
         ("E", "Empty Trash"),
+        (",", "Settings"),
         ("?  q", "This help / quit"),
-    ]),
-    ("Mouse", &[
-        ("Click", "Select · open a list"),
-        ("Click box", "Complete / reopen"),
-        ("Double-click", "Open / edit"),
-        ("Wheel", "Move / switch lists"),
     ]),
 ];
 
@@ -119,7 +122,8 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     let rect = centered(area, (area.width * 7 / 10).max(30), (area.height * 6 / 10).max(8));
     frame.render_widget(Clear, rect);
     let title = format!(" Notes · {} ", text::fit(task_title, (rect.width as usize).saturating_sub(12)));
-    let block = frame_block(theme, title).title_bottom(Span::styled(" Ctrl-S save · Esc Esc discard ", Style::new().fg(theme.dim)));
+    let block = frame_block(theme, title)
+        .title_bottom(Span::styled(" Ctrl-S save · Esc Esc discard · Ctrl-O $EDITOR ", Style::new().fg(theme.dim)));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     if inner.width == 0 || inner.height == 0 {
@@ -151,6 +155,61 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     frame.render_widget(Paragraph::new(lines), inner);
     let x = inner.x + (cursor.1 as u16).min(inner.width - 1);
     frame.set_cursor_position((x, inner.y + (cursor.0 - scroll) as u16));
+}
+
+/// "Show public holidays?" at start: Enter picks a country, n not now, d never.
+pub fn holiday_prompt(frame: &mut Frame, area: Rect, theme: &Theme) {
+    let rect = centered(area, 58.min(area.width), 6);
+    frame.render_widget(Clear, rect);
+    let block = frame_block(theme, " Holidays ".to_string());
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines = vec![
+        Line::styled(" Show public holidays?", Style::new().fg(theme.bright).add_modifier(Modifier::BOLD)),
+        Line::styled(" They're fetched once for your country, then kept offline.", Style::new().fg(theme.fg)),
+        Line::from(vec![
+            Span::styled(" Enter", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" pick a country · ", Style::new().fg(theme.dim)),
+            Span::styled("n", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" not now · ", Style::new().fg(theme.dim)),
+            Span::styled("d", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" don't ask again", Style::new().fg(theme.dim)),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The settings popup: one row per setting, its value on the right, the cursor row highlighted.
+pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
+    use crate::app::settings::{label, value, ROWS};
+    let theme = app.theme();
+    let rect = centered(area, 60.min(area.width), ROWS.len() as u16 + 4);
+    frame.render_widget(Clear, rect);
+    let block = frame_block(theme, " Settings ".to_string())
+        .title_bottom(Span::styled(" j/k move · h/l change · Esc close ", Style::new().fg(theme.dim)));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    if inner.height == 0 || inner.width < 10 {
+        return;
+    }
+    for (i, row) in ROWS.iter().enumerate() {
+        let y = inner.y + 1 + i as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        let shown = value(*row, app.config());
+        let name = text::fit(label(*row), (inner.width as usize).saturating_sub(text::width(&shown) + 4));
+        let gap = (inner.width as usize).saturating_sub(text::width(&name) + text::width(&shown) + 3);
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(name, Style::new().fg(theme.fg)),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(shown, Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::raw(" "),
+        ]);
+        let style = if i == cursor { selection_style(theme) } else { Style::new() };
+        frame.render_widget(Paragraph::new(line).style(style), Rect::new(inner.x, y, inner.width, 1));
+    }
 }
 
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {

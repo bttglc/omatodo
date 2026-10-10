@@ -42,6 +42,7 @@ fn titles(app: &App) -> Vec<String> {
             Row::Header(title, _) => format!("# {title}"),
             Row::Task(t, _) => t.title.clone(),
             Row::Empty(msg) => format!("({msg})"),
+            Row::Info(text) => format!("· {text}"),
         })
         .collect()
 }
@@ -281,109 +282,19 @@ fn counts_show_open_items() {
     assert_eq!(counts.iter().find(|(l, _)| *l == ListId::Today).unwrap().1, 0);
 }
 
-fn row_of(app: &App, title: &str) -> usize {
-    app.view().rows.iter().position(|r| matches!(r, Row::Task(t, _) if t.title == title)).unwrap()
-}
-
-fn click(app: &mut App, target: ClickTarget, now: DateTime<Local>) {
-    app.handle(AppEvent::Click(target), now);
-}
-
-#[test]
-fn click_on_sidebar_switches_list() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "h", now);
-    click(&mut app, ClickTarget::Place(Place::List(ListId::Someday)), now);
-    assert_eq!(app.place(), Place::List(ListId::Someday));
-    assert_eq!(app.focus(), Focus::List);
-}
-
-#[test]
-fn click_on_task_selects_it() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "1nA\nnB\nnC\n", now);
-    let row = row_of(&app, "A");
-    click(&mut app, ClickTarget::Row { row, checkbox: false }, now);
-    assert_eq!(app.selected_task().unwrap().title, "A");
-    assert_eq!(find(&app, "A").status, Status::Open, "a plain click does not complete");
-}
-
-#[test]
-fn click_on_checkbox_completes_and_reopens() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "2nA\nnB\n", now);
-    let row = row_of(&app, "A");
-    click(&mut app, ClickTarget::Row { row, checkbox: true }, now);
-    assert_eq!(find(&app, "A").status, Status::Completed);
-    assert_eq!(app.selected_task().unwrap().title, "A");
-    click(&mut app, ClickTarget::Row { row, checkbox: true }, now + Duration::seconds(5));
-    assert_eq!(find(&app, "A").status, Status::Open);
-}
-
-#[test]
-fn double_click_edits_title() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "1nA\nnB\n", now);
-    let row = row_of(&app, "A");
-    let later = now + Duration::seconds(10);
-    click(&mut app, ClickTarget::Row { row, checkbox: false }, later);
-    assert!(matches!(app.mode(), Mode::Normal));
-    click(&mut app, ClickTarget::Row { row, checkbox: false }, later + Duration::milliseconds(250));
-    assert!(matches!(app.mode(), Mode::EditTitle(_, Target::Existing(_))));
-    keys(&mut app, "\x1b", later);
-    let slow = later + Duration::seconds(3);
-    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow);
-    click(&mut app, ClickTarget::Row { row, checkbox: false }, slow + Duration::seconds(1));
-    assert!(matches!(app.mode(), Mode::Normal), "two slow clicks are not a double-click");
-}
-
-#[test]
-fn scroll_moves_selection_or_list() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "1nA\nnB\nnC\ngg", now);
-    app.handle(AppEvent::Scroll { sidebar: false, down: true }, now);
-    assert_eq!(app.selected_task().unwrap().title, "B");
-    app.handle(AppEvent::Scroll { sidebar: true, down: true }, now);
-    assert_eq!(app.place(), Place::List(ListId::Today));
-    assert_eq!(app.focus(), Focus::List, "scrolling the sidebar keeps list focus");
-}
-
-#[test]
-fn click_closes_help_and_is_ignored_while_editing() {
-    let now = at(9, 10);
-    let mut app = app_with(LogbookMode::Daily, now);
-    keys(&mut app, "1nA\n?", now);
-    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
-    assert!(matches!(app.mode(), Mode::Normal));
-    assert_eq!(app.place(), Place::List(ListId::Inbox), "the click only closed help");
-    keys(&mut app, "i", now);
-    click(&mut app, ClickTarget::Place(Place::List(ListId::Trash)), now);
-    assert!(matches!(app.mode(), Mode::EditTitle(..)));
-    assert_eq!(app.place(), Place::List(ListId::Inbox));
-}
-
-
 fn find_kind(app: &App, title: &str, kind: Kind) -> Task {
     app.tasks().iter().find(|t| t.title == title && t.kind == kind).cloned().unwrap()
 }
 
-thread_local! {
-    static CLICK_CLOCK: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-}
-
-/// Single-clicks a header; successive calls are seconds apart so they never form a double-click.
+/// Moves the cursor onto a section header with the keyboard.
 fn select_header(app: &mut App, title: &str, now: DateTime<Local>) {
     let row = app.view().rows.iter().position(|r| matches!(r, Row::Header(t, _) if t == title)).unwrap();
-    let tick = CLICK_CLOCK.with(|c| {
-        c.set(c.get() + 1);
-        c.get()
-    });
-    app.handle(AppEvent::Click(ClickTarget::Row { row, checkbox: false }), now + Duration::seconds(tick));
+    keys(app, "lg", now);
+    while app.selected_row_index() != Some(row) {
+        let before = app.selected_row_index();
+        keys(app, "j", now);
+        assert_ne!(before, app.selected_row_index(), "header {title:?} is not reachable");
+    }
 }
 
 #[test]
@@ -663,7 +574,10 @@ fn reminders_notify_once() {
     let mut app = app_with(LogbookMode::Daily, now);
     let sent: Arc<Mutex<Vec<String>>> = Arc::default();
     let sink = sent.clone();
-    app.set_notifier(Box::new(move |title: &str, _body: &str| sink.lock().unwrap().push(title.to_string())));
+    app.set_notifier(Box::new(move |title: &str, _body: &str| {
+        sink.lock().unwrap().push(title.to_string());
+        true
+    }));
     keys(&mut app, "1nCall mom\nwtoday 11:00\n", now);
     app.handle(AppEvent::Tick, now + Duration::minutes(30));
     assert!(sent.lock().unwrap().is_empty());
@@ -815,6 +729,290 @@ fn titles_and_deadlines_use_the_chosen_date_format() {
     }
 }
 
+#[test]
+fn new_todo_with_markers_lands_in_project_and_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nPKitchen\n", now);
+    let home = app.world().areas[0].id;
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    keys(&mut app, "1nBuy paint +kit tomorrow\n", now);
+    let paint = find(&app, "Buy paint");
+    assert_eq!((paint.project, paint.start_date), (Some(kitchen), crate::domain::day::from_text("2026-10-11")));
+    assert!(app.status().is_some_and(|s| s.contains("Kitchen")), "{:?}", app.status());
+    keys(&mut app, "nCall plumber %home\n", now);
+    let call = find(&app, "Call plumber");
+    assert_eq!((call.area, call.start), (Some(home), Start::Anytime), "a marker takes it out of the Inbox");
+    keys(&mut app, "nScore +1 for this\n", now);
+    assert_eq!(find(&app, "Score +1 for this").project, None, "unknown markers stay text");
+}
+
+#[test]
+fn tab_completes_markers_and_cycles() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\nPKids party\n1nBuy cake +ki", now);
+    let text = |app: &App| match app.mode() {
+        Mode::EditTitle(editor, _) => editor.text().to_string(),
+        other => panic!("{other:?}"),
+    };
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kids party");
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kitchen");
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kids party", "cycles");
+    keys(&mut app, " friday\n", now);
+    let cake = find(&app, "Buy cake");
+    assert_eq!(cake.project, Some(find_kind(&app, "Kids party", Kind::Project).id));
+    assert_eq!(cake.start_date, crate::domain::day::from_text("2026-10-16"));
+}
+
+#[test]
+fn new_todo_preview_shows_where_it_goes() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\nPKids party\n1nBuy paint +kit tomorrow", now);
+    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Sun, Oct 11"));
+    keys(&mut app, "\x1bnBuy cake +ki", now);
+    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
+    keys(&mut app, "\x1bnPlain", now);
+    assert_eq!(app.new_todo_preview(), None);
+}
+
+fn shift(app: &mut App, code: KeyCode, now: DateTime<Local>) {
+    app.handle(AppEvent::Key(KeyEvent::new(code, KeyModifiers::SHIFT)), now);
+}
+
+fn marked_titles(app: &App) -> Vec<String> {
+    let mut titles: Vec<String> =
+        app.marked().iter().map(|id| app.tasks().iter().find(|t| t.id == *id).unwrap().title.clone()).collect();
+    titles.sort();
+    titles
+}
+
+#[test]
+fn v_marks_and_actions_apply_to_all() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjjv", now);
+    assert_eq!(marked_titles(&app), ["A", "C"]);
+    keys(&mut app, "x", now);
+    let status = |app: &App, t: &str| find(app, t).status;
+    assert_eq!((status(&app, "A"), status(&app, "B"), status(&app, "C")), (Status::Completed, Status::Open, Status::Completed));
+    keys(&mut app, "x", now);
+    assert_eq!((status(&app, "A"), status(&app, "C")), (Status::Open, Status::Open), "all done: x reopens all");
+    keys(&mut app, "kv", now);
+    assert_eq!(marked_titles(&app), ["A", "B", "C"]);
+    keys(&mut app, "v", now);
+    assert_eq!(marked_titles(&app), ["A", "C"], "v again unmarks");
+}
+
+#[test]
+fn shift_arrows_extend_marks() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nnD\ngg", now);
+    shift(&mut app, KeyCode::Down, now);
+    shift(&mut app, KeyCode::Down, now);
+    assert_eq!(marked_titles(&app), ["A", "B", "C"]);
+    assert_eq!(app.selected_task().unwrap().title, "C");
+}
+
+#[test]
+fn esc_clears_marks_before_filter() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nApple\nnAvocado\nnBean\n/a\nv", now);
+    assert_eq!(marked_titles(&app).len(), 1);
+    keys(&mut app, "\x1b", now);
+    assert!(app.marked().is_empty());
+    assert_eq!(app.filter(), "a", "the filter stays for the next Esc");
+    keys(&mut app, "\x1b", now);
+    assert_eq!(app.filter(), "");
+}
+
+#[test]
+fn one_undo_for_a_marked_batch() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjjvd", now);
+    assert_eq!(task_titles(&app), ["B"]);
+    keys(&mut app, "u", now);
+    assert_eq!(task_titles(&app), ["A", "B", "C"]);
+}
+
+#[test]
+fn marks_drop_rows_that_leave_and_clear_on_place_change() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nnB\nnC\nggvjv", now);
+    assert_eq!(marked_titles(&app), ["A", "B"]);
+    keys(&mut app, "t", now);
+    assert_eq!(task_titles(&app), ["C"], "both went to Today");
+    assert!(app.marked().is_empty(), "rows that left the view are unmarked");
+    keys(&mut app, "v2", now);
+    assert!(app.marked().is_empty(), "changing lists clears marks");
+}
+
+#[test]
+fn prompts_apply_to_every_marked_row() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nA\nTwork, home\nnB\nTwork\nnC\nggvjv", now);
+    keys(&mut app, "T", now);
+    match app.mode() {
+        Mode::Prompt(_, editor) => assert_eq!(editor.text(), "work", "prefilled with the shared tags"),
+        other => panic!("{other:?}"),
+    }
+    keys(&mut app, ", urgent\n", now);
+    let tags = |app: &App, t: &str| {
+        let id = find(app, t).id;
+        app.world().tags_of(id).iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(tags(&app, "A"), ["work", "urgent"]);
+    assert_eq!(tags(&app, "B"), ["work", "urgent"]);
+    assert!(tags(&app, "C").is_empty());
+    keys(&mut app, "wtomorrow\n", now);
+    let tomorrow = crate::domain::day::from_text("2026-10-11");
+    assert_eq!((find(&app, "A").start_date, find(&app, "B").start_date), (tomorrow, tomorrow));
+    assert_eq!(find(&app, "C").start_date, None);
+}
+
+#[test]
+fn settings_popup_changes_and_saves() {
+    use crate::config::Icons;
+    use crate::domain::parse::DateOrder;
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd/config.toml");
+    let mut app = app_with(LogbookMode::Daily, now);
+    app.set_config_path(path.clone());
+    keys(&mut app, ",", now);
+    assert!(matches!(app.mode(), Mode::Settings(0)));
+    keys(&mut app, "jl", now);
+    assert_eq!(app.config().date_order, DateOrder::DayMonthYear);
+    keys(&mut app, "jjl", now);
+    assert_eq!(app.config().icons, Icons::Ascii);
+    keys(&mut app, "jjjh", now);
+    assert_eq!(app.config().deadline_time, chrono::NaiveTime::from_hms_opt(8, 30, 0).unwrap());
+    keys(&mut app, "k ", now);
+    assert!(!app.config().notify_deadlines, "Space toggles too");
+    keys(&mut app, "\x1b", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert_eq!(Config::load_from(&path), (app.config().clone(), None), "every change is saved");
+}
+
+fn record_jobs(app: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<Job>>> {
+    let jobs: std::sync::Arc<std::sync::Mutex<Vec<Job>>> = Default::default();
+    let sink = jobs.clone();
+    app.set_jobs(Box::new(move |job| sink.lock().unwrap().push(job)));
+    jobs
+}
+
+fn holidays_job(country: &str, year: i32) -> Job {
+    Job::Holidays { country: country.to_string(), year }
+}
+
+#[test]
+fn holiday_prompt_until_a_country_or_turned_off() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut app = app_with(LogbookMode::Daily, now);
+    app.set_config_path(path.clone());
+    record_jobs(&mut app);
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::HolidayPrompt));
+    keys(&mut app, "n", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert!(app.config().holiday_prompt, "not now: ask again next start");
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::HolidayPrompt));
+    keys(&mut app, "d", now);
+    assert!(!app.config().holiday_prompt);
+    assert!(!Config::load_from(&path).0.holiday_prompt, "saved");
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::Normal), "don't ask again");
+}
+
+#[test]
+fn picking_a_country_fetches_this_year_and_next() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    let jobs = record_jobs(&mut app);
+    app.holidays_at_start();
+    keys(&mut app, "\n", now);
+    assert!(matches!(app.mode(), Mode::Countries(_)));
+    assert_eq!(*jobs.lock().unwrap(), [Job::Countries], "the country list is fetched only now");
+    let countries = vec![("FR".to_string(), "France".to_string()), ("IT".to_string(), "Italy".to_string())];
+    app.handle(AppEvent::CountriesFetched(Ok(countries)), now);
+    keys(&mut app, "ital\n", now);
+    assert_eq!(app.config().holidays.as_deref(), Some("IT"));
+    assert_eq!(jobs.lock().unwrap()[1..], [holidays_job("IT", 2026), holidays_job("IT", 2027)]);
+    let day = |t: &str| crate::domain::day::from_text(t).unwrap();
+    let days = vec![(day("2026-10-12"), "Test day".to_string()), (day("2026-12-25"), "Natale".to_string())];
+    app.handle(AppEvent::HolidaysFetched { country: "IT".into(), year: 2026, result: Ok(days) }, now);
+    keys(&mut app, "3", now);
+    let rows = titles(&app);
+    assert!(rows.contains(&"# Mon 12 · Test day".to_string()), "{rows:?}");
+    assert!(rows.contains(&"· Dec 25 Natale".to_string()), "a month with a holiday shows it: {rows:?}");
+    jobs.lock().unwrap().clear();
+    app.holidays_at_start();
+    assert!(jobs.lock().unwrap().is_empty(), "fetched or already asked: nothing new");
+}
+
+#[test]
+fn failed_holiday_fetch_reports_and_keeps_going() {
+    let now = at(10, 10);
+    let config = Config { holidays: Some("IT".into()), ..Config::default() };
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap();
+    let jobs = record_jobs(&mut app);
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::Normal), "a country is set: no question");
+    assert_eq!(*jobs.lock().unwrap(), [holidays_job("IT", 2026), holidays_job("IT", 2027)]);
+    let failed = AppEvent::HolidaysFetched { country: "IT".into(), year: 2026, result: Err("could not reach the holiday service".into()) };
+    app.handle(failed, now);
+    assert!(app.status().is_some_and(|s| s.contains("could not reach")), "{:?}", app.status());
+    keys(&mut app, "1nStill works\n", now);
+    assert_eq!(task_titles(&app), ["Still works"]);
+}
+
+#[test]
+fn u_opens_a_link_or_offers_a_choice() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nNone\nnOne\nNdocs https://a.io/x", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "U", now);
+    assert_eq!(app.take_open_url().as_deref(), Some("https://a.io/x"));
+    assert_eq!(app.take_open_url(), None, "taken once");
+    keys(&mut app, "kU", now);
+    assert!(app.status().is_some_and(|s| s.contains("No links")), "{:?}", app.status());
+    keys(&mut app, "jNdocs https://a.io/x and https://b.io", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "U", now);
+    assert!(matches!(app.mode(), Mode::Links(_)));
+    keys(&mut app, "b.io\n", now);
+    assert_eq!(app.take_open_url().as_deref(), Some("https://b.io"));
+}
+
+#[test]
+fn ctrl_o_hands_notes_to_the_editor_and_back() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPlan trip\nNdraft", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)), now);
+    assert_eq!(app.take_external_edit().as_deref(), Some("draft"));
+    app.finish_external_edit("edited\nin nvim".to_string());
+    match app.mode() {
+        Mode::EditNotes(area, _) => assert_eq!(area.text(), "edited\nin nvim"),
+        other => panic!("{other:?}"),
+    }
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    assert_eq!(find(&app, "Plan trip").notes, "edited\nin nvim");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
@@ -832,7 +1030,8 @@ fn undo_never_deletes_what_another_window_added() {
     let mut app = file_app(&path, now);
     keys(&mut app, "1nBuy milk\n", now);
     // The quick-entry window (another process) adds a to-do while the app is open.
-    crate::capture::add(&Store::open(&path).unwrap(), "Call mom", "", None, now, Default::default()).unwrap();
+    let entry = crate::capture::Entry { title: "Call mom", ..Default::default() };
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
     app.handle(AppEvent::Tick, now);
     keys(&mut app, "u", now);
     let titles = |app: &App| app.tasks().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
@@ -841,6 +1040,26 @@ fn undo_never_deletes_what_another_window_added() {
     keys(&mut app, "nTea\nu", now);
     assert!(!titles(&app).contains(&"Tea".to_string()), "later changes can be undone again");
     assert!(titles(&app).contains(&"Call mom".to_string()));
+}
+
+#[test]
+fn a_tick_shows_what_another_window_added() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let mut app = file_app(&path, now);
+    keys(&mut app, "1", now);
+    let entry = crate::capture::Entry { title: "From quick entry", ..Default::default() };
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
+    app.handle(AppEvent::Tick, now + Duration::seconds(1));
+    assert_eq!(task_titles(&app), ["From quick entry"]);
+}
+
+#[test]
+fn ticks_reload_only_when_something_changed() {
+    assert!(!should_reload(5, 5, 100, 100), "same data, same minute");
+    assert!(should_reload(5, 6, 100, 100), "another window wrote");
+    assert!(should_reload(5, 5, 100, 101), "a new minute (reminders, midnight)");
 }
 
 #[test]

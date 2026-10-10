@@ -46,12 +46,16 @@ fn first_of_month(day: Day) -> Day {
     day.with_day(1).expect("day 1 exists")
 }
 
-/// `tasks` must already be the Upcoming list in order.
-pub fn upcoming_sections(tasks: Vec<Task>, today: Day) -> Vec<Section> {
+/// `tasks` must already be the Upcoming list in order. Day headers name their holiday; a month
+/// with a holiday keeps its section even without to-dos.
+pub fn upcoming_sections(tasks: Vec<Task>, today: Day, holidays: &[(Day, String)]) -> Vec<Section> {
     let mut sections = Vec::new();
     for offset in 1..=7 {
         let day = today + Duration::days(offset);
-        let title = if offset == 1 { "Tomorrow".to_string() } else { day.format("%a %-d").to_string() };
+        let mut title = if offset == 1 { "Tomorrow".to_string() } else { day.format("%a %-d").to_string() };
+        for (_, name) in holidays.iter().filter(|(d, _)| *d == day) {
+            title.push_str(&format!(" · {name}"));
+        }
         sections.push(Section { title, key: SectionKey::Day(day), tasks: Vec::new() });
     }
 
@@ -94,7 +98,11 @@ pub fn upcoming_sections(tasks: Vec<Task>, today: Day) -> Vec<Section> {
             section.tasks.push(task);
         }
     }
-    sections.retain(|s| matches!(s.key, SectionKey::Day(_)) || !s.tasks.is_empty());
+    let has_holiday = |s: &Section| match s.key {
+        SectionKey::Range(start, end) => holidays.iter().any(|(d, _)| start <= *d && *d <= end),
+        _ => false,
+    };
+    sections.retain(|s| matches!(s.key, SectionKey::Day(_)) || !s.tasks.is_empty() || has_holiday(s));
     sections
 }
 
@@ -254,7 +262,7 @@ mod tests {
 
     #[test]
     fn upcoming_has_seven_day_headers_when_empty() {
-        let sections = upcoming_sections(vec![], d("2026-10-09"));
+        let sections = upcoming_sections(vec![], d("2026-10-09"), &[]);
         assert_eq!(titles(&sections), ["Tomorrow", "Sun 11", "Mon 12", "Tue 13", "Wed 14", "Thu 15", "Fri 16"]);
         assert_eq!(sections[0].key, SectionKey::Day(d("2026-10-10")));
         assert_eq!(sections[6].key, SectionKey::Day(d("2026-10-16")));
@@ -270,7 +278,7 @@ mod tests {
             scheduled(5, "2027-01-17"),
             scheduled(6, "2028-02-21"),
         ];
-        let sections = upcoming_sections(tasks, d("2026-10-09"));
+        let sections = upcoming_sections(tasks, d("2026-10-09"), &[]);
         assert_eq!(
             titles(&sections)[7..],
             ["Rest of October", "November", "January 2027", "Later"]
@@ -287,7 +295,7 @@ mod tests {
 
     #[test]
     fn rest_of_month_omitted_at_month_end() {
-        let sections = upcoming_sections(vec![scheduled(1, "2026-11-10")], d("2026-10-28"));
+        let sections = upcoming_sections(vec![scheduled(1, "2026-11-10")], d("2026-10-28"), &[]);
         assert_eq!(titles(&sections)[0], "Tomorrow");
         assert_eq!(sections[6].key, SectionKey::Day(d("2026-11-04")));
         assert_eq!(titles(&sections)[7..], ["November"]);

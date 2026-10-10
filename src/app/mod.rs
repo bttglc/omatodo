@@ -3,6 +3,7 @@
 
 pub mod editor;
 pub mod picker;
+pub mod settings;
 pub mod view;
 
 use anyhow::Result;
@@ -10,6 +11,8 @@ use chrono::{DateTime, FixedOffset, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
+use crate::domain::day::Day;
+use crate::domain::markers::{self, Places, Target as MarkerTarget};
 use crate::domain::parse::{format_date, parse_when, parse_when_time, split_title_when};
 use crate::domain::repeat;
 use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
@@ -91,6 +94,14 @@ pub enum Mode {
     Checklist(ChecklistState),
     Confirm(ConfirmKind),
     Help,
+    /// The settings popup, with the cursor on this row.
+    Settings(usize),
+    /// "Show public holidays?" at start.
+    HolidayPrompt,
+    /// Choosing the country whose holidays are shown.
+    Countries(Picker),
+    /// Choosing which of a to-do's links to open.
+    Links(Picker),
 }
 
 /// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
@@ -102,34 +113,37 @@ pub struct ChecklistState {
     pub edit: Option<(LineEditor, Option<i64>)>,
 }
 
-/// What a mouse click landed on, as resolved by the UI's hit map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClickTarget {
-    Place(Place),
-    /// A row of the list pane (index into `view.rows`); `checkbox` when the click hit its box.
-    Row { row: usize, checkbox: bool },
-    /// Empty space; only closes overlays.
-    Elsewhere,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     Key(KeyEvent),
-    Click(ClickTarget),
-    /// Mouse wheel over the sidebar (switches places) or the list (moves the selection).
-    Scroll { sidebar: bool, down: bool },
     /// Text pasted into the terminal (bracketed paste), delivered whole.
     Paste(String),
+    /// A fetch the app asked for (see `Job`) finished.
+    CountriesFetched(Result<Vec<(String, String)>, String>),
+    HolidaysFetched { country: String, year: i32, result: Result<Vec<(Day, String)>, String> },
     ThemeChanged,
     Tick,
     Resize,
 }
 
-/// Delivers a reminder: (title, body).
-pub type Notifier = Box<dyn Fn(&str, &str) + Send>;
+/// Network work the app asks for; it runs off the UI thread and comes back as an `AppEvent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    Countries,
+    Holidays { country: String, year: i32 },
+}
 
-/// Two clicks on the same row within this many milliseconds open/edit it.
-const DOUBLE_CLICK_MS: i64 = 400;
+/// Starts a `Job` (the binary runs it on a thread; tests record it).
+pub type Jobs = Box<dyn Fn(Job) + Send>;
+
+/// Shows a notification (title, body); returns whether it was shown.
+pub type Notifier = Box<dyn Fn(&str, &str) -> bool + Send>;
+
+/// A tick reloads only when another window wrote (`data_version` moved) or a new minute began
+/// (reminders come due, midnight rolls Today over); otherwise it costs one cheap query.
+fn should_reload(seen_version: i64, version: i64, seen_minute: i64, minute: i64) -> bool {
+    version != seen_version || minute != seen_minute
+}
 
 pub struct App {
     store: Store,
@@ -152,8 +166,6 @@ pub struct App {
     view: View,
     /// Task to select after the next reload (e.g. one just created).
     select_id: Option<i64>,
-    /// Row and time (ms) of the previous click, for double-click detection.
-    last_click: Option<(usize, i64)>,
     /// Delivers due reminders (title, body); none in tests unless set.
     notifier: Option<Notifier>,
     undo: Vec<Snapshot>,
@@ -161,6 +173,26 @@ pub struct App {
     /// `Store::data_version` the undo/redo snapshots belong to. Snapshots hold the whole database,
     /// so once another window has written, restoring one would erase that window's change.
     undo_version: i64,
+    /// Tab completion in progress: where the marker starts, the choices, which one is shown.
+    tab_cycle: Option<(usize, Vec<String>, usize)>,
+    /// Marked rows (multi-select).
+    marked: Vec<i64>,
+    /// Where settings changes are saved (none in tests that don't ask for it).
+    config_path: Option<std::path::PathBuf>,
+    jobs: Option<Jobs>,
+    /// The country list, once fetched (code, name).
+    countries: Vec<(String, String)>,
+    /// Holiday years asked for this session (fetched or failed; failures retry next start).
+    requested: Vec<(String, i32)>,
+    /// Holidays of the chosen country around today, for the views.
+    holidays: Vec<(Day, String)>,
+    /// A link to open and notes to hand to `$EDITOR`, for the binary to act on.
+    open_url: Option<String>,
+    external_edit: Option<String>,
+    link_choices: Vec<String>,
+    /// `data_version` and minute (unix minutes) at the last reload, for ticks.
+    seen_version: i64,
+    seen_minute: i64,
 }
 
 impl App {
@@ -184,11 +216,22 @@ impl App {
             offset: *now.offset(),
             view: View::default(),
             select_id: None,
-            last_click: None,
             notifier: None,
             undo: Vec::new(),
             redo: Vec::new(),
             undo_version: 0,
+            tab_cycle: None,
+            marked: Vec::new(),
+            config_path: None,
+            jobs: None,
+            countries: Vec::new(),
+            requested: Vec::new(),
+            holidays: Vec::new(),
+            open_url: None,
+            external_edit: None,
+            link_choices: Vec::new(),
+            seen_version: 0,
+            seen_minute: 0,
         };
         app.undo_version = app.store.data_version()?;
         app.reload(now)?;
@@ -205,26 +248,12 @@ impl App {
                 self.status = None;
                 self.recording(|app| app.on_key(key, now))
             }
+            // A theme chosen in settings stays put when Omarchy switches its own.
+            AppEvent::ThemeChanged if self.config.theme.is_some() => Ok(()),
             AppEvent::ThemeChanged => {
                 let (theme, warning) = Theme::load();
                 self.theme = theme;
                 self.status = warning;
-                Ok(())
-            }
-            AppEvent::Click(target) => {
-                self.status = None;
-                self.recording(|app| app.on_click(target, now))
-            }
-            AppEvent::Scroll { sidebar, down } => {
-                if self.mode == Mode::Normal {
-                    let action = if down { Action::Down } else { Action::Up };
-                    if sidebar {
-                        self.move_sidebar(action);
-                    } else {
-                        self.focus = Focus::List;
-                        self.move_cursor(action);
-                    }
-                }
                 Ok(())
             }
             AppEvent::Paste(text) => {
@@ -232,7 +261,24 @@ impl App {
                 self.on_paste(&text);
                 Ok(())
             }
-            AppEvent::Tick | AppEvent::Resize => Ok(()),
+            AppEvent::CountriesFetched(result) => {
+                self.on_countries(result);
+                Ok(())
+            }
+            AppEvent::HolidaysFetched { country, year, result } => match result {
+                Ok(days) => self.store.set_holidays(&country, year, &days),
+                Err(e) => {
+                    self.status = Some(format!("Holidays: {e} — trying again next start"));
+                    Ok(())
+                }
+            },
+            AppEvent::Tick => match self.store.data_version() {
+                Ok(version) if !should_reload(self.seen_version, version, self.seen_minute, now.timestamp().div_euclid(60)) => {
+                    return;
+                }
+                _ => Ok(()),
+            },
+            AppEvent::Resize => Ok(()),
         };
         if let Err(e) = result.and_then(|_| self.reload(now)) {
             self.status = Some(format!("Error: {e:#}"));
@@ -286,6 +332,136 @@ impl App {
     }
 
     // ----- read access for the UI and tests -----
+
+    /// A link the user asked to open; the binary opens it.
+    pub fn take_open_url(&mut self) -> Option<String> {
+        self.open_url.take()
+    }
+
+    /// Notes the user wants to edit in `$EDITOR`; the binary runs the editor.
+    pub fn take_external_edit(&mut self) -> Option<String> {
+        self.external_edit.take()
+    }
+
+    /// The text the editor left; it replaces the notes being edited (unsaved, as usual).
+    pub fn finish_external_edit(&mut self, text: String) {
+        if let Mode::EditNotes(area, _) = &mut self.mode {
+            area.set_text(text.trim_end_matches('\n'));
+        }
+    }
+
+    /// `U`: open the selected to-do's link, or offer a choice when there are several.
+    fn open_links(&mut self) {
+        let Some(task) = self.selected_item() else { return };
+        let links = crate::links::find(&task.notes);
+        match links.len() {
+            0 => self.status = Some("No links in this to-do's notes".to_string()),
+            1 => self.open_url = links.into_iter().next(),
+            _ => {
+                let items = links.iter().enumerate().map(|(i, url)| PickItem::new(url.clone(), "", PickValue::Link(i))).collect();
+                self.mode = Mode::Links(Picker::new("Open link", items));
+                self.link_choices = links;
+            }
+        }
+    }
+
+    /// How the app starts network work (holidays); without it nothing is fetched.
+    pub fn set_jobs(&mut self, jobs: Jobs) {
+        self.jobs = Some(jobs);
+    }
+
+    /// At start: ask about holidays while no country is chosen (unless turned off), or fetch the
+    /// chosen country's missing years in the background.
+    pub fn holidays_at_start(&mut self) {
+        if self.config.holidays.is_some() {
+            self.fetch_missing_holidays();
+        } else if self.config.holiday_prompt && self.mode == Mode::Normal {
+            self.mode = Mode::HolidayPrompt;
+        }
+    }
+
+    /// Today's (or any day's) holiday name, if the chosen country has one.
+    pub fn holiday_on(&self, day: Day) -> Option<&str> {
+        self.holidays.iter().find(|(d, _)| *d == day).map(|(_, name)| name.as_str())
+    }
+
+    fn fetch_missing_holidays(&mut self) {
+        let Some(country) = self.config.holidays.clone() else { return };
+        let year = chrono::Datelike::year(&self.ctx.today);
+        for year in [year, year + 1] {
+            let key = (country.clone(), year);
+            if self.requested.contains(&key) || self.store.has_holiday_year(&country, year).unwrap_or(false) {
+                continue;
+            }
+            self.requested.push(key);
+            if let Some(jobs) = &self.jobs {
+                jobs(Job::Holidays { country: country.clone(), year });
+            }
+        }
+    }
+
+    fn country_picker(&self) -> Picker {
+        let mut items = vec![PickItem::new("No holidays", "", PickValue::Country(None))];
+        items.extend(
+            self.countries.iter().enumerate().map(|(i, (code, name))| PickItem::new(name.clone(), code.clone(), PickValue::Country(Some(i)))),
+        );
+        let title = if self.countries.is_empty() { "Holidays from (loading countries…)" } else { "Holidays from" };
+        Picker::new(title, items)
+    }
+
+    fn open_country_picker(&mut self) {
+        if self.countries.is_empty()
+            && let Some(jobs) = &self.jobs
+        {
+            jobs(Job::Countries);
+        }
+        self.mode = Mode::Countries(self.country_picker());
+    }
+
+    fn on_countries(&mut self, result: Result<Vec<(String, String)>, String>) {
+        match result {
+            Ok(countries) => {
+                self.countries = countries;
+                if matches!(self.mode, Mode::Countries(_)) {
+                    self.mode = Mode::Countries(self.country_picker());
+                }
+            }
+            Err(e) => {
+                self.status = Some(format!("Could not load the country list: {e}"));
+                if matches!(self.mode, Mode::Countries(_)) {
+                    self.mode = Mode::Normal;
+                }
+            }
+        }
+    }
+
+    fn choose_country(&mut self, choice: Option<usize>) {
+        let picked = choice.and_then(|i| self.countries.get(i).cloned());
+        self.config.holidays = picked.as_ref().map(|(code, _)| code.clone());
+        self.status = Some(match &picked {
+            Some((_, name)) => format!("Holidays: {name}"),
+            None => "Holidays off".to_string(),
+        });
+        self.save_config();
+        self.fetch_missing_holidays();
+    }
+
+    /// Saves settings to config.toml (edited in place; see `Config::save`).
+    fn save_config(&mut self) {
+        let Some(path) = &self.config_path else { return };
+        match self.config.save(path) {
+            Ok(None) => {}
+            Ok(Some(backup)) => {
+                self.status = Some(format!("config.toml couldn't be edited, so it was rewritten; your old file is {}", backup.display()));
+            }
+            Err(e) => self.status = Some(format!("Could not save settings: {e}")),
+        }
+    }
+
+    /// Where the settings popup saves changes (the user's config.toml).
+    pub fn set_config_path(&mut self, path: std::path::PathBuf) {
+        self.config_path = Some(path);
+    }
 
     /// Turns on reminder notifications while the app runs.
     pub fn set_notifier(&mut self, notifier: Notifier) {
@@ -361,6 +537,118 @@ impl App {
         }
     }
 
+    /// Ids of the marked rows (multi-select), in the order they were marked.
+    pub fn marked(&self) -> &[i64] {
+        &self.marked
+    }
+
+    /// The rows an action applies to: the marked ones, or else `id`.
+    fn targets(&self, id: i64) -> Vec<i64> {
+        if self.marked.is_empty() { vec![id] } else { self.marked.clone() }
+    }
+
+    fn toggle_mark(&mut self) {
+        if self.focus != Focus::List {
+            return;
+        }
+        if let Some(id) = self.selected_task().map(|t| t.id) {
+            match self.marked.iter().position(|&m| m == id) {
+                Some(i) => {
+                    self.marked.remove(i);
+                }
+                None => self.marked.push(id),
+            }
+        }
+    }
+
+    fn mark_selected(&mut self) {
+        if let Some(id) = self.selected_task().map(|t| t.id)
+            && !self.marked.contains(&id)
+        {
+            self.marked.push(id);
+        }
+    }
+
+    /// An action on every marked row; prompts open once and apply to all on submit.
+    fn on_marked_action(&mut self, action: Action, now: DateTime<Local>) -> Result<()> {
+        let ts = now.timestamp();
+        let tasks: Vec<Task> = self.marked.iter().filter_map(|id| self.world.task(*id).cloned()).collect();
+        let Some(first) = self.selected_task().cloned().or_else(|| tasks.first().cloned()) else { return Ok(()) };
+        match action {
+            Action::Complete | Action::Cancel => {
+                let target = if action == Action::Complete { Status::Completed } else { Status::Canceled };
+                let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
+                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+                    if task.kind == Kind::Project && next != Status::Open {
+                        self.store.set_status_with_children(task.id, next, ts)?;
+                    } else {
+                        self.store.set_status(task.id, next, ts)?;
+                        if next != Status::Open && task.repeat_template.is_some() {
+                            self.store.on_completed(task.id, self.ctx.today, ts)?;
+                        }
+                    }
+                }
+            }
+            Action::When(when) => {
+                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.trashed && !t.is_template()) {
+                    self.apply_when(task.id, when, now)?;
+                }
+            }
+            Action::Trash => {
+                for task in tasks.iter().filter(|t| !t.trashed) {
+                    if task.is_template() {
+                        self.store.set_repeat(task.id, None, self.ctx.today, ts)?;
+                    } else {
+                        self.store.set_trashed(task.id, true, ts)?;
+                    }
+                }
+            }
+            Action::Restore => {
+                for task in tasks.iter().filter(|t| t.trashed) {
+                    self.store.set_trashed(task.id, false, ts)?;
+                }
+            }
+            Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), first.id),
+            Action::Deadline => self.mode = Mode::Deadline(LineEditor::new(""), first.id),
+            Action::Move => self.mode = Mode::Move(self.move_picker(&first), first.id),
+            Action::EditTags => {
+                let tag_sets: Vec<Vec<String>> =
+                    tasks.iter().map(|t| self.world.tags_of(t.id).iter().map(|g| g.title.clone()).collect()).collect();
+                let shared: Vec<String> = tag_sets
+                    .first()
+                    .map(|first| first.iter().filter(|g| tag_sets.iter().all(|set| set.contains(g))).cloned().collect())
+                    .unwrap_or_default();
+                self.mode = Mode::Prompt(PromptKind::Tags(first.id), LineEditor::new(&shared.join(", ")));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Where the new to-do being typed will go, when markers or a date say something.
+    pub fn new_todo_preview(&self) -> Option<String> {
+        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
+        let marked = markers::resolve(editor.text(), &Places::from_world(&self.world));
+        let (_, when) = split_title_when(&marked.title, self.ctx.today, self.config.date_order);
+        if marked.target == MarkerTarget::None && when.is_none() && marked.notes.is_empty() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        match marked.target {
+            MarkerTarget::Project(id) | MarkerTarget::Area(id) if marked.target != MarkerTarget::None => {
+                let place = if matches!(marked.target, MarkerTarget::Project(_)) { Place::Project(id) } else { Place::Area(id) };
+                parts.push(self.place_title(place));
+            }
+            _ if when.is_none() => parts.push(self.place_title(self.place)),
+            _ => {}
+        }
+        if let Some(scheduled) = when {
+            parts.push(crate::capture::describe(Some(scheduled)));
+        }
+        parts.extend(marked.notes);
+        Some(format!("→ {}", parts.join(" · ")))
+    }
+
     /// Index into `view.rows` of the cursor, if the view has anything selectable.
     pub fn selected_row_index(&self) -> Option<usize> {
         self.view.selectable.get(self.cursor).copied()
@@ -389,7 +677,7 @@ impl App {
     fn selected_key(&self) -> Option<&SectionKey> {
         match self.selected_row()? {
             Row::Task(_, key) | Row::Header(_, key) => Some(key),
-            Row::Empty(_) => None,
+            Row::Empty(_) | Row::Info(_) => None,
         }
     }
 
@@ -411,11 +699,7 @@ impl App {
         self.store.run_repeats(today, now.timestamp())?;
         self.store.promote_due(today, now.timestamp())?;
         if let Some(notify) = &self.notifier {
-            for task in self.store.due_reminders(now.naive_local())? {
-                let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-                notify(&task.title, &format!("Reminder · {time}"));
-                self.store.mark_reminded(task.id, today)?;
-            }
+            crate::notify::deliver(&self.store, &self.config, now.naive_local(), |title, body| notify(title, body))?;
         }
         self.reload_world()?;
 
@@ -425,6 +709,8 @@ impl App {
             .and_then(|m| m.and_local_timezone(Local).earliest())
             .map_or(now.timestamp(), |m| m.timestamp());
         let cutoff = log_cutoff(self.config.logbook, now.timestamp(), midnight, manual).max(manual.unwrap_or(i64::MIN));
+        self.seen_version = self.store.data_version()?;
+        self.seen_minute = now.timestamp().div_euclid(60);
         self.ctx = Ctx { today, now: now.timestamp(), log_cutoff: cutoff };
         self.offset = *now.offset();
         self.sidebar = sidebar_entries(&self.world, &self.ctx);
@@ -435,7 +721,15 @@ impl App {
         }
         let history = std::mem::take(&mut self.history);
         self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
-        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+        self.holidays = match &self.config.holidays {
+            Some(country) => self.store.holidays_between(country, today - chrono::Duration::days(7), today + chrono::Duration::days(450))?,
+            None => Vec::new(),
+        };
+        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
+        // Marks follow the rows: a row that left the view is no longer marked.
+        let shown: Vec<i64> =
+            self.view.rows.iter().filter_map(|r| if let Row::Task(t, _) = r { Some(t.id) } else { None }).collect();
+        self.marked.retain(|id| shown.contains(id));
 
         let found = previous.and_then(|id| {
             self.view
@@ -477,6 +771,7 @@ impl App {
         if self.place == place {
             return;
         }
+        self.marked.clear();
         if remember {
             self.history.push(self.place);
             if self.history.len() > HISTORY {
@@ -487,7 +782,7 @@ impl App {
         self.cursor = 0;
         self.filter.clear();
         self.tag_filter = None;
-        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
     }
 
     fn go_back(&mut self) {
@@ -532,20 +827,64 @@ impl App {
         match mode {
             Mode::Normal => self.on_normal_key(key, now),
             Mode::Help => Ok(()),
+            Mode::Settings(cursor) => self.on_settings_key(cursor, key),
+            Mode::HolidayPrompt => {
+                match key.code {
+                    KeyCode::Enter | KeyCode::Char('y' | 'p') => self.open_country_picker(),
+                    KeyCode::Char('d') => {
+                        self.config.holiday_prompt = false;
+                        self.save_config();
+                    }
+                    KeyCode::Char('n') | KeyCode::Esc => {}
+                    _ => self.mode = Mode::HolidayPrompt,
+                }
+                Ok(())
+            }
+            Mode::Links(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Links(picker),
+                    PickOutcome::Chosen(PickValue::Link(i)) => self.open_url = self.link_choices.get(i).cloned(),
+                    PickOutcome::Chosen(_) | PickOutcome::Cancel => {}
+                }
+                Ok(())
+            }
+            Mode::Countries(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Countries(picker),
+                    PickOutcome::Chosen(PickValue::Country(choice)) => self.choose_country(choice),
+                    PickOutcome::Chosen(_) | PickOutcome::Cancel => {}
+                }
+                Ok(())
+            }
             Mode::Confirm(kind) => {
                 if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
                     self.confirm(kind, now)?;
                 }
                 Ok(())
             }
-            Mode::EditTitle(mut editor, target) => match editor.handle(key) {
-                EditOutcome::Continue => {
+            Mode::EditTitle(mut editor, target) => {
+                if key.code == KeyCode::Tab && matches!(target, Target::New { .. }) {
+                    self.complete_marker(&mut editor);
                     self.mode = Mode::EditTitle(editor, target);
-                    Ok(())
+                    return Ok(());
                 }
-                EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
-            },
+                self.tab_cycle = None;
+                match editor.handle(key) {
+                    EditOutcome::Continue => {
+                        self.mode = Mode::EditTitle(editor, target);
+                        Ok(())
+                    }
+                    EditOutcome::Cancel => Ok(()),
+                    EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
+                }
+            }
+            Mode::EditNotes(area, id)
+                if key.code == KeyCode::Char('o') && key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                self.external_edit = Some(area.text().to_string());
+                self.mode = Mode::EditNotes(area, id);
+                Ok(())
+            }
             Mode::EditNotes(mut area, id) => match area.handle(key) {
                 EditOutcome::Continue => {
                     if area.discard_armed() {
@@ -565,9 +904,11 @@ impl App {
                 EditOutcome::Cancel => Ok(()),
                 EditOutcome::Submit(text) => match parse_when_time(&text, self.ctx.today, self.config.date_order) {
                     Ok((when, time)) => {
-                        self.apply_when(id, when, now)?;
-                        if time.is_some() {
-                            self.store.set_reminder(id, time, now.timestamp())?;
+                        for target in self.targets(id) {
+                            self.apply_when(target, when, now)?;
+                            if time.is_some() {
+                                self.store.set_reminder(target, time, now.timestamp())?;
+                            }
                         }
                         Ok(())
                     }
@@ -609,7 +950,10 @@ impl App {
                 EditOutcome::Submit(text) => {
                     let trimmed = text.trim().to_lowercase();
                     if trimmed.is_empty() || trimmed == "none" {
-                        return self.store.set_deadline(id, None, now.timestamp());
+                        for target in self.targets(id) {
+                            self.store.set_deadline(target, None, now.timestamp())?;
+                        }
+                        return Ok(());
                     }
                     let day = match parse_when(&text, self.ctx.today, self.config.date_order) {
                         Ok(When::Date(d)) => Ok(d),
@@ -618,7 +962,12 @@ impl App {
                         Err(e) => Err(e),
                     };
                     match day {
-                        Ok(d) => self.store.set_deadline(id, Some(d), now.timestamp()),
+                        Ok(d) => {
+                            for target in self.targets(id) {
+                                self.store.set_deadline(target, Some(d), now.timestamp())?;
+                            }
+                            Ok(())
+                        }
                         Err(message) => {
                             self.status = Some(message);
                             self.mode = Mode::Deadline(editor, id);
@@ -680,12 +1029,76 @@ impl App {
                 PickOutcome::Chosen(value) => {
                     let label = picker.matches().get(picker.selected).map(|i| i.label.clone()).unwrap_or_default();
                     if let PickValue::Destination(destination) = value {
-                        self.store.move_task(id, destination, now.timestamp())?;
+                        // The picker offers what fits the cursor's kind; marked rows of another kind stay.
+                        let kind = self.world.task(id).map(|t| t.kind);
+                        for target in self.targets(id) {
+                            if self.world.task(target).map(|t| t.kind) == kind {
+                                self.store.move_task(target, destination, now.timestamp())?;
+                            }
+                        }
                         self.status = Some(format!("Moved to {label}"));
                     }
                     Ok(())
                 }
             },
+        }
+    }
+
+    /// Keys in the settings popup: j/k move, l/h (or Enter/Space) change the value, Esc closes.
+    /// Every change applies at once and is saved.
+    fn on_settings_key(&mut self, cursor: usize, key: KeyEvent) -> Result<()> {
+        use settings::{change, ROWS};
+        let last = ROWS.len() - 1;
+        let forward = match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | ',') => return Ok(()),
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.mode = Mode::Settings((cursor + 1).min(last));
+                return Ok(());
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.mode = Mode::Settings(cursor.saturating_sub(1));
+                return Ok(());
+            }
+            KeyCode::Char('l' | ' ') | KeyCode::Right | KeyCode::Enter => true,
+            KeyCode::Char('h') | KeyCode::Left => false,
+            _ => {
+                self.mode = Mode::Settings(cursor);
+                return Ok(());
+            }
+        };
+        self.mode = Mode::Settings(cursor);
+        let row = ROWS[cursor.min(last)];
+        if row == settings::Row::Holidays {
+            self.open_country_picker();
+            return Ok(());
+        }
+        let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
+        change(row, &mut self.config, forward, &themes);
+        if row == settings::Row::Theme {
+            let (theme, warning) = Theme::load_choice(self.config.theme.as_deref());
+            self.theme = theme;
+            self.status = warning;
+        }
+        self.save_config();
+        Ok(())
+    }
+
+    /// Tab after `+ki`: replace the marker with the first matching name; Tab again cycles.
+    fn complete_marker(&mut self, editor: &mut LineEditor) {
+        let before = editor.before_cursor();
+        if let Some((start, choices, shown)) = self.tab_cycle.take()
+            && before.get(start..) == Some(choices[shown].as_str())
+        {
+            let next = (shown + 1) % choices.len();
+            editor.replace_before_cursor(start, &choices[next]);
+            self.tab_cycle = Some((start, choices, next));
+            return;
+        }
+        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let choices = markers::completions(&before[start..], &Places::from_world(&self.world));
+        if let Some(first) = choices.first() {
+            editor.replace_before_cursor(start, first);
+            self.tab_cycle = Some((start, choices, 0));
         }
     }
 
@@ -702,7 +1115,11 @@ impl App {
                 self.filter = editor.text().to_string();
             }
             Mode::EditNotes(area, _) => area.paste(text),
-            Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) => {
+            Mode::Move(picker, _)
+            | Mode::TagPick(picker)
+            | Mode::Search(picker)
+            | Mode::Countries(picker)
+            | Mode::Links(picker) => {
                 picker.query.paste(text);
                 picker.selected = 0;
             }
@@ -712,48 +1129,8 @@ impl App {
                 }
             }
             Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
-            Mode::Confirm(_) | Mode::Help => {}
+            Mode::Confirm(_) | Mode::Help | Mode::Settings(_) | Mode::HolidayPrompt => {}
         }
-    }
-
-    fn on_click(&mut self, target: ClickTarget, now: DateTime<Local>) -> Result<()> {
-        match self.mode {
-            Mode::Help => {
-                self.mode = Mode::Normal;
-                return Ok(());
-            }
-            Mode::Normal => {}
-            // Editing and prompts stay keyboard-driven; a stray click must not lose typed text.
-            _ => return Ok(()),
-        }
-        match target {
-            ClickTarget::Place(place) => {
-                self.show_place(place, true);
-                self.focus = Focus::List;
-            }
-            ClickTarget::Row { row, checkbox } => {
-                let Some(position) = self.view.selectable.iter().position(|&i| i == row) else {
-                    return Ok(());
-                };
-                self.cursor = position;
-                self.focus = Focus::List;
-                let ms = now.timestamp_millis();
-                if checkbox {
-                    self.last_click = None;
-                    if let Some(task) = self.selected_task().cloned() {
-                        return self.on_task_action(Action::Complete, task, now);
-                    }
-                    return Ok(());
-                }
-                let double = matches!(self.last_click, Some((r, t)) if r == row && ms - t <= DOUBLE_CLICK_MS);
-                self.last_click = if double { None } else { Some((row, ms)) };
-                if double {
-                    return self.open_selected(now);
-                }
-            }
-            ClickTarget::Elsewhere => {}
-        }
-        Ok(())
     }
 
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
@@ -779,9 +1156,30 @@ impl App {
             Action::Back => self.go_back(),
             Action::Up | Action::Down | Action::Top | Action::Bottom => self.move_cursor(action),
             Action::Filter => self.mode = Mode::Filter(LineEditor::new(&self.filter)),
+            Action::ClearFilter if !self.marked.is_empty() => self.marked.clear(),
             Action::ClearFilter => {
                 self.filter.clear();
                 self.tag_filter = None;
+            }
+            Action::Mark => self.toggle_mark(),
+            Action::ExtendDown | Action::ExtendUp => {
+                self.focus = Focus::List;
+                self.mark_selected();
+                self.move_cursor(if action == Action::ExtendDown { Action::Down } else { Action::Up });
+                self.mark_selected();
+            }
+            Action::Complete
+            | Action::Cancel
+            | Action::When(_)
+            | Action::WhenPrompt
+            | Action::Deadline
+            | Action::Trash
+            | Action::Restore
+            | Action::Move
+            | Action::EditTags
+                if !self.marked.is_empty() =>
+            {
+                self.on_marked_action(action, now)?
             }
             Action::TagFilter => {
                 let mut items = vec![PickItem::new("All to-dos", "", PickValue::Tag(None))];
@@ -807,6 +1205,8 @@ impl App {
             }
             Action::NewArea => self.mode = Mode::Prompt(PromptKind::NewArea, LineEditor::new("")),
             Action::Search => self.mode = Mode::Search(self.search_picker()),
+            Action::Settings => self.mode = Mode::Settings(0),
+            Action::OpenLinks => self.open_links(),
             Action::NewHeading => match self.place {
                 Place::Project(project) => {
                     self.mode = Mode::Prompt(PromptKind::NewHeading { project }, LineEditor::new(""));
@@ -988,7 +1388,10 @@ impl App {
     fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
         if let PromptKind::Tags(task) = kind {
             let names: Vec<String> = text.split(',').map(|n| n.trim().to_string()).collect();
-            return self.store.set_task_tags(task, &names);
+            for id in self.targets(task) {
+                self.store.set_task_tags(id, &names)?;
+            }
+            return Ok(());
         }
         if text.is_empty() {
             return Ok(());
@@ -1271,8 +1674,12 @@ impl App {
 
     fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
         let today = self.ctx.today;
-        let (title, when) = split_title_when(title, today, self.config.date_order);
+        let marked = markers::resolve(title, &Places::from_world(&self.world));
+        let (title, when) = split_title_when(&marked.title, today, self.config.date_order);
         let title = title.as_str();
+        if title.is_empty() {
+            return Ok(());
+        }
         let selected = self.selected_task().cloned();
         let key = self.selected_key().cloned();
         let mut new = NewTask { title: title.to_string(), now: now.timestamp(), ..NewTask::default() };
@@ -1317,6 +1724,19 @@ impl App {
                 new.area = Some(area);
             }
         }
+        // Markers name the container outright; leaving the Inbox makes it Anytime (as `m` does).
+        match marked.target {
+            MarkerTarget::Project(project) => (new.project, new.area, new.heading) = (Some(project), None, None),
+            MarkerTarget::Area(area) => (new.project, new.area, new.heading) = (None, Some(area), None),
+            MarkerTarget::None => {}
+        }
+        if marked.target != MarkerTarget::None {
+            if new.start == Start::Inbox {
+                new.start = Start::Anytime;
+            }
+            let (project, area) = (new.project, new.area);
+            new.index = self.next_index(|t| t.project == project && t.area == area && t.kind == Kind::Todo);
+        }
         let id = self.store.insert(new)?;
         // In a tag-filtered list the new to-do takes the tag, so it stays in view.
         if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t)) {
@@ -1326,17 +1746,32 @@ impl App {
         // Position it next to the selection within its ordering group.
         self.reload_world()?;
         let created = self.world.task(id).cloned().expect("just inserted");
-        let mut ids: Vec<i64> = self.order_group(&created).into_iter().filter(|&i| i != id).collect();
-        let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
-        let at = match (anchor, above) {
-            (Some(p), true) => p,
-            (Some(p), false) => p + 1,
-            (None, true) => 0,
-            (None, false) => ids.len(),
-        };
-        ids.insert(at, id);
-        self.store.reorder(&ids, self.order_field())?;
+        let group = self.order_group(&created);
+        if group.contains(&id) {
+            let mut ids: Vec<i64> = group.into_iter().filter(|&i| i != id).collect();
+            let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
+            let at = match (anchor, above) {
+                (Some(p), true) => p,
+                (Some(p), false) => p + 1,
+                (None, true) => 0,
+                (None, false) => ids.len(),
+            };
+            ids.insert(at, id);
+            self.store.reorder(&ids, self.order_field())?;
+        }
         self.select_id = Some(id);
+        let destination = match marked.target {
+            MarkerTarget::Project(p) => Some(self.place_title(Place::Project(p))),
+            MarkerTarget::Area(a) => Some(self.place_title(Place::Area(a))),
+            MarkerTarget::None => None,
+        };
+        let mut notes = marked.notes;
+        if let Some(destination) = destination {
+            notes.insert(0, format!("Added to {destination}"));
+        }
+        if !notes.is_empty() {
+            self.status = Some(notes.join(" · "));
+        }
         // A date at the end of the title schedules it ("Pay rent tomorrow").
         if let Some((when, time)) = when {
             self.apply_when(id, when, now)?;

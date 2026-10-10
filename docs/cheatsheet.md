@@ -59,6 +59,24 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `c` | Checklist |
 | `m` | Move to the Inbox, an area, a project or a heading |
 | `J` / `K` | Move the row down / up |
+| `U` | Open the links in the notes |
+
+## File it while typing
+
+| Keys | Does |
+|---|---|
+| `+name` | In a new to-do's title: put it in that project |
+| `%name` | In a new to-do's title: put it in that area |
+| `Tab` | Complete the name (again for the next match) |
+
+## Select several
+
+| Keys | Does |
+|---|---|
+| `v` | Mark / unmark the row |
+| `Shift+↓` / `Shift+↑` | Mark this row and the next |
+| `Esc` | Clear the marks |
+| `x X t e a s I w ! d r m T` | With marks: act on all of them (one u undoes it) |
 
 ## Finish and tidy
 
@@ -113,6 +131,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `Enter` | New line |
 | `↑` / `↓` | Previous / next line |
 | `Ctrl+s` | Save |
+| `Ctrl+o` | Edit them in $EDITOR (nvim), then come back |
 | `Esc Esc` | Discard your changes (the first Esc only warns) |
 
 ## Checklist
@@ -142,18 +161,17 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | Keys | Does |
 |---|---|
 | `y` / `Enter` | Yes, when omagtd asks (any other key is no) |
+| `,` | Settings: theme, date format, holidays, notifications… |
 | `?` | Key help inside omagtd (any key closes) |
 | `q` / `Ctrl+c` | Quit |
 
-## Mouse
+## Public holidays (asked at start)
 
 | Keys | Does |
 |---|---|
-| `Click` | Select a row, or open a list in the sidebar |
-| `Click ☐` | Complete or reopen |
-| `Double-click` | Open a project or area, or edit a to-do |
-| `Wheel` | Move the selection; over the sidebar, switch lists |
-| `Shift+drag` | Select text in the terminal |
+| `Enter` | Pick a country (fetched once, then kept offline) |
+| `n` | Not now (asked again next start) |
+| `d` | Don't ask again (change it in , settings) |
 
 ## Dates (`w`, `!`)
 
@@ -202,6 +220,8 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `Call mom friday 9am` | “Call mom”, Friday, reminder at 09:00 |
 | `Review PR in 3 days` | “Review PR”, in 3 days |
 | `Pay rent 20-10-2026` | “Pay rent”, Oct 20 (with date_format = "DD-MM-YYYY") |
+| `Buy paint +Kitchen %Home tomorrow` | “Buy paint”, in Kitchen, tomorrow (Kitchen's own area wins) |
+| `Score +1 for this` | Stays as typed: a marker that names nothing is just text |
 | `Call Tom` | Stays “Call Tom”: short forms like tom, fri, +3 or 3d never schedule from a title |
 
 ## From the shell
@@ -211,7 +231,11 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `omagtd add Buy milk` | Add to the Inbox |
 | `omagtd add Pay rent tomorrow` | Add, scheduled |
 | `omagtd add --notes "two bags" --when "fri 9am" Groceries` | Notes and a date |
+| `omagtd add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
+| `omagtd add --project Kitchen Brushes` | The same, without a marker |
 | `omagtd quick` | The quick-entry window |
+| `omagtd export backup.json` | Everything as JSON (--markdown: a readable outline) |
+| `omagtd --db new.db import backup.json` | Into an empty database |
 | `omagtd --db ~/test.db` | Use another database |
 | `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
 

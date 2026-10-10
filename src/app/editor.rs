@@ -114,6 +114,14 @@ impl LineEditor {
         &self.buffer.text[..self.buffer.byte_at(self.buffer.cursor)]
     }
 
+    /// Replaces the text from byte `start` up to the cursor with `text` (Tab completion).
+    pub fn replace_before_cursor(&mut self, start: usize, text: &str) {
+        let from = self.buffer.text[..start].graphemes(true).count();
+        let to = self.buffer.cursor;
+        self.buffer.delete_range(from, to);
+        self.buffer.insert(text);
+    }
+
     /// Inserts pasted text at the cursor; its lines are joined with spaces.
     pub fn paste(&mut self, text: &str) {
         let line: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -162,6 +170,12 @@ impl TextArea {
     pub fn paste(&mut self, text: &str) {
         self.discard_armed = false;
         self.buffer.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+    }
+
+    /// Replaces the text (after `$EDITOR`); the cursor goes to the end. Still unsaved.
+    pub fn set_text(&mut self, text: &str) {
+        self.buffer = Buffer::new(text);
+        self.discard_armed = false;
     }
 
     /// True right after an Esc that would discard changes; the next Esc does.

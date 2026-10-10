@@ -191,7 +191,9 @@ fn two_processes_upgrading_at_once_take_turns() {
         .unwrap()
         .conn
         .execute_batch(
-            "DROP INDEX task_template;
+            "DROP TABLE holiday;
+             DROP TABLE holiday_year;
+             DROP INDEX task_template;
              ALTER TABLE task DROP COLUMN repeat_rule;
              ALTER TABLE task DROP COLUMN repeat_template_id;
              ALTER TABLE task DROP COLUMN reminder;
@@ -217,7 +219,24 @@ fn two_processes_upgrading_at_once_take_turns() {
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
     first.execute_batch("COMMIT").unwrap();
-    assert_eq!(second.join().unwrap().map_err(|e| e.to_string()), Ok(4));
+    assert_eq!(second.join().unwrap().map_err(|e| e.to_string()), Ok(super::schema::LATEST), "only the rest is applied");
+}
+
+#[test]
+fn holidays_are_stored_by_year_and_read_by_range() {
+    let store = Store::in_memory().unwrap();
+    assert!(!store.has_holiday_year("IT", 2026).unwrap());
+    let before = store.snapshot().unwrap();
+    store.set_holidays("IT", 2026, &[(d("2026-01-01"), "Capodanno".into()), (d("2026-12-25"), "Natale".into())]).unwrap();
+    store.set_holidays("IT", 2027, &[]).unwrap();
+    assert!(store.has_holiday_year("IT", 2026).unwrap());
+    assert!(store.has_holiday_year("IT", 2027).unwrap(), "a fetched year without holidays counts as fetched");
+    assert_eq!(store.holidays_between("IT", d("2026-12-01"), d("2027-01-31")).unwrap(), [(d("2026-12-25"), "Natale".to_string())]);
+    assert!(store.holidays_between("FR", d("2026-01-01"), d("2026-12-31")).unwrap().is_empty());
+    store.set_holidays("IT", 2026, &[(d("2026-12-25"), "Natale".into())]).unwrap();
+    assert_eq!(store.holidays_between("IT", d("2026-01-01"), d("2026-12-31")).unwrap().len(), 1, "a refetch replaces the year");
+    store.restore(&before).unwrap();
+    assert_eq!(store.holidays_between("IT", d("2026-01-01"), d("2026-12-31")).unwrap().len(), 1, "undo leaves fetched data alone");
 }
 
 #[test]
@@ -562,6 +581,11 @@ fn undo_never_resends_a_reminder() {
     store.restore(&before).unwrap();
     assert_eq!(get(&store, id).reminded_on, Some(today));
     assert!(store.due_reminders(today.and_hms_opt(18, 5, 0).unwrap()).unwrap().is_empty());
+    // The same holds for the daily deadline notice.
+    let before = store.snapshot().unwrap();
+    store.set_setting("deadline_notified_on", "2026-10-10").unwrap();
+    store.restore(&before).unwrap();
+    assert_eq!(store.get_setting("deadline_notified_on").unwrap().as_deref(), Some("2026-10-10"));
 }
 
 #[test]

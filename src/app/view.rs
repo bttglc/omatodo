@@ -7,6 +7,7 @@ use crate::domain::sections::{
     area_sections, grouped_sections, logbook_sections, project_sections, today_sections, upcoming_sections, Section,
     SectionKey,
 };
+use crate::domain::day::Day;
 use crate::domain::sidebar::Place;
 use crate::domain::task::{ListId, Task};
 use crate::domain::world::World;
@@ -19,6 +20,8 @@ pub enum Row {
     Header(String, SectionKey),
     Task(Task, SectionKey),
     Empty(String),
+    /// A dim line that is not a to-do, such as a holiday in a month section.
+    Info(String),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34,7 +37,15 @@ fn selectable_header(key: &SectionKey) -> bool {
 }
 
 impl View {
-    pub fn build(place: Place, world: &World, ctx: &Ctx, offset: FixedOffset, filter: &str, tag: Option<i64>) -> View {
+    pub fn build(
+        place: Place,
+        world: &World,
+        ctx: &Ctx,
+        offset: FixedOffset,
+        filter: &str,
+        tag: Option<i64>,
+        holidays: &[(Day, String)],
+    ) -> View {
         let keep = |tasks: Vec<Task>| -> Vec<Task> {
             tasks
                 .into_iter()
@@ -50,7 +61,7 @@ impl View {
                 match list {
                     ListId::Today => today_sections(members, ctx),
                     ListId::Upcoming => {
-                        let mut sections = upcoming_sections(members, ctx.today);
+                        let mut sections = upcoming_sections(members, ctx.today, holidays);
                         let mut templates: Vec<Task> = keep(
                             world
                                 .tasks
@@ -87,12 +98,20 @@ impl View {
             if !section.title.is_empty() {
                 rows.push(Row::Header(section.title, section.key.clone()));
             }
+            if let SectionKey::Range(start, end) = section.key {
+                rows.extend(
+                    holidays
+                        .iter()
+                        .filter(|(d, _)| start <= *d && *d <= end)
+                        .map(|(d, name)| Row::Info(format!("{} {name}", d.format("%b %-d")))),
+                );
+            }
             rows.extend(section.tasks.into_iter().map(|t| Row::Task(t, section.key.clone())));
         }
         let is_selectable = |r: &Row| match r {
             Row::Task(..) => true,
             Row::Header(_, key) => selectable_header(key),
-            Row::Empty(_) => false,
+            Row::Empty(_) | Row::Info(_) => false,
         };
         if !rows.iter().any(is_selectable) {
             let message = if filter.is_empty() && tag.is_none() { empty_message(place) } else { "No matches" };

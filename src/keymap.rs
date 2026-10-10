@@ -48,6 +48,15 @@ pub enum Action {
     Search,
     Undo,
     Redo,
+    /// `v`: mark or unmark the row (multi-select).
+    Mark,
+    /// `,`: the settings popup.
+    Settings,
+    /// `U`: open the links in the selected to-do's notes.
+    OpenLinks,
+    /// Shift+↓ / Shift+↑: mark this row, move, mark the next.
+    ExtendDown,
+    ExtendUp,
 }
 
 pub fn action_for(key: KeyEvent) -> Option<Action> {
@@ -61,7 +70,10 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::ALT) {
         return None;
     }
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let action = match key.code {
+        KeyCode::Down if shift => Action::ExtendDown,
+        KeyCode::Up if shift => Action::ExtendUp,
         KeyCode::Down => Action::Down,
         KeyCode::Up => Action::Up,
         KeyCode::Tab | KeyCode::BackTab => Action::ToggleFocus,
@@ -109,6 +121,9 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'R' => Action::Repeat,
             'F' => Action::Search,
             'u' => Action::Undo,
+            'v' => Action::Mark,
+            ',' => Action::Settings,
+            'U' => Action::OpenLinks,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,

@@ -63,6 +63,18 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE task ADD COLUMN reminder TEXT;
     ALTER TABLE task ADD COLUMN reminded_on TEXT;
     CREATE INDEX task_template ON task(repeat_template_id);",
+    // v5: public holidays fetched on request (not user data: undo never touches them)
+    "CREATE TABLE holiday (
+        country TEXT NOT NULL,
+        day     TEXT NOT NULL,
+        name    TEXT NOT NULL,
+        PRIMARY KEY (country, day, name)
+    );
+    CREATE TABLE holiday_year (
+        country TEXT    NOT NULL,
+        year    INTEGER NOT NULL,
+        PRIMARY KEY (country, year)
+    );",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

@@ -60,6 +60,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     {
         title.push(Span::styled(format!("  {area_name}"), Style::new().fg(theme.dim)));
     }
+    if place == Place::List(ListId::Today)
+        && let Some(holiday) = app.holiday_on(app.ctx().today)
+    {
+        title.push(Span::styled(format!("  · {holiday}"), Style::new().fg(theme.dim)));
+    }
     if let Some(tag) = app.tag_filter().and_then(|t| app.world().tag(t)) {
         title.push(Span::styled(format!("  #{}", tag.title), Style::new().fg(theme.accent)));
     }
@@ -90,7 +95,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     let width = body.width as usize - 1;
     let lines = build_lines(app, theme, icon_set, width);
 
-    let focus_line = lines.iter().position(|(_, k, _)| matches!(k, Kind::Selected | Kind::Editing { .. }));
+    let focus_line = lines.iter().position(|(_, k)| matches!(k, Kind::Selected | Kind::Editing { .. }));
     let height = body.height as usize;
     if let Some(s) = focus_line {
         if s < state.list_offset {
@@ -101,15 +106,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     }
     state.list_offset = state.list_offset.min(lines.len().saturating_sub(height));
 
-    for (i, (line, kind, row)) in lines.into_iter().skip(state.list_offset).take(height).enumerate() {
+    for (i, (line, kind)) in lines.into_iter().skip(state.list_offset).take(height).enumerate() {
         let rect = Rect::new(body.x, body.y + i as u16, body.width, 1);
-        if let Some((row, is_task)) = row {
-            let checkbox = is_task.then(|| {
-                let start = body.x + INDENT as u16;
-                (start, start + text::width(icons::checkbox(icon_set, Status::Open)) as u16 + 1)
-            });
-            state.record_list_row(rect.y, body.x, body.x + body.width, row, checkbox);
-        }
         let style = match kind {
             Kind::Selected => selection_style(theme),
             _ => Style::new(),
@@ -122,8 +120,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     }
 }
 
-/// Each line with its style kind and, for clickable lines, `(row index, is a task)`.
-type ListLine = (Line<'static>, Kind, Option<(usize, bool)>);
+/// Each line with its style kind.
+type ListLine = (Line<'static>, Kind);
 
 fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<ListLine> {
     let selected = app.selected_row_index();
@@ -137,7 +135,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
     let mut lines = Vec::new();
     let push_new_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
         let (line, kind) = editing_line(theme, icon_set, editor, width);
-        lines.push((line, kind, None));
+        lines.push((line, kind));
     };
 
     for (i, row) in app.view().rows.iter().enumerate() {
@@ -150,7 +148,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
             Row::Header(title, key) => {
                 // Breathing room after a section's tasks; consecutive empty days stay compact.
                 if i > 0 && matches!(app.view().rows[i - 1], Row::Task(..)) {
-                    lines.push((Line::raw(""), Kind::Plain, None));
+                    lines.push((Line::raw(""), Kind::Plain));
                 }
                 let header_id = match key {
                     SectionKey::Project(id) | SectionKey::Heading(id) => Some(*id),
@@ -159,29 +157,26 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                 if let (Some((id, editor)), Some(hid)) = (editing_existing, header_id)
                     && id == hid
                 {
-                    let (line, kind) = editing_line(theme, icon_set, editor, width);
-                    lines.push((line, kind, None));
+                    lines.push(editing_line(theme, icon_set, editor, width));
                     continue;
                 }
-                let clickable = matches!(
-                    key,
-                    SectionKey::Day(_) | SectionKey::Project(_) | SectionKey::Area(_) | SectionKey::Heading(_)
-                )
-                .then_some((i, false));
                 let kind = if highlight { Kind::Selected } else { Kind::Plain };
-                lines.push((header_line(app, theme, icon_set, title, key, width), kind, clickable));
+                lines.push((header_line(app, theme, icon_set, title, key, width), kind));
             }
             Row::Task(task, key) => {
                 if let Some((id, editor)) = editing_existing
                     && id == task.id
                 {
-                    let (line, kind) = editing_line(theme, icon_set, editor, width);
-                    lines.push((line, kind, None));
+                    lines.push(editing_line(theme, icon_set, editor, width));
                 } else {
                     let kind = if highlight { Kind::Selected } else { Kind::Plain };
-                    lines.push((task_line(app, theme, icon_set, task, key, width), kind, Some((i, true))));
+                    lines.push((task_line(app, theme, icon_set, task, key, width), kind));
                 }
             }
+            Row::Info(text) => lines.push((
+                Line::styled(format!("{}{text}", " ".repeat(INDENT + 2)), Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC)),
+                Kind::Plain,
+            )),
             Row::Empty(message) => {
                 if new_row.is_none() {
                     lines.push((
@@ -190,7 +185,6 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                             Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC),
                         ),
                         Kind::Plain,
-                        None,
                     ));
                 }
             }
@@ -253,11 +247,13 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         };
         (icons::checkbox(icon_set, task.status), color)
     };
-    let mut spans = vec![
-        Span::raw(" ".repeat(INDENT)),
-        Span::styled(checkbox, Style::new().fg(checkbox_color)),
-        Span::raw(" "),
-    ];
+    // A marked row (multi-select) carries a bar in the gutter.
+    let gutter = if app.marked().contains(&task.id) {
+        Span::styled(format!("▌{}", " ".repeat(INDENT - 1)), Style::new().fg(theme.accent))
+    } else {
+        Span::raw(" ".repeat(INDENT))
+    };
+    let mut spans = vec![gutter, Span::styled(checkbox, Style::new().fg(checkbox_color)), Span::raw(" ")];
     let mut used = INDENT + text::width(checkbox) + 1;
 
     // Today items carry a star (or a moon for This Evening) outside the Today list.

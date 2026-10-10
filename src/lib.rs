@@ -1,9 +1,13 @@
 pub mod app;
+pub mod backup;
 pub mod capture;
 pub mod clock;
 pub mod config;
+pub mod holidays;
 pub mod domain;
+pub mod export;
 pub mod keymap;
+pub mod links;
 pub mod notify;
 pub mod store;
 pub mod theme;

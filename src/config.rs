@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveTime;
+
 use crate::domain::parse::DateOrder;
 use crate::domain::rules::LogbookMode;
 
@@ -12,19 +14,63 @@ pub enum Icons {
     Ascii,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub logbook: LogbookMode,
     pub icons: Icons,
     /// How numeric dates are typed: `date_format = "DD-MM-YYYY"`.
     pub date_order: DateOrder,
+    /// An installed Omarchy theme to use instead of following Omarchy's current one.
+    pub theme: Option<String>,
+    /// Country code whose public holidays are shown (`holidays = "IT"`); none until chosen.
+    pub holidays: Option<String>,
+    /// Ask about holidays at start while no country is chosen.
+    pub holiday_prompt: bool,
+    pub notify_reminders: bool,
+    /// A daily notification listing deadlines due today or earlier, at `deadline_time`.
+    pub notify_deadlines: bool,
+    pub deadline_time: NaiveTime,
 }
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            logbook: LogbookMode::default(),
+            icons: Icons::default(),
+            date_order: DateOrder::default(),
+            theme: None,
+            holidays: None,
+            holiday_prompt: true,
+            notify_reminders: true,
+            notify_deadlines: true,
+            deadline_time: NaiveTime::from_hms_opt(9, 0, 0).expect("valid time"),
+        }
+    }
+}
+
+const HEADER: &str = "# omagtd settings. The settings popup (press , in omagtd) writes this file; editing it by hand works too.\n";
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
         let mut config = Config::default();
         for (key, value) in &table {
+            let flag = || value.as_bool().ok_or_else(|| format!("`{key}` must be true or false"));
+            match key.as_str() {
+                "holiday_prompt" => {
+                    config.holiday_prompt = flag()?;
+                    continue;
+                }
+                "notify_reminders" => {
+                    config.notify_reminders = flag()?;
+                    continue;
+                }
+                "notify_deadlines" => {
+                    config.notify_deadlines = flag()?;
+                    continue;
+                }
+                _ => {}
+            }
             let value = value.as_str().ok_or_else(|| format!("`{key}` must be a string"))?;
             match (key.as_str(), value) {
                 ("logbook", "immediately") => config.logbook = LogbookMode::Immediately,
@@ -42,10 +88,111 @@ impl Config {
                         _ => return Err(format!("date_format must be YYYY-MM-DD, DD-MM-YYYY or MM-DD-YYYY (got {other:?})")),
                     }
                 }
+                ("theme", "omarchy") => config.theme = None,
+                ("theme", name) => config.theme = Some(name.to_string()),
+                ("holidays", "" | "none") => config.holidays = None,
+                ("holidays", code) if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) => {
+                    config.holidays = Some(code.to_ascii_uppercase())
+                }
+                ("holidays", other) => {
+                    return Err(format!("holidays must be a two-letter country code like \"IT\" (got {other:?})"));
+                }
+                ("deadline_time", time) => {
+                    config.deadline_time = NaiveTime::parse_from_str(time, "%H:%M")
+                        .map_err(|_| format!("deadline_time must look like HH:MM (got {time:?})"))?
+                }
                 (other, _) => return Err(format!("unknown setting `{other}`")),
             }
         }
         Ok(config)
+    }
+
+    /// Every setting as config.toml spells it, in file order.
+    fn entries(&self) -> [(&'static str, toml::Value); 9] {
+        let logbook = match self.logbook {
+            LogbookMode::Immediately => "immediately",
+            LogbookMode::Daily => "daily",
+            LogbookMode::Manual => "manual",
+        };
+        let icons = match self.icons {
+            Icons::Nerd => "nerd",
+            Icons::Ascii => "ascii",
+        };
+        let date_format = match self.date_order {
+            DateOrder::YearMonthDay => "YYYY-MM-DD",
+            DateOrder::DayMonthYear => "DD-MM-YYYY",
+            DateOrder::MonthDayYear => "MM-DD-YYYY",
+        };
+        [
+            ("logbook", logbook.into()),
+            ("icons", icons.into()),
+            ("date_format", date_format.into()),
+            ("theme", self.theme.as_deref().unwrap_or("omarchy").into()),
+            ("holidays", self.holidays.as_deref().unwrap_or("none").into()),
+            ("holiday_prompt", self.holiday_prompt.into()),
+            ("notify_reminders", self.notify_reminders.into()),
+            ("notify_deadlines", self.notify_deadlines.into()),
+            ("deadline_time", self.deadline_time.format("%H:%M").to_string().into()),
+        ]
+    }
+
+    /// Every setting, defaults included, so a new file shows what can be changed.
+    pub fn to_toml(&self) -> String {
+        let mut text = HEADER.to_string();
+        for (key, value) in self.entries() {
+            text.push_str(&format!("{key} = {value}\n"));
+        }
+        text
+    }
+
+    /// `old` with only the settings that differ from it changed, each on its own line (comments,
+    /// blank lines, order and untouched lines stay as they were); settings it lacks are appended.
+    /// `None` when that can't be done safely: the result must read back as exactly these settings.
+    fn update_text(&self, old: &str) -> Option<String> {
+        let before = Config::parse(old).ok()?;
+        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
+        let mut changed = false;
+        for ((key, value), (_, was)) in self.entries().into_iter().zip(before.entries()) {
+            if value == was {
+                continue;
+            }
+            changed = true;
+            match lines.iter().position(|line| line_key(line) == Some(key)) {
+                Some(i) => lines[i] = with_value(&lines[i], &value)?,
+                None => lines.push(format!("{key} = {value}")),
+            }
+        }
+        if !changed {
+            return Some(old.to_string());
+        }
+        let text = lines.join("\n") + "\n";
+        (Config::parse(&text).ok()? == *self).then_some(text)
+    }
+
+    /// Saves the settings, editing an existing file in place (see `update_text`) and writing via a
+    /// temporary file, so a crash never leaves half a file. If the existing file can't be edited
+    /// safely (it doesn't parse, say), it is kept as `config.toml.bak`, whose path is returned.
+    pub fn save(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut backup = None;
+        let text = match std::fs::read_to_string(path) {
+            Err(_) => self.to_toml(),
+            Ok(old) => match self.update_text(&old) {
+                Some(text) => text,
+                None => {
+                    let bak = path.with_extension("toml.bak");
+                    std::fs::write(&bak, &old)?;
+                    backup = Some(bak);
+                    self.to_toml()
+                }
+            },
+        };
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(backup)
     }
 
     pub fn load() -> (Config, Option<String>) {
@@ -65,6 +212,45 @@ impl Config {
             Err(e) => (Config::default(), Some(format!("{}: {e}", path.display()))),
         }
     }
+}
+
+/// The key a `key = value` line sets (bare or quoted), if it is one.
+fn line_key(line: &str) -> Option<&str> {
+    let (key, _) = line.split_once('=')?;
+    let key = key.trim();
+    if key.is_empty() || key.starts_with('#') {
+        return None;
+    }
+    let unquoted = key
+        .strip_prefix('"')
+        .and_then(|k| k.strip_suffix('"'))
+        .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')));
+    Some(unquoted.unwrap_or(key))
+}
+
+/// `line` with its value replaced and anything after the value (spacing, a comment) kept.
+/// `None` for values it can't delimit safely (multi-line strings).
+fn with_value(line: &str, value: &toml::Value) -> Option<String> {
+    let eq = line.find('=')?;
+    let after = &line[eq + 1..];
+    let start = eq + 1 + (after.len() - after.trim_start().len());
+    let rest = &line[start..];
+    let end = if rest.starts_with("\"\"\"") || rest.starts_with("'''") {
+        return None;
+    } else if let Some(body) = rest.strip_prefix('"') {
+        let mut escaped = false;
+        let close = body.char_indices().find(|&(_, c)| {
+            let closes = !escaped && c == '"';
+            escaped = !escaped && c == '\\';
+            closes
+        })?;
+        close.0 + 2
+    } else if let Some(body) = rest.strip_prefix('\'') {
+        body.find('\'')? + 2
+    } else {
+        rest.find(|c: char| c.is_whitespace() || c == '#').unwrap_or(rest.len())
+    };
+    Some(format!("{}{value}{}", &line[..start], &rest[end..]))
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -108,5 +294,100 @@ mod tests {
         assert_eq!(order("date_format = \"mm-dd-yyyy\""), Ok(DateOrder::MonthDayYear));
         assert_eq!(order("date_format = \"YYYY-MM-DD\""), Ok(DateOrder::YearMonthDay));
         assert!(order("date_format = \"DD/MM/YY\"").unwrap_err().contains("DD-MM-YYYY"));
+    }
+
+    #[test]
+    fn new_settings_parse_with_defaults() {
+        let c = Config::default();
+        assert_eq!((c.theme.as_deref(), c.holidays.as_deref()), (None, None));
+        assert!(c.holiday_prompt && c.notify_reminders && c.notify_deadlines);
+        assert_eq!(c.deadline_time, chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+        let c = Config::parse(
+            "theme = \"tokyo-night\"\nholidays = \"it\"\nholiday_prompt = false\nnotify_deadlines = false\ndeadline_time = \"07:30\"",
+        )
+        .unwrap();
+        assert_eq!((c.theme.as_deref(), c.holidays.as_deref()), (Some("tokyo-night"), Some("IT")));
+        assert!(!c.holiday_prompt && c.notify_reminders && !c.notify_deadlines);
+        assert_eq!(c.deadline_time, chrono::NaiveTime::from_hms_opt(7, 30, 0).unwrap());
+        assert_eq!(Config::parse("theme = \"omarchy\"\nholidays = \"none\"").unwrap(), Config::default());
+        assert!(Config::parse("holiday_prompt = \"yes\"").unwrap_err().contains("true or false"));
+        assert!(Config::parse("deadline_time = \"25:00\"").unwrap_err().contains("HH:MM"));
+        assert!(Config::parse("holidays = \"Italy\"").unwrap_err().contains("country code"));
+    }
+
+    #[test]
+    fn config_round_trips() {
+        let config = Config {
+            logbook: LogbookMode::Manual,
+            icons: Icons::Ascii,
+            date_order: crate::domain::parse::DateOrder::DayMonthYear,
+            theme: Some("rose-pine".into()),
+            holidays: Some("IT".into()),
+            holiday_prompt: false,
+            notify_reminders: false,
+            notify_deadlines: true,
+            deadline_time: chrono::NaiveTime::from_hms_opt(8, 15, 0).unwrap(),
+        };
+        assert_eq!(Config::parse(&config.to_toml()), Ok(config.clone()));
+        assert_eq!(Config::parse(&Config::default().to_toml()), Ok(Config::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omagtd/config.toml");
+        config.save(&path).unwrap();
+        assert_eq!(Config::load_from(&path), (config, None));
+    }
+
+    fn day_first_with_ascii() -> &'static str {
+        "# my settings\ndate_format = \"DD-MM-YYYY\"   # how I like it\n\n# looks\nicons = \"ascii\"\nholidays = 'it'\n"
+    }
+
+    #[test]
+    fn saving_keeps_comments_order_and_untouched_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, day_first_with_ascii()).unwrap();
+        let (mut config, _) = Config::load_from(&path);
+        config.date_order = DateOrder::MonthDayYear;
+        config.notify_deadlines = false;
+        assert_eq!(config.save(&path).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# my settings\ndate_format = \"MM-DD-YYYY\"   # how I like it\n\n# looks\nicons = \"ascii\"\nholidays = 'it'\nnotify_deadlines = false\n",
+            "only the changed value moves; a missing non-default setting is appended"
+        );
+        assert_eq!(Config::load_from(&path), (config, None));
+    }
+
+    #[test]
+    fn saving_unchanged_settings_leaves_the_file_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, day_first_with_ascii()).unwrap();
+        let (config, _) = Config::load_from(&path);
+        config.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), day_first_with_ascii());
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_as_bak() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "# notes I care about\nthis is not = = toml\n").unwrap();
+        let (mut config, warning) = Config::load_from(&path);
+        assert!(warning.is_some());
+        config.icons = Icons::Ascii;
+        let backup = config.save(&path).unwrap().expect("the old file is kept");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "# notes I care about\nthis is not = = toml\n");
+        assert_eq!(Config::load_from(&path), (config, None));
+    }
+
+    #[test]
+    fn values_with_quotes_and_hashes_are_replaced_whole() {
+        let replaced = |line: &str, value: toml::Value| with_value(line, &value).unwrap();
+        assert_eq!(replaced(r#"theme = "my \"dark\" #1"  # favourite"#, "rose-pine".into()), r#"theme = "rose-pine"  # favourite"#);
+        assert_eq!(replaced("holidays='it'#note", "FR".into()), r##"holidays="FR"#note"##);
+        assert_eq!(replaced("notify_deadlines = true # yes", false.into()), "notify_deadlines = false # yes");
+        assert_eq!(with_value(r#"theme = """long""""#, &"x".into()), None, "multi-line strings are left to the safe path");
+        assert_eq!(line_key(r#""theme" = "x""#), Some("theme"));
+        assert_eq!(line_key("# theme = x"), None);
     }
 }

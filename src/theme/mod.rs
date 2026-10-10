@@ -97,6 +97,22 @@ impl Theme {
         }
     }
 
+    /// The theme to show: Omarchy's current one (`None`), or a named installed theme.
+    pub fn load_choice(choice: Option<&str>) -> (Theme, Option<String>) {
+        Theme::load_choice_in(choice, &theme_roots())
+    }
+
+    pub fn load_choice_in(choice: Option<&str>, roots: &[PathBuf]) -> (Theme, Option<String>) {
+        let Some(name) = choice else { return Theme::load() };
+        match installed_themes_in(roots).into_iter().find(|(n, _)| n == name) {
+            Some((_, path)) => Theme::load_from(&[path], true),
+            None => {
+                let (theme, _) = Theme::load();
+                (theme, Some(format!("Theme \u{201c}{name}\u{201d} is not installed; following Omarchy")))
+            }
+        }
+    }
+
     pub fn evening(&self) -> Color {
         self.bright_blue
     }
@@ -129,6 +145,42 @@ pub fn theme_dir_candidates() -> Vec<PathBuf> {
     home()
         .map(|h| vec![h.join(".local/state/omarchy/current/theme"), h.join(".config/omarchy/current/theme")])
         .unwrap_or_default()
+}
+
+/// Where installed Omarchy themes live: the user's own first, then Omarchy's.
+fn theme_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(h) = home() {
+        roots.push(h.join(".config/omarchy/themes"));
+        roots.push(h.join(".local/share/omarchy/themes"));
+    }
+    if let Some(omarchy) = std::env::var_os("OMARCHY_PATH") {
+        roots.push(PathBuf::from(omarchy).join("themes"));
+    }
+    roots.push(PathBuf::from("/usr/share/omarchy/themes"));
+    roots
+}
+
+/// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omagtd.
+pub fn installed_themes() -> Vec<(String, PathBuf)> {
+    installed_themes_in(&theme_roots())
+}
+
+/// Themes under `roots` that have a `colors.toml`; an earlier root wins for a repeated name.
+pub fn installed_themes_in(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut themes: Vec<(String, PathBuf)> = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        for entry in entries.flatten() {
+            let colors = entry.path().join("colors.toml");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if colors.is_file() && !themes.iter().any(|(n, _)| *n == name) {
+                themes.push((name, colors));
+            }
+        }
+    }
+    themes.sort_by(|a, b| a.0.cmp(&b.0));
+    themes
 }
 
 pub fn theme_path_candidates() -> Vec<PathBuf> {
@@ -229,5 +281,24 @@ mod tests {
         assert_eq!(list_color(&theme, ListId::Logbook), theme.green);
         assert_eq!(list_color(&theme, ListId::Trash), theme.dim);
         assert_eq!(theme.evening(), theme.bright_blue);
+    }
+
+    #[test]
+    fn installed_themes_and_a_forced_choice() {
+        let user = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        for (root, name, file) in [(&user, "tokyo-night", "tokyo-night"), (&system, "catppuccin-latte", "catppuccin-latte"), (&system, "tokyo-night", "catppuccin-latte")] {
+            let dir = root.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("colors.toml"), fixture(file)).unwrap();
+        }
+        std::fs::create_dir_all(system.path().join("no-colors")).unwrap();
+        let roots = [user.path().to_path_buf(), system.path().to_path_buf()];
+        let names: Vec<String> = installed_themes_in(&roots).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["catppuccin-latte", "tokyo-night"], "sorted, deduplicated, only themes with colors");
+        let (forced, warning) = Theme::load_choice_in(Some("tokyo-night"), &roots);
+        assert_eq!((forced, warning), (Theme::parse(&fixture("tokyo-night")).unwrap(), None), "the user's copy wins");
+        let (_, warning) = Theme::load_choice_in(Some("gone"), &roots);
+        assert!(warning.unwrap().contains("gone"));
     }
 }

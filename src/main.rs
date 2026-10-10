@@ -2,18 +2,16 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
-    MouseButton, MouseEvent, MouseEventKind,
-};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 
-use omagtd::app::{App, AppEvent, ClickTarget};
+use omagtd::app::{App, AppEvent};
 use omagtd::clock::Clock;
 use omagtd::config::Config;
 use omagtd::store::Store;
@@ -23,14 +21,18 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | add [--notes TEXT] [--when WHEN] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
   add TITLE…     Add a to-do to the Inbox; a trailing date in the title schedules it
-                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when
+                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when;
+                 +Project and %Area in the title (or --project / --area) file it
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
+  export [--markdown] [FILE]
+                 Write everything as JSON (or a readable Markdown outline) to FILE or stdout
+  import FILE    Read a JSON export into an empty database (use --db with a new file)
 
 Options:
   --db PATH      Use this database (default: $XDG_DATA_HOME/omagtd/omagtd.db)
@@ -40,25 +42,20 @@ Options:
 Environment:
   OMAGTD_NOW=2026-10-12T09:00   Pretend it is this local time (for trying day changes)
 
-Config: $XDG_CONFIG_HOME/omagtd/config.toml (logbook = immediately|daily|manual, icons = nerd|ascii)
+Config: $XDG_CONFIG_HOME/omagtd/config.toml — press , in omagtd to change settings
 Press ? inside omagtd for keys.
 ";
 
-/// How often to re-check the day (midnight rollover, daily Logbook).
-const TICK: Duration = Duration::from_secs(30);
-
-/// Events reaching the main loop. Mouse events stay raw until the loop can resolve them
-/// against what was last drawn.
-enum Input {
-    App(AppEvent),
-    Mouse(MouseEvent),
-}
+/// How often to look for changes from other windows (and the minute and day rolling over).
+const TICK: Duration = Duration::from_secs(1);
 
 enum Command {
     Run { db: Option<PathBuf> },
     Notify { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
-    Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String> },
+    Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
+    Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
+    Import { db: Option<PathBuf>, file: PathBuf },
     Help,
     Version,
 }
@@ -74,12 +71,29 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
             "quick" => quick = true,
+            "export" => {
+                let (mut markdown, mut file) = (false, None);
+                for arg in args.by_ref() {
+                    match arg.as_str() {
+                        "--markdown" => markdown = true,
+                        _ if file.is_none() => file = Some(PathBuf::from(arg)),
+                        other => return Err(format!("export takes one file (got {other})")),
+                    }
+                }
+                return Ok(Command::Export { db, markdown, file });
+            }
+            "import" => {
+                let file = args.next().ok_or("import needs a file (made by omagtd export)")?;
+                return Ok(Command::Import { db, file: PathBuf::from(file) });
+            }
             "add" => {
-                let (mut words, mut notes, mut when) = (Vec::new(), String::new(), None);
+                let (mut words, mut notes, mut when, mut project, mut area) = (Vec::new(), String::new(), None, None, None);
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--notes" => notes = args.next().ok_or("--notes needs text")?,
                         "--when" => when = Some(args.next().ok_or("--when needs a value")?),
+                        "--project" => project = Some(args.next().ok_or("--project needs a name")?),
+                        "--area" => area = Some(args.next().ok_or("--area needs a name")?),
                         _ => words.push(arg),
                     }
                 }
@@ -87,7 +101,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 if title.trim().is_empty() {
                     return Err("add needs a title".to_string());
                 }
-                return Ok(Command::Add { db, title, notes, when });
+                return Ok(Command::Add { db, title, notes, when, project, area });
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -128,8 +142,19 @@ fn main() -> ExitCode {
         }
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
+        Command::Export { db, markdown, file } => export(db, markdown, file),
+        Command::Import { db, file } => import(db, &file),
         Command::Quick { db } => quick(db),
-        Command::Add { db, title, notes, when } => add(db, &title, &notes, when.as_deref()),
+        Command::Add { db, title, notes, when, project, area } => {
+            let entry = omagtd::capture::Entry {
+                title: &title,
+                notes: &notes,
+                when: when.as_deref(),
+                project: project.as_deref(),
+                area: area.as_deref(),
+            };
+            add(db, &entry)
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -150,23 +175,53 @@ fn require_terminal() -> Result<()> {
     }
 }
 
+fn db_path(db: Option<PathBuf>) -> Result<PathBuf> {
+    match db {
+        Some(path) => Ok(path),
+        None => default_db_path(),
+    }
+}
+
 fn open_store(db: Option<PathBuf>) -> Result<Store> {
-    let path = match db {
-        Some(path) => path,
-        None => default_db_path()?,
+    Store::open(&db_path(db)?)
+}
+
+/// Today's backup, if it isn't there yet; problems are reported, never fatal.
+fn backup(store: &Store, path: &std::path::Path, today: chrono::NaiveDate) -> Option<String> {
+    omagtd::backup::backup_if_due(store, path, today).err().map(|e| format!("Backup failed: {e:#}"))
+}
+
+/// Writes everything as JSON (or a Markdown outline) to a file or stdout.
+fn export(db: Option<PathBuf>, markdown: bool, file: Option<PathBuf>) -> Result<()> {
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
+    let text = if markdown {
+        omagtd::export::export_markdown(&store, clock.now().date_naive())?
+    } else {
+        omagtd::export::export_json(&store)?
     };
-    Store::open(&path)
+    match file {
+        Some(path) => std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?,
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
+/// Reads an export into an empty database.
+fn import(db: Option<PathBuf>, file: &std::path::Path) -> Result<()> {
+    let store = open_store(db)?;
+    let json = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+    let count = omagtd::export::import_json(&store, &json)?;
+    println!("Imported {count} to-dos, projects and headings");
+    Ok(())
 }
 
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
-fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Result<()> {
+fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
-    let now = clock.now();
-    let order = Config::load().0.date_order;
-    let (shown, _) = omagtd::capture::resolve(title, when, now.date_naive(), order)?;
-    let destination = omagtd::capture::add(&store, title, notes, when, now, order)?;
-    println!("Added \u{201c}{shown}\u{201d} → {destination}");
+    let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order)?;
+    println!("Added \u{201c}{}\u{201d} → {}", added.title, added.destination());
     Ok(())
 }
 
@@ -177,8 +232,10 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     require_terminal()?;
-    let (theme, _) = Theme::load();
-    let mut quick = Quick { order: Config::load().0.date_order, ..Quick::default() };
+    let config = Config::load().0;
+    let (theme, _) = Theme::load_choice(config.theme.as_deref());
+    let places = omagtd::capture::places(&store)?;
+    let mut quick = Quick { order: config.date_order, places, ..Quick::default() };
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
     let result = (|| -> Result<()> {
@@ -203,46 +260,67 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
 /// Sends due reminders once and exits.
 fn notify(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     let now = clock.now();
+    if let Some(problem) = backup(&store, &path, now.date_naive()) {
+        eprintln!("omagtd: {problem}");
+    }
     // The app may be closed: make today's repeating to-dos first, so their reminders can fire.
     store.run_repeats(now.date_naive(), now.timestamp())?;
-    for task in store.due_reminders(now.naive_local())? {
-        let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-        if omagtd::notify::send(&task.title, &format!("Reminder · {time}")) {
-            store.mark_reminded(task.id, now.date_naive())?;
-        }
-    }
+    omagtd::notify::deliver(&store, &Config::load().0, now.naive_local(), omagtd::notify::send)?;
     Ok(())
 }
 
 fn run(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     require_terminal()?;
+    let backup_problem = backup(&store, &path, clock.now().date_naive());
     let (config, config_warning) = Config::load();
-    let (theme, theme_warning) = Theme::load();
+    let (theme, theme_warning) = Theme::load_choice(config.theme.as_deref());
     let mut app = App::new(store, config, theme, clock.now())?;
-    app.set_status(config_warning.or(theme_warning));
-    app.set_notifier(Box::new(|title: &str, body: &str| {
-        omagtd::notify::send(title, body);
-    }));
+    if let Some(path) = omagtd::config::config_path() {
+        app.set_config_path(path);
+    }
+    app.set_status(config_warning.or(theme_warning).or(backup_problem));
+    app.set_notifier(Box::new(omagtd::notify::send));
 
     let (tx, rx) = mpsc::channel();
-    spawn_input(tx.clone());
+    let input = InputGate::default();
+    spawn_input(tx.clone(), input.clone());
     spawn_ticker(tx.clone());
+    // Network work (holidays) runs on its own thread and comes back as an event.
+    let jobs_tx = tx.clone();
+    app.set_jobs(Box::new(move |job| {
+        let tx = jobs_tx.clone();
+        thread::spawn(move || {
+            use omagtd::holidays::{curl_fetch, fetch_countries, fetch_year};
+            let event = match job {
+                omagtd::app::Job::Countries => AppEvent::CountriesFetched(fetch_countries(curl_fetch)),
+                omagtd::app::Job::Holidays { country, year } => {
+                    let result = fetch_year(curl_fetch, &country, year);
+                    AppEvent::HolidaysFetched { country, year, result }
+                }
+            };
+            let _ = tx.send(event);
+        });
+    }));
+    app.holidays_at_start();
     let theme_tx = tx.clone();
     let _watcher = theme::watch::spawn(move || {
-        let _ = theme_tx.send(Input::App(AppEvent::ThemeChanged));
+        let _ = theme_tx.send(AppEvent::ThemeChanged);
     });
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;
-    // mouse capture and bracketed paste are ours to undo, on panic as well as on exit.
+    // bracketed paste is ours to undo, on panic as well as on exit. The mouse stays the
+    // terminal's: omagtd is keyboard only.
     let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    execute!(std::io::stdout(), EnableBracketedPaste)?;
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+        let _ = execute!(std::io::stdout(), DisableBracketedPaste);
         previous_hook(info);
     }));
 
@@ -250,47 +328,116 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let result = (|| -> Result<()> {
         loop {
             terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
-            let Ok(input) = rx.recv() else { return Ok(()) };
-            dispatch(&mut app, &ui_state, input, &clock);
+            let Ok(event) = rx.recv() else { return Ok(()) };
+            app.handle(event, clock.now());
             // Drain whatever else is queued before redrawing (key repeat, paste).
-            while let Ok(input) = rx.try_recv() {
-                dispatch(&mut app, &ui_state, input, &clock);
+            while let Ok(event) = rx.try_recv() {
+                app.handle(event, clock.now());
+            }
+            if let Some(url) = app.take_open_url()
+                && let Err(e) = omagtd::links::open(&url)
+            {
+                app.set_status(Some(e));
+            }
+            if let Some(notes) = app.take_external_edit() {
+                match edit_in_editor(&mut terminal, &input, &notes) {
+                    Ok(edited) => app.finish_external_edit(edited),
+                    Err(e) => app.set_status(Some(format!("Editor: {e:#}"))),
+                }
             }
             if app.should_quit() {
                 return Ok(());
             }
         }
     })();
-    let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }
 
-fn dispatch(app: &mut App, ui_state: &UiState, input: Input, clock: &Clock) {
-    let event = match input {
-        Input::App(event) => event,
-        Input::Mouse(mouse) => match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                AppEvent::Click(ui_state.hit(mouse.column, mouse.row).unwrap_or(ClickTarget::Elsewhere))
-            }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => AppEvent::Scroll {
-                sidebar: ui_state.over_sidebar(mouse.column, mouse.row),
-                down: mouse.kind == MouseEventKind::ScrollDown,
-            },
-            _ => return,
-        },
-    };
-    app.handle(event, clock.now());
+/// Lets the main loop stop the input thread from reading while another program (`$EDITOR`)
+/// owns the terminal: `paused` asks, `idle` answers.
+#[derive(Clone, Default)]
+struct InputGate {
+    paused: Arc<AtomicBool>,
+    idle: Arc<AtomicBool>,
 }
 
-fn spawn_input(tx: mpsc::Sender<Input>) {
+impl InputGate {
+    /// Stops reading input and waits (briefly) until the input thread has stopped.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        for _ in 0..50 {
+            if self.idle.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Hands notes to `$VISUAL`/`$EDITOR` (or nvim, or vi) and returns what the editor left.
+fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, notes: &str) -> Result<String> {
+    let file = std::env::temp_dir().join(format!("omagtd-notes-{}.md", std::process::id()));
+    std::fs::write(&file, notes)?;
+    let mut command = editor_command();
+    let program = command.remove(0);
+    // Nothing between pause and resume may return early, or omagtd would stop reading keys.
+    input.pause();
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    let status = std::process::Command::new(&program).args(&command).arg(&file).status();
+    // A fresh terminal redraws everything on its first frame. (Terminal::clear would first ask
+    // the terminal for the cursor position, which can time out.)
+    *terminal = ratatui::init();
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    input.resume();
+    let status = status.with_context(|| format!("could not run {program}"))?;
+    let edited = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    anyhow::ensure!(status.success(), "{program} exited with {status}");
+    Ok(edited?)
+}
+
+/// `$VISUAL`, then `$EDITOR` (with its arguments), then nvim if installed, else vi.
+fn editor_command() -> Vec<String> {
+    for var in ["VISUAL", "EDITOR"] {
+        if let Ok(value) = std::env::var(var) {
+            let words: Vec<String> = value.split_whitespace().map(String::from).collect();
+            if !words.is_empty() {
+                return words;
+            }
+        }
+    }
+    let on_path = |name: &str| {
+        std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+    };
+    vec![if on_path("nvim") { "nvim" } else { "vi" }.to_string()]
+}
+
+fn spawn_input(tx: mpsc::Sender<AppEvent>, gate: InputGate) {
     thread::spawn(move || {
         loop {
+            // While another program owns the terminal, don't read its keys.
+            if gate.paused.load(Ordering::SeqCst) {
+                gate.idle.store(true, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            gate.idle.store(false, Ordering::SeqCst);
+            match event::poll(Duration::from_millis(50)) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return,
+            }
             let input = match event::read() {
-                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => Input::App(AppEvent::Key(key)),
-                Ok(Event::Mouse(mouse)) => Input::Mouse(mouse),
-                Ok(Event::Resize(..)) => Input::App(AppEvent::Resize),
-                Ok(Event::Paste(text)) => Input::App(AppEvent::Paste(text)),
+                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => AppEvent::Key(key),
+                Ok(Event::Resize(..)) => AppEvent::Resize,
+                Ok(Event::Paste(text)) => AppEvent::Paste(text),
                 Ok(_) => continue,
                 Err(_) => return,
             };
@@ -301,11 +448,11 @@ fn spawn_input(tx: mpsc::Sender<Input>) {
     });
 }
 
-fn spawn_ticker(tx: mpsc::Sender<Input>) {
+fn spawn_ticker(tx: mpsc::Sender<AppEvent>) {
     thread::spawn(move || {
         loop {
             thread::sleep(TICK);
-            if tx.send(Input::App(AppEvent::Tick)).is_err() {
+            if tx.send(AppEvent::Tick).is_err() {
                 return;
             }
         }

@@ -1,6 +1,6 @@
 # omagtd
 
-A keyboard-first (mouse-friendly) to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
+A keyboard-only to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
 
 ## Install on Omarchy
 
@@ -13,7 +13,8 @@ This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, 
 
 - **SUPER + SHIFT + T** — omagtd in a floating window
 - **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
-- a systemd user timer (`omagtd-notify`) that checks every minute and shows due reminders as desktop notifications
+- a systemd user timer (`omagtd-notify`) that checks every minute and shows due reminders (and a daily
+  notice of deadlines due) as desktop notifications, and keeps a daily backup
 
 Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`.
 `./install.sh --no-bind` skips the bindings; `./uninstall.sh` removes everything except your to-dos.
@@ -47,8 +48,10 @@ until they're logged (at midnight by default).
 | `h` `l` / `Tab` | sidebar / list |
 | `1` … `7` | Inbox, Today, Upcoming, Anytime, Someday, Logbook, Trash |
 | `Enter` / `Backspace` | open project/area (or edit a to-do) / go back |
-| `n` `o` `Space` / `O` | new to-do below / above — a trailing date schedules it: `Pay rent tomorrow`, `Call mom fri 9am` |
-| `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards) |
+| `n` `o` `Space` / `O` | new to-do below / above — a trailing date schedules it (`Pay rent tomorrow`, `Call mom fri 9am`); `+Project` and `%Area` file it (`Buy paint +Kitchen %Home`, `Tab` completes) |
+| `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards, `Ctrl-O` opens them in `$EDITOR`) |
+| `U` | open the links in a to-do's notes |
+| `v` / `Shift ↓ ↑` | mark several (then `x` `t` `w` `!` `d` `m` `T`… act on all of them); `Esc` clears |
 | `x` / `X` | complete / cancel (again to reopen) |
 | `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
 | `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20`, `20-10-2026` (see `date_format`) — add a time for a reminder: `fri 9am` |
@@ -63,10 +66,10 @@ until they're logged (at midnight by default).
 | `/` `F` `Esc` | filter this list / search everything / clear |
 | `u` / `Ctrl-r` | undo / redo |
 | `L` | log completed now |
+| `,` | settings |
 | `?` `q` | help, quit |
 
-The mouse works too: click a list or a to-do to select it, click a checkbox to complete it,
-double-click to open or edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual).
 Pasted text goes into whatever you are typing; it never runs as keys.
 
 Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/cheatsheet.md).
@@ -77,21 +80,39 @@ Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/
 omagtd add Buy milk                       # → Inbox
 omagtd add Pay rent tomorrow              # → scheduled
 omagtd add --notes "two bags" --when "fri 9am" Groceries
+omagtd add Buy paint +Kitchen             # → into a project (%Area for an area)
+omagtd add --project Kitchen Buy brushes  # the same, no marker needed
 omagtd quick                              # the quick-entry window
-omagtd notify                             # send due reminders (the systemd timer runs this)
+omagtd notify                             # send due notifications (the systemd timer runs this)
+omagtd export backup.json                 # everything, as JSON (--markdown for a readable outline)
+omagtd --db new.db import backup.json     # into an empty database
 ```
 
-## Configuration
+## Settings
 
-`~/.config/omagtd/config.toml` (optional):
+Press `,` in omagtd. Changes apply at once and are saved to `~/.config/omagtd/config.toml`.
+You can edit that file by hand too: saving from omagtd changes only the settings you changed and
+keeps your comments, blank lines and order (a file it can't read is kept as `config.toml.bak`).
 
 ```toml
-logbook = "daily"           # immediately | daily | manual
-icons = "nerd"              # nerd (Omarchy's default font) | ascii
-date_format = "YYYY-MM-DD"  # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
+logbook = "daily"            # immediately | daily | manual
+icons = "nerd"               # nerd (Omarchy's default font) | ascii
+date_format = "YYYY-MM-DD"   # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
+theme = "omarchy"            # follow Omarchy, or an installed Omarchy theme's name
+holidays = "none"            # a country code (IT, FR, US…) to show its public holidays
+holiday_prompt = true        # ask about holidays at start until a country is chosen
+notify_reminders = true
+notify_deadlines = true      # one notice a day listing deadlines due
+deadline_time = "09:00"
 ```
 
-Data lives in `~/.local/share/omagtd/omagtd.db` (SQLite); `--db PATH` uses another file.
+**Holidays** are never shipped: when you pick a country, omagtd fetches that year's and next year's
+public holidays once (from Nager.Date, with `curl`), keeps them in its database, and shows them in
+Upcoming and Today. Nothing is fetched until you choose.
+
+Data lives in `~/.local/share/omagtd/omagtd.db` (SQLite); `--db PATH` uses another file. A backup is
+written once a day to `backups/` next to it (the newest seven are kept); to restore, quit omagtd and
+copy one over `omagtd.db`.
 `OMAGTD_NOW=2026-10-12T09:00 omagtd` pretends it's another time, handy for watching Upcoming roll into Today.
 
 ## Development
