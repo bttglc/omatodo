@@ -20,53 +20,43 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("g G", "Top / bottom"),
         ("h l  Tab", "Sidebar / list"),
         ("1 … 7", "Inbox … Trash"),
-        ("/  Esc", "Filter / clear filter"),
+        ("Enter", "Open project/area · edit"),
+        ("Backspace", "Back"),
+        ("/  Esc", "Filter / clear"),
         ("#", "Filter by tag"),
         ("F", "Search everything"),
     ]),
     ("When", &[
-        ("t", "Today"),
-        ("e", "This Evening"),
-        ("w", "Pick a date (tomorrow, fri 9am, +3d, oct 20…)"),
-        ("R", "Repeat (daily, every mon,thu, after 3 days)"),
-        ("a", "Anytime"),
-        ("s", "Someday"),
-        ("I", "Back to Inbox"),
+        ("t  e", "Today / This Evening"),
+        ("a  s  I", "Anytime / Someday / Inbox"),
+        ("w", "Date: fri, +3d, oct 20 9am"),
+        ("!", "Deadline"),
+        ("R", "Repeat: daily, every mon,thu"),
+    ]),
+    ("Projects", &[
+        ("P  A  H", "New project / area / heading"),
+        ("m", "Move to project/area/…"),
     ]),
     ("Edit", &[
         ("n o Space", "New to-do below"),
         ("O", "New to-do above"),
-        ("i", "Edit title"),
-        ("Enter", "Open project/area · edit to-do"),
-        ("N", "Edit notes"),
-        ("x", "Complete / reopen"),
-        ("X", "Cancel / reopen"),
+        ("i  N", "Edit title / notes"),
+        ("x  X", "Complete / cancel"),
+        ("T  c", "Tags / checklist"),
         ("J K", "Move down / up"),
-        ("d  Del", "Move to Trash"),
-        ("r", "Restore from Trash"),
-        ("m", "Move to area/project/heading"),
-        ("T", "Tags"),
-        ("c", "Checklist"),
-        ("!", "Deadline"),
-    ]),
-    ("Projects", &[
-        ("P", "New project"),
-        ("A", "New area"),
-        ("H", "New heading (in a project)"),
-        ("Backspace", "Back"),
+        ("d  r", "Trash / restore"),
+        ("u  Ctrl-r", "Undo / redo"),
     ]),
     ("Lists", &[
-        ("u  Ctrl-r", "Undo / redo"),
         ("L", "Log completed now"),
         ("E", "Empty Trash"),
-        ("?", "This help"),
-        ("q", "Quit"),
+        ("?  q", "This help / quit"),
     ]),
     ("Mouse", &[
-        ("Click", "Select a to-do or open a list"),
+        ("Click", "Select · open a list"),
         ("Click box", "Complete / reopen"),
-        ("Double-click", "Edit title"),
-        ("Wheel", "Move selection / switch lists"),
+        ("Double-click", "Open / edit"),
+        ("Wheel", "Move / switch lists"),
     ]),
 ];
 
@@ -92,7 +82,7 @@ fn help_lines(theme: &Theme, groups: &[(&str, &[(&str, &str)])]) -> Vec<Line<'st
         lines.push(Line::styled(group.to_string(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
         for (key, what) in keys.iter() {
             lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<12}"), Style::new().fg(theme.bright)),
+                Span::styled(format!("  {key:<13}"), Style::new().fg(theme.bright)),
                 Span::styled(what.to_string(), Style::new().fg(theme.fg)),
             ]));
         }
@@ -104,14 +94,14 @@ fn help_lines(theme: &Theme, groups: &[(&str, &[(&str, &str)])]) -> Vec<Line<'st
 pub fn help(frame: &mut Frame, area: Rect, theme: &Theme) {
     let split = 3;
     let (left, right) = HELP.split_at(split);
-    let two_columns = area.width >= 100;
+    let two_columns = area.width >= 76;
     let (left_lines, right_lines) = if two_columns {
         (help_lines(theme, left), help_lines(theme, right))
     } else {
         (help_lines(theme, HELP), Vec::new())
     };
     let height = left_lines.len().max(right_lines.len()) as u16 + 2;
-    let rect = centered(area, if two_columns { 100 } else { 64 }, height);
+    let rect = centered(area, if two_columns { 92 } else { 48 }, height);
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, " Keys ".to_string()).title_bottom(Span::styled(" any key closes ", Style::new().fg(theme.dim)));
     let inner = block.inner(rect);

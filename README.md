@@ -1,60 +1,82 @@
 # omagtd
 
-A keyboard-first to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
+A keyboard-first (mouse-friendly) to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
 
 ## Install on Omarchy
 
 ```bash
-sudo pacman -S --needed rust
+sudo pacman -S --needed rust      # or: mise use -g rust
 ./install.sh
 ```
 
-This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, and binds
-**SUPER + SHIFT + T** to open it as a floating window (changes are marked blocks in
-`~/.config/hypr/bindings.lua` and `hyprland.lua`). Use `./install.sh --no-bind` to skip the binding,
-`./uninstall.sh` to remove everything except your to-dos.
+This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, and sets up:
+
+- **SUPER + SHIFT + T** — omagtd in a floating window
+- **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
+- a systemd user timer (`omagtd-notify`) that delivers reminders every minute through mako
+
+Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`.
+`./install.sh --no-bind` skips the bindings; `./uninstall.sh` removes everything except your to-dos.
 
 Anywhere else: `cargo install --path .` and run `omagtd` (ANSI colors when no Omarchy theme is found).
 
-## How the lists work
+## How it works
 
 Every list follows simple rules:
 
 | List | Shows |
 |---|---|
 | **Inbox** | New, unsorted to-dos |
-| **Today** | Anytime to-dos whose date is today or earlier; unfinished ones stay until done |
-| **This Evening** | The part of Today you set aside for later in the day |
-| **Upcoming** | Scheduled to-dos, by day for the next week, then by month, then Later. On their day they move to Today |
-| **Anytime** | Everything you could do now (Today items marked with a star) |
-| **Someday** | Ideas you're not committing to |
-| **Logbook** | Completed and canceled to-dos |
-| **Trash** | Deleted to-dos until you empty it |
+| **Today** | To-dos (and projects) for today or earlier; unfinished ones stay until done; items whose deadline has come |
+| **This Evening** | The part of Today you set aside for later |
+| **Upcoming** | Scheduled to-dos and projects by day, then month, then Later; deadlines; repeating to-dos. On their day they move to Today |
+| **Anytime** | Everything you could do now, grouped by area and project (Today items starred) |
+| **Someday** | Ideas you're not committing to; someday projects |
+| **Logbook** | Completed and canceled items |
+| **Trash** | Deleted items until you empty it |
 
-Completed to-dos stay in their list, checked, until they're logged: at midnight by default
-(`logbook = "immediately"` or `"manual"` in the config; `L` logs right away).
+**Areas** hold projects and loose to-dos; **projects** hold to-dos under optional **headings**. To-dos in a
+Someday project stay inside it until you activate the project. Completed items stay checked in their list
+until they're logged (at midnight by default).
 
 ## Keys
 
 | | |
 |---|---|
-| `j` `k` / `↓` `↑` | move |
-| `g` `G` | top / bottom |
+| `j` `k` / `↓` `↑`, `g` `G` | move, top / bottom |
 | `h` `l` / `Tab` | sidebar / list |
 | `1` … `7` | Inbox, Today, Upcoming, Anytime, Someday, Logbook, Trash |
-| `n` `o` `Space` / `O` | new to-do below / above |
-| `i` `Enter` / `N` | edit title / notes (`Ctrl-S` saves notes) |
+| `Enter` / `Backspace` | open project/area (or edit a to-do) / go back |
+| `n` `o` `Space` / `O` | new to-do below / above — a trailing date schedules it: `Pay rent tomorrow`, `Call mom fri 9am` |
+| `i` / `N` | edit title / notes (`Ctrl-S` saves notes) |
 | `x` / `X` | complete / cancel (again to reopen) |
 | `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
-| `w` | pick a date: `tomorrow`, `fri`, `next week`, `+3d`, `2w`, `oct 20`, `2026-10-20`… |
-| `J` `K` | move down / up |
+| `w` | When: `tomorrow`, `fri`, `next week`, `+3d`, `oct 20` — add a time for a reminder: `fri 9am` |
+| `!` | deadline |
+| `R` | repeat: `daily`, `every 2 weeks`, `every mon,thu`, `weekdays`, `after 3 days`, `none` |
+| `T` / `#` | tags (comma-separated) / filter by tag |
+| `c` | checklist (`n` add, `x` check, `i` edit, `d` delete, `J`/`K` move) |
+| `m` | move to Inbox / area / project / heading |
+| `P` `A` `H` | new project / area / heading |
+| `J` `K` | reorder |
 | `d` / `r` / `E` | trash / restore / empty Trash |
-| `/` `Esc` | filter / clear |
+| `/` `F` `Esc` | filter this list / search everything / clear |
+| `u` / `Ctrl-r` | undo / redo |
 | `L` | log completed now |
 | `?` `q` | help, quit |
 
 The mouse works too: click a list or a to-do to select it, click a checkbox to complete it,
-double-click to edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+double-click to open or edit, scroll to move. (Hold Shift while dragging to select text in the terminal.)
+
+## Command line
+
+```bash
+omagtd add Buy milk                       # → Inbox
+omagtd add Pay rent tomorrow              # → scheduled
+omagtd add --notes "two bags" --when "fri 9am" Groceries
+omagtd quick                              # the quick-entry window
+omagtd notify                             # send due reminders (the systemd timer runs this)
+```
 
 ## Configuration
 
