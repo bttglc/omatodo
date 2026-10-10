@@ -34,6 +34,7 @@ data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 binary="$bin_dir/omagtd"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
+icon_sizes=(16 32 48 64 128 256)
 
 if (( build )); then
   if ! command -v cargo >/dev/null; then
@@ -51,6 +52,10 @@ echo "Installed $binary"
 if [[ $(uname -s) == Linux ]]; then
   install -d "$data_home/icons/hicolor/scalable/apps" "$data_home/applications"
   install -m 644 "$root/packaging/omagtd.svg" "$data_home/icons/hicolor/scalable/apps/omagtd.svg"
+  # Pixel art stays sharp only at whole pixels per cell, so the common sizes ship as PNGs too.
+  for size in "${icon_sizes[@]}"; do
+    install -D -m 644 "$root/packaging/icons/omagtd-$size.png" "$data_home/icons/hicolor/${size}x${size}/apps/omagtd.png"
+  done
   if command -v omarchy-launch-or-focus-tui >/dev/null; then
     exec_line="Exec=omarchy-launch-or-focus-tui $binary"
     terminal=false

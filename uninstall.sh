@@ -19,6 +19,9 @@ rm -f "$units/omagtd-notify.service" "$units/omagtd-notify.timer"
 rm -f "$bin_dir/omagtd" \
   "$data_home/applications/omagtd.desktop" \
   "$data_home/icons/hicolor/scalable/apps/omagtd.svg"
+for size in 16 32 48 64 128 256; do
+  rm -f "$data_home/icons/hicolor/${size}x${size}/apps/omagtd.png"
+done
 drop_block "$hypr_dir/bindings.lua"
 drop_block "$hypr_dir/hyprland.lua"
 if command -v hyprctl >/dev/null; then
