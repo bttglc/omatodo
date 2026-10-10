@@ -149,6 +149,29 @@ fn add_with_markers_and_flags() {
 }
 
 #[test]
+fn export_then_import_into_a_fresh_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db1, db2) = (dir.path().join("one.db"), dir.path().join("two.db"));
+    let (one, two, file) = (db1.to_str().unwrap(), db2.to_str().unwrap(), dir.path().join("out.json"));
+    let file = file.to_str().unwrap();
+    for title in [["Buy", "milk"], ["Call", "mom"]] {
+        assert!(omagtd(&[&["--db", one, "add"][..], &title[..]].concat()).status.success());
+    }
+    let out = omagtd(&["--db", one, "export", file]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = omagtd(&["--db", two, "import", file]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Imported 2"), "{}", String::from_utf8_lossy(&out.stdout));
+    let titles: Vec<String> = omagtd::store::Store::open(&db2).unwrap().all_tasks().unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["Buy milk", "Call mom"]);
+    let again = omagtd(&["--db", two, "import", file]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("empty"));
+    let markdown = omagtd(&["--db", one, "export", "--markdown"]);
+    assert!(String::from_utf8_lossy(&markdown.stdout).contains("- [ ] Buy milk"), "{}", String::from_utf8_lossy(&markdown.stdout));
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");

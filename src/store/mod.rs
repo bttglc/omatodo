@@ -167,6 +167,83 @@ impl Store {
         Ok(rows.into_iter().filter_map(|(d, name)| day::from_text(&d).map(|d| (d, name))).collect())
     }
 
+    /// Every user table (the ones undo covers) as rows of `{column: value}`, for export.
+    pub fn tables_json(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
+        use rusqlite::types::ValueRef;
+        use serde_json::Value;
+        let mut tables = serde_json::Map::new();
+        for table in SNAPSHOT_TABLES {
+            let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
+            let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+            let rows = stmt
+                .query_map([], |row| {
+                    let mut object = serde_json::Map::new();
+                    for (i, name) in names.iter().enumerate() {
+                        let value = match row.get_ref(i)? {
+                            ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                            ValueRef::Integer(n) => Value::from(n),
+                            ValueRef::Real(x) => Value::from(x),
+                            ValueRef::Text(t) => Value::from(String::from_utf8_lossy(t).into_owned()),
+                        };
+                        object.insert(name.clone(), value);
+                    }
+                    Ok(Value::Object(object))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            tables.insert(table.to_string(), Value::Array(rows));
+        }
+        Ok(tables)
+    }
+
+    /// Whether the database holds no to-dos, areas or tags yet.
+    pub fn is_empty(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM task) AND NOT EXISTS(SELECT 1 FROM area) AND NOT EXISTS(SELECT 1 FROM tag)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Inserts exported rows in one transaction; columns this schema doesn't have are skipped.
+    pub fn insert_tables_json(&self, tables: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+        use rusqlite::types::Value as Sql;
+        use serde_json::Value;
+        let tx = self.conn.unchecked_transaction()?;
+        for table in SNAPSHOT_TABLES {
+            let Some(rows) = tables.get(table).and_then(Value::as_array) else { continue };
+            let known: Vec<String> = tx
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for row in rows {
+                let object = row.as_object().with_context(|| format!("a {table} row is not an object"))?;
+                let mut columns = Vec::new();
+                let mut values = Vec::new();
+                for (name, value) in object.iter().filter(|(name, _)| known.contains(name)) {
+                    let sql = match value {
+                        Value::Null => Sql::Null,
+                        Value::Bool(b) => Sql::Integer(i64::from(*b)),
+                        Value::Number(n) => match n.as_i64() {
+                            Some(i) => Sql::Integer(i),
+                            None => Sql::Real(n.as_f64().unwrap_or_default()),
+                        },
+                        Value::String(s) => Sql::Text(s.clone()),
+                        _ => anyhow::bail!("unexpected value in {table}.{name}"),
+                    };
+                    columns.push(name.as_str());
+                    values.push(sql);
+                }
+                let placeholders = vec!["?"; columns.len()].join(", ");
+                tx.execute(
+                    &format!("INSERT INTO {table} ({}) VALUES ({placeholders})", columns.join(", ")),
+                    rusqlite::params_from_iter(values),
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Writes a consistent copy of the whole database to `path` (which must not exist).
     pub fn vacuum_into(&self, path: &Path) -> Result<()> {
         self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;

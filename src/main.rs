@@ -20,7 +20,7 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
@@ -29,6 +29,9 @@ Commands:
                  (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when;
                  +Project and %Area in the title (or --project / --area) file it
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
+  export [--markdown] [FILE]
+                 Write everything as JSON (or a readable Markdown outline) to FILE or stdout
+  import FILE    Read a JSON export into an empty database (use --db with a new file)
 
 Options:
   --db PATH      Use this database (default: $XDG_DATA_HOME/omagtd/omagtd.db)
@@ -50,6 +53,8 @@ enum Command {
     Notify { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
+    Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
+    Import { db: Option<PathBuf>, file: PathBuf },
     Help,
     Version,
 }
@@ -65,6 +70,21 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
             "quick" => quick = true,
+            "export" => {
+                let (mut markdown, mut file) = (false, None);
+                for arg in args.by_ref() {
+                    match arg.as_str() {
+                        "--markdown" => markdown = true,
+                        _ if file.is_none() => file = Some(PathBuf::from(arg)),
+                        other => return Err(format!("export takes one file (got {other})")),
+                    }
+                }
+                return Ok(Command::Export { db, markdown, file });
+            }
+            "import" => {
+                let file = args.next().ok_or("import needs a file (made by omagtd export)")?;
+                return Ok(Command::Import { db, file: PathBuf::from(file) });
+            }
             "add" => {
                 let (mut words, mut notes, mut when, mut project, mut area) = (Vec::new(), String::new(), None, None, None);
                 while let Some(arg) = args.next() {
@@ -121,6 +141,8 @@ fn main() -> ExitCode {
         }
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
+        Command::Export { db, markdown, file } => export(db, markdown, file),
+        Command::Import { db, file } => import(db, &file),
         Command::Quick { db } => quick(db),
         Command::Add { db, title, notes, when, project, area } => {
             let entry = omagtd::capture::Entry {
@@ -166,6 +188,31 @@ fn open_store(db: Option<PathBuf>) -> Result<Store> {
 /// Today's backup, if it isn't there yet; problems are reported, never fatal.
 fn backup(store: &Store, path: &std::path::Path, today: chrono::NaiveDate) -> Option<String> {
     omagtd::backup::backup_if_due(store, path, today).err().map(|e| format!("Backup failed: {e:#}"))
+}
+
+/// Writes everything as JSON (or a Markdown outline) to a file or stdout.
+fn export(db: Option<PathBuf>, markdown: bool, file: Option<PathBuf>) -> Result<()> {
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let store = open_store(db)?;
+    let text = if markdown {
+        omagtd::export::export_markdown(&store, clock.now().date_naive())?
+    } else {
+        omagtd::export::export_json(&store)?
+    };
+    match file {
+        Some(path) => std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?,
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
+/// Reads an export into an empty database.
+fn import(db: Option<PathBuf>, file: &std::path::Path) -> Result<()> {
+    let store = open_store(db)?;
+    let json = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+    let count = omagtd::export::import_json(&store, &json)?;
+    println!("Imported {count} to-dos, projects and headings");
+    Ok(())
 }
 
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
