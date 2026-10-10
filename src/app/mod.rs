@@ -183,6 +183,8 @@ pub struct App {
     asking: bool,
     /// Pasted text waiting for the answer to "Create …?".
     pending_paste: Option<String>,
+    /// Esc was pressed once on a typed line; the next Esc discards it.
+    discard_armed: bool,
     /// How far the help is scrolled, and how far it can go (set by the screen that draws it).
     help_scroll: usize,
     help_max: std::cell::Cell<usize>,
@@ -234,6 +236,7 @@ impl App {
             tab_cycle: None,
             asking: false,
             pending_paste: None,
+            discard_armed: false,
             help_scroll: 0,
             help_max: std::cell::Cell::new(0),
             marked: Vec::new(),
@@ -958,6 +961,21 @@ impl App {
                         }
                         _ => {}
                     }
+                }
+                // A typed or changed line survives one Esc; the second discards it.
+                if key.code == KeyCode::Esc {
+                    let changed = match target {
+                        Target::New { .. } => !editor.text().trim().is_empty(),
+                        Target::Existing(id) => self.world.task(id).is_none_or(|t| t.title != editor.text()),
+                    };
+                    if changed && !std::mem::take(&mut self.discard_armed) {
+                        self.discard_armed = true;
+                        self.status = Some("Esc again discards · Enter saves".to_string());
+                        self.mode = Mode::EditTitle(editor, target);
+                        return Ok(());
+                    }
+                } else {
+                    self.discard_armed = false;
                 }
                 if key.code == KeyCode::Tab && matches!(target, Target::New { .. }) {
                     self.complete_marker(&mut editor);

@@ -138,6 +138,49 @@ pub(crate) fn recognized(theme: &Theme, text: &str, offset: usize, spans: &[(std
     out
 }
 
+/// A prompt's label, counting the to-dos it acts on when several are marked: `When (3 to-dos) › `.
+fn prompt_label(app: &App, name: &str) -> String {
+    match app.marked().len() {
+        0 | 1 => format!("{name} › "),
+        n => format!("{name} ({n} to-dos) › "),
+    }
+}
+
+/// When a to-do is scheduled now, in plain words (`Inbox`, `Today`, `Sat, Oct 10 at 09:00`).
+fn current_when(app: &App, id: i64) -> Option<String> {
+    use crate::domain::task::Start;
+    use crate::domain::when::When;
+    let task = app.world().task(id)?;
+    let today = app.ctx().today;
+    let when = match (task.start, task.start_date) {
+        (Start::Inbox, _) => When::Inbox,
+        (Start::Later, None) => When::Someday,
+        (Start::Anytime, None) => When::Anytime,
+        (_, Some(day)) if day <= today && task.start == Start::Anytime => {
+            if task.evening { When::Evening } else { When::Today }
+        }
+        (_, Some(day)) => When::Date(day),
+    };
+    let repeat = current_rule(app, id);
+    Some(crate::capture::describe(&title::Schedule { when: Some(when), time: task.reminder, deadline: None, repeat }))
+}
+
+fn current_deadline(app: &App, id: i64) -> Option<String> {
+    let deadline = app.world().task(id)?.deadline?;
+    Some(crate::capture::describe(&title::Schedule { deadline: Some(deadline), ..title::Schedule::default() }))
+}
+
+/// The repeat rule a to-do follows (its own, as a template, or its template's).
+fn current_rule(app: &App, id: i64) -> Option<crate::domain::repeat::Rule> {
+    let task = app.world().task(id)?;
+    let template = if task.is_template() { task } else { app.world().task(task.repeat_template?)? };
+    crate::domain::repeat::parse_rule(template.repeat_rule.as_deref()?).ok().flatten()
+}
+
+fn current_repeat(app: &App, id: i64) -> Option<String> {
+    current_rule(app, id).map(|rule| crate::domain::repeat::describe(&rule))
+}
+
 /// The line under a to-do being typed, indented by `indent` columns and wrapped over at most
 /// `max_lines`: the meaning in green, the question before creating something in yellow and bold, a
 /// hint or the legend dim.
@@ -167,13 +210,25 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
     let mut spans = vec![Span::raw(" ")];
     let mut cursor: Option<usize> = None;
     match app.mode() {
-        Mode::When(editor, _) | Mode::Deadline(editor, _) => {
-            let name = if matches!(app.mode(), Mode::When(..)) { "When › " } else { "Deadline › " };
-            spans.push(label(name));
+        Mode::When(editor, id) | Mode::Deadline(editor, id) => {
+            let when = matches!(app.mode(), Mode::When(..));
+            let name = prompt_label(app, if when { "When" } else { "Deadline" });
+            spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
             let shown = text::tail(editor.before_cursor(), width / 2);
-            cursor = Some(1 + text::width(name) + text::width(shown));
+            cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
-            if !editor.text().trim().is_empty() {
+            if editor.text().trim().is_empty() {
+                // Nothing typed yet: what can be typed, and what the to-do has now.
+                let (examples, now) = if when {
+                    ("tomorrow · fri 9am · every monday · someday · anytime", current_when(app, *id))
+                } else {
+                    ("fri · oct 20 · in 3 days · none removes", current_deadline(app, *id))
+                };
+                spans.push(dim(format!("   {examples}")));
+                if let Some(now) = now {
+                    spans.push(dim(format!(" · now {now}")));
+                }
+            } else {
                 // Same parser as Enter: the When prompt takes a reminder time, a deadline doesn't.
                 let parsed = if matches!(app.mode(), Mode::When(..)) {
                     title::schedule(editor.text(), app.ctx().today, app.config().date_order)
@@ -190,26 +245,47 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 }
             }
         }
-        Mode::Repeat(editor, _) => {
-            spans.push(label("Repeat › "));
+        Mode::Repeat(editor, id) => {
+            let name = prompt_label(app, "Repeat");
+            spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
             let shown = text::tail(editor.before_cursor(), width / 2);
-            cursor = Some(1 + text::width("Repeat › ") + text::width(shown));
+            cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
-            match crate::domain::repeat::parse_rule(editor.text()) {
-                Ok(Some(rule)) => spans.push(Span::styled(
+            const EXAMPLES: &str = "   daily · weekdays · every mon,thu · every 2 weeks · after 3 days";
+            match (crate::domain::repeat::parse_rule(editor.text()), current_repeat(app, *id)) {
+                (Ok(Some(rule)), _) => spans.push(Span::styled(
                     format!("   → {}", crate::domain::repeat::describe(&rule)),
                     Style::new().fg(theme.green),
                 )),
-                Ok(None) => spans.push(Span::styled("   → stop repeating", Style::new().fg(theme.dim))),
-                Err(_) => spans.push(Span::styled("   daily · every 2 weeks · every mon,thu · after 3 days", Style::new().fg(theme.dim))),
+                // Empty: for one that repeats, Enter stops it; otherwise show what can be typed.
+                (Ok(None), Some(now)) => spans.push(dim(format!("   now {now} · empty stops"))),
+                (Ok(None), None) | (Err(_), _) => spans.push(dim(EXAMPLES.to_string())),
             }
         }
         Mode::Prompt(kind, editor) => {
-            let name = format!("{} › ", kind.label());
+            let name = match kind {
+                crate::app::PromptKind::Tags(_) => prompt_label(app, kind.label()),
+                _ => format!("{} › ", kind.label()),
+            };
             spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
             let shown = text::tail(editor.before_cursor(), width.saturating_sub(name.len() + 4));
             cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
+            if let crate::app::PromptKind::Tags(_) = kind {
+                // The tags there are, so they needn't be remembered.
+                let typed: Vec<String> = editor.text().split(',').map(|t| t.trim().to_lowercase()).collect();
+                let others: Vec<&str> = app
+                    .world()
+                    .tags
+                    .iter()
+                    .map(|t| t.title.as_str())
+                    .filter(|t| !typed.contains(&t.to_lowercase()))
+                    .collect();
+                if !others.is_empty() {
+                    let more = if others.len() > 6 { " · …" } else { "" };
+                    spans.push(dim(format!("   {}{more}", others[..others.len().min(6)].join(" · "))));
+                }
+            }
         }
         Mode::Filter(editor) => {
             spans.push(label("/"));

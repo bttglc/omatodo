@@ -774,9 +774,9 @@ fn new_todo_preview_shows_where_it_goes() {
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "PKitchen\nPKids party\n1nBuy paint +kit tomorrow", now);
     assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Sun, Oct 11"));
-    keys(&mut app, "\x1bnBuy cake +ki", now);
+    keys(&mut app, "\x1b\x1bnBuy cake +ki", now);
     assert_eq!(app.new_todo_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
-    keys(&mut app, "\x1bnPlain", now);
+    keys(&mut app, "\x1b\x1bnPlain", now);
     assert_eq!(app.new_todo_preview(), None);
 }
 
@@ -1244,6 +1244,27 @@ fn idle_ticks_ask_for_no_redraw() {
     assert!(!app.handle(AppEvent::Tick, now), "nothing changed: no redraw (it would reset the cursor blink)");
     assert!(app.handle(AppEvent::Tick, now + chrono::Duration::minutes(1)), "a new minute redraws");
     assert!(app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), now), "keys redraw");
+}
+
+#[test]
+fn esc_twice_discards_a_typed_line() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy", now);
+    keys(&mut app, "\x1b", now);
+    assert_eq!((editing_text(&app).as_deref(), app.status()), (Some("Buy"), Some("Esc again discards · Enter saves")), "the first Esc keeps the line");
+    keys(&mut app, "\x1b", now);
+    assert!(editing_text(&app).is_none() && app.tasks().is_empty(), "the second discards it");
+
+    keys(&mut app, "n\x1b", now);
+    assert!(editing_text(&app).is_none(), "an empty line closes at once");
+    keys(&mut app, "nKeep me\n", now);
+    keys(&mut app, "i\x1b", now);
+    assert!(editing_text(&app).is_none(), "an unchanged title closes at once");
+    keys(&mut app, "i!\x1bx\x1b", now);
+    assert_eq!(editing_text(&app).as_deref(), Some("Keep me!x"), "another key disarms, the next Esc arms again");
+    keys(&mut app, "\x1b", now);
+    assert_eq!(find(&app, "Keep me").title, "Keep me", "discarded: the title is as it was");
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

@@ -510,3 +510,48 @@ fn checklist_hints_only_in_the_key_bar() {
     let rows = screen_text(&render_buffer(&app, 100, 24));
     assert_eq!(rows.iter().filter(|r| r.contains("n add")).count(), 1, "{}", rows.join("\n"));
 }
+
+fn key_bar(app: &App) -> String {
+    screen_text(&render_buffer(app, 140, 20)).last().cloned().unwrap_or_default()
+}
+
+fn esc_key(app: &mut App) {
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), now());
+}
+
+#[test]
+fn prompts_show_examples_and_the_current_value() {
+    let mut app = seeded();
+    keys(&mut app, "1nIn the inbox\nw");
+    assert!(key_bar(&app).contains("tomorrow · fri 9am · every monday · someday · anytime · now Inbox"), "{}", key_bar(&app));
+    esc_key(&mut app);
+    // In Today the to-do stays in view while its schedule changes.
+    keys(&mut app, "2gnPlain\nw");
+    assert!(key_bar(&app).contains("now Today"), "{}", key_bar(&app));
+    keys(&mut app, "today 9am\nw");
+    assert!(key_bar(&app).contains("now Today at 09:00"), "the current value: {}", key_bar(&app));
+    esc_key(&mut app);
+    keys(&mut app, "!");
+    assert!(key_bar(&app).contains("fri · oct 20 · in 3 days · none removes"), "{}", key_bar(&app));
+    keys(&mut app, "oct 20\n!");
+    assert!(key_bar(&app).contains("Tue, Oct 20"), "the current deadline is there to edit: {}", key_bar(&app));
+    esc_key(&mut app);
+    keys(&mut app, "R");
+    let bar = key_bar(&app);
+    assert!(bar.contains("daily · weekdays · every mon,thu · every 2 weeks · after 3 days") && !bar.contains("stop"), "{bar}");
+    keys(&mut app, "every 3 days\nR");
+    assert!(key_bar(&app).contains("every 3 days"), "the current rule is there to edit: {}", key_bar(&app));
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), now());
+    assert!(key_bar(&app).contains("now Every 3 days · empty stops"), "cleared, it says what Enter does: {}", key_bar(&app));
+    esc_key(&mut app);
+    keys(&mut app, "Terrands, shopping\n");
+    keys(&mut app, "jT");
+    assert!(key_bar(&app).contains("errands · shopping"), "existing tags: {}", key_bar(&app));
+}
+
+#[test]
+fn prompt_counts_marked_todos() {
+    let mut app = seeded();
+    keys(&mut app, "1nOne\nnTwo\nkvjvw");
+    assert!(key_bar(&app).contains("When (2 to-dos) ›"), "{}", key_bar(&app));
+}
