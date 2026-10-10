@@ -13,7 +13,7 @@ This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, 
 
 - **SUPER + SHIFT + T** — omagtd in a floating window
 - **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
-- a systemd user timer (`omagtd-notify`) that delivers reminders every minute through mako
+- a systemd user timer (`omagtd-notify`) that checks every minute and shows due reminders as desktop notifications
 
 Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`.
 `./install.sh --no-bind` skips the bindings; `./uninstall.sh` removes everything except your to-dos.

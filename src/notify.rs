@@ -1,4 +1,5 @@
-//! Desktop notifications: `notify-send` (Omarchy's mako) or, on macOS, `osascript`.
+//! Desktop notifications: `notify-send` (any freedesktop notification daemon: Omarchy's shell, mako…)
+//! or, on macOS, `osascript`.
 
 use std::process::{Command, Stdio};
 
