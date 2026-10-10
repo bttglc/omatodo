@@ -14,6 +14,8 @@ pub enum PickValue {
     Goto(Place, Option<i64>),
     /// Filter by a tag (`None` clears the filter).
     Tag(Option<i64>),
+    /// A country for holidays: an index into the fetched list (`None` turns holidays off).
+    Country(Option<usize>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

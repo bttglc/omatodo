@@ -60,6 +60,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     {
         title.push(Span::styled(format!("  {area_name}"), Style::new().fg(theme.dim)));
     }
+    if place == Place::List(ListId::Today)
+        && let Some(holiday) = app.holiday_on(app.ctx().today)
+    {
+        title.push(Span::styled(format!("  · {holiday}"), Style::new().fg(theme.dim)));
+    }
     if let Some(tag) = app.tag_filter().and_then(|t| app.world().tag(t)) {
         title.push(Span::styled(format!("  #{}", tag.title), Style::new().fg(theme.accent)));
     }
@@ -168,6 +173,10 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                     lines.push((task_line(app, theme, icon_set, task, key, width), kind));
                 }
             }
+            Row::Info(text) => lines.push((
+                Line::styled(format!("{}{text}", " ".repeat(INDENT + 2)), Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC)),
+                Kind::Plain,
+            )),
             Row::Empty(message) => {
                 if new_row.is_none() {
                     lines.push((

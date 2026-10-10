@@ -15,10 +15,22 @@ pub enum Row {
     Reminders,
     Deadlines,
     DeadlineTime,
+    /// Opens the country picker (the app handles it).
+    Holidays,
+    HolidayPrompt,
 }
 
-pub const ROWS: [Row; 7] =
-    [Row::Theme, Row::DateFormat, Row::Logbook, Row::Icons, Row::Reminders, Row::Deadlines, Row::DeadlineTime];
+pub const ROWS: [Row; 9] = [
+    Row::Theme,
+    Row::DateFormat,
+    Row::Logbook,
+    Row::Icons,
+    Row::Reminders,
+    Row::Deadlines,
+    Row::DeadlineTime,
+    Row::Holidays,
+    Row::HolidayPrompt,
+];
 
 pub fn label(row: Row) -> &'static str {
     match row {
@@ -29,6 +41,8 @@ pub fn label(row: Row) -> &'static str {
         Row::Reminders => "Reminder notifications",
         Row::Deadlines => "Deadline notifications",
         Row::DeadlineTime => "Deadline notification time",
+        Row::Holidays => "Public holidays",
+        Row::HolidayPrompt => "Ask about holidays at start",
     }
 }
 
@@ -59,6 +73,8 @@ pub fn value(row: Row, config: &Config) -> String {
         Row::Reminders => on_off(config.notify_reminders),
         Row::Deadlines => on_off(config.notify_deadlines),
         Row::DeadlineTime => config.deadline_time.format("%H:%M").to_string(),
+        Row::Holidays => config.holidays.clone().unwrap_or_else(|| "None".to_string()),
+        Row::HolidayPrompt => on_off(config.holiday_prompt),
     }
 }
 
@@ -92,5 +108,7 @@ pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[String]) {
             let half_hour = Duration::minutes(if forward { 30 } else { -30 });
             config.deadline_time = config.deadline_time.overflowing_add_signed(half_hour).0;
         }
+        Row::Holidays => {}
+        Row::HolidayPrompt => config.holiday_prompt = !config.holiday_prompt,
     }
 }

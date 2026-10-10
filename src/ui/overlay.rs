@@ -147,6 +147,28 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     frame.set_cursor_position((x, inner.y + (cursor.0 - scroll) as u16));
 }
 
+/// "Show public holidays?" at start: Enter picks a country, n not now, d never.
+pub fn holiday_prompt(frame: &mut Frame, area: Rect, theme: &Theme) {
+    let rect = centered(area, 58.min(area.width), 6);
+    frame.render_widget(Clear, rect);
+    let block = frame_block(theme, " Holidays ".to_string());
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines = vec![
+        Line::styled(" Show public holidays?", Style::new().fg(theme.bright).add_modifier(Modifier::BOLD)),
+        Line::styled(" They're fetched once for your country, then kept offline.", Style::new().fg(theme.fg)),
+        Line::from(vec![
+            Span::styled(" Enter", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" pick a country · ", Style::new().fg(theme.dim)),
+            Span::styled("n", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" not now · ", Style::new().fg(theme.dim)),
+            Span::styled("d", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" don't ask again", Style::new().fg(theme.dim)),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 /// The settings popup: one row per setting, its value on the right, the cursor row highlighted.
 pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
     use crate::app::settings::{label, value, ROWS};

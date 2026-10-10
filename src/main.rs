@@ -228,6 +228,23 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     spawn_input(tx.clone());
     spawn_ticker(tx.clone());
+    // Network work (holidays) runs on its own thread and comes back as an event.
+    let jobs_tx = tx.clone();
+    app.set_jobs(Box::new(move |job| {
+        let tx = jobs_tx.clone();
+        thread::spawn(move || {
+            use omagtd::holidays::{curl_fetch, fetch_countries, fetch_year};
+            let event = match job {
+                omagtd::app::Job::Countries => AppEvent::CountriesFetched(fetch_countries(curl_fetch)),
+                omagtd::app::Job::Holidays { country, year } => {
+                    let result = fetch_year(curl_fetch, &country, year);
+                    AppEvent::HolidaysFetched { country, year, result }
+                }
+            };
+            let _ = tx.send(event);
+        });
+    }));
+    app.holidays_at_start();
     let theme_tx = tx.clone();
     let _watcher = theme::watch::spawn(move || {
         let _ = theme_tx.send(AppEvent::ThemeChanged);

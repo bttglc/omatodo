@@ -156,6 +156,23 @@ fn settings_popup_lists_settings_and_values() {
 }
 
 #[test]
+fn holiday_question_and_todays_holiday_render() {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    app.holidays_at_start();
+    let screen = render(&app, 90, 20);
+    assert!(screen.contains("Show public holidays?"), "{screen}");
+    let config = Config { holidays: Some("IT".into()), ..Config::default() };
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();
+    let today = now().date_naive();
+    let result = Ok(vec![(today, "Festa".to_string())]);
+    app.handle(AppEvent::HolidaysFetched { country: "IT".into(), year: 2026, result }, now());
+    keys(&mut app, "2");
+    let screen = render(&app, 90, 20);
+    let title = screen.lines().find(|l| l.contains("Today")).unwrap_or_default();
+    assert!(title.contains("Festa"), "{screen}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();

@@ -42,6 +42,7 @@ fn titles(app: &App) -> Vec<String> {
             Row::Header(title, _) => format!("# {title}"),
             Row::Task(t, _) => t.title.clone(),
             Row::Empty(msg) => format!("({msg})"),
+            Row::Info(text) => format!("· {text}"),
         })
         .collect()
 }
@@ -900,6 +901,81 @@ fn settings_popup_changes_and_saves() {
     keys(&mut app, "\x1b", now);
     assert!(matches!(app.mode(), Mode::Normal));
     assert_eq!(Config::load_from(&path), (app.config().clone(), None), "every change is saved");
+}
+
+fn record_jobs(app: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<Job>>> {
+    let jobs: std::sync::Arc<std::sync::Mutex<Vec<Job>>> = Default::default();
+    let sink = jobs.clone();
+    app.set_jobs(Box::new(move |job| sink.lock().unwrap().push(job)));
+    jobs
+}
+
+fn holidays_job(country: &str, year: i32) -> Job {
+    Job::Holidays { country: country.to_string(), year }
+}
+
+#[test]
+fn holiday_prompt_until_a_country_or_turned_off() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut app = app_with(LogbookMode::Daily, now);
+    app.set_config_path(path.clone());
+    record_jobs(&mut app);
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::HolidayPrompt));
+    keys(&mut app, "n", now);
+    assert!(matches!(app.mode(), Mode::Normal));
+    assert!(app.config().holiday_prompt, "not now: ask again next start");
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::HolidayPrompt));
+    keys(&mut app, "d", now);
+    assert!(!app.config().holiday_prompt);
+    assert!(!Config::load_from(&path).0.holiday_prompt, "saved");
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::Normal), "don't ask again");
+}
+
+#[test]
+fn picking_a_country_fetches_this_year_and_next() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    let jobs = record_jobs(&mut app);
+    app.holidays_at_start();
+    keys(&mut app, "\n", now);
+    assert!(matches!(app.mode(), Mode::Countries(_)));
+    assert_eq!(*jobs.lock().unwrap(), [Job::Countries], "the country list is fetched only now");
+    let countries = vec![("FR".to_string(), "France".to_string()), ("IT".to_string(), "Italy".to_string())];
+    app.handle(AppEvent::CountriesFetched(Ok(countries)), now);
+    keys(&mut app, "ital\n", now);
+    assert_eq!(app.config().holidays.as_deref(), Some("IT"));
+    assert_eq!(jobs.lock().unwrap()[1..], [holidays_job("IT", 2026), holidays_job("IT", 2027)]);
+    let day = |t: &str| crate::domain::day::from_text(t).unwrap();
+    let days = vec![(day("2026-10-12"), "Test day".to_string()), (day("2026-12-25"), "Natale".to_string())];
+    app.handle(AppEvent::HolidaysFetched { country: "IT".into(), year: 2026, result: Ok(days) }, now);
+    keys(&mut app, "3", now);
+    let rows = titles(&app);
+    assert!(rows.contains(&"# Mon 12 · Test day".to_string()), "{rows:?}");
+    assert!(rows.contains(&"· Dec 25 Natale".to_string()), "a month with a holiday shows it: {rows:?}");
+    jobs.lock().unwrap().clear();
+    app.holidays_at_start();
+    assert!(jobs.lock().unwrap().is_empty(), "fetched or already asked: nothing new");
+}
+
+#[test]
+fn failed_holiday_fetch_reports_and_keeps_going() {
+    let now = at(10, 10);
+    let config = Config { holidays: Some("IT".into()), ..Config::default() };
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap();
+    let jobs = record_jobs(&mut app);
+    app.holidays_at_start();
+    assert!(matches!(app.mode(), Mode::Normal), "a country is set: no question");
+    assert_eq!(*jobs.lock().unwrap(), [holidays_job("IT", 2026), holidays_job("IT", 2027)]);
+    let failed = AppEvent::HolidaysFetched { country: "IT".into(), year: 2026, result: Err("could not reach the holiday service".into()) };
+    app.handle(failed, now);
+    assert!(app.status().is_some_and(|s| s.contains("could not reach")), "{:?}", app.status());
+    keys(&mut app, "1nStill works\n", now);
+    assert_eq!(task_titles(&app), ["Still works"]);
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

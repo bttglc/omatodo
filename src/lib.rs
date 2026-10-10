@@ -2,6 +2,7 @@ pub mod app;
 pub mod capture;
 pub mod clock;
 pub mod config;
+pub mod holidays;
 pub mod domain;
 pub mod keymap;
 pub mod notify;

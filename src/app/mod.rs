@@ -11,6 +11,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
+use crate::domain::day::Day;
 use crate::domain::markers::{self, Places, Target as MarkerTarget};
 use crate::domain::parse::{format_date, parse_when, parse_when_time, split_title_when};
 use crate::domain::repeat;
@@ -95,6 +96,10 @@ pub enum Mode {
     Help,
     /// The settings popup, with the cursor on this row.
     Settings(usize),
+    /// "Show public holidays?" at start.
+    HolidayPrompt,
+    /// Choosing the country whose holidays are shown.
+    Countries(Picker),
 }
 
 /// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
@@ -111,10 +116,23 @@ pub enum AppEvent {
     Key(KeyEvent),
     /// Text pasted into the terminal (bracketed paste), delivered whole.
     Paste(String),
+    /// A fetch the app asked for (see `Job`) finished.
+    CountriesFetched(Result<Vec<(String, String)>, String>),
+    HolidaysFetched { country: String, year: i32, result: Result<Vec<(Day, String)>, String> },
     ThemeChanged,
     Tick,
     Resize,
 }
+
+/// Network work the app asks for; it runs off the UI thread and comes back as an `AppEvent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    Countries,
+    Holidays { country: String, year: i32 },
+}
+
+/// Starts a `Job` (the binary runs it on a thread; tests record it).
+pub type Jobs = Box<dyn Fn(Job) + Send>;
 
 /// Shows a notification (title, body); returns whether it was shown.
 pub type Notifier = Box<dyn Fn(&str, &str) -> bool + Send>;
@@ -159,6 +177,13 @@ pub struct App {
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
     config_path: Option<std::path::PathBuf>,
+    jobs: Option<Jobs>,
+    /// The country list, once fetched (code, name).
+    countries: Vec<(String, String)>,
+    /// Holiday years asked for this session (fetched or failed; failures retry next start).
+    requested: Vec<(String, i32)>,
+    /// Holidays of the chosen country around today, for the views.
+    holidays: Vec<(Day, String)>,
     /// `data_version` and minute (unix minutes) at the last reload, for ticks.
     seen_version: i64,
     seen_minute: i64,
@@ -192,6 +217,10 @@ impl App {
             tab_cycle: None,
             marked: Vec::new(),
             config_path: None,
+            jobs: None,
+            countries: Vec::new(),
+            requested: Vec::new(),
+            holidays: Vec::new(),
             seen_version: 0,
             seen_minute: 0,
         };
@@ -223,6 +252,17 @@ impl App {
                 self.on_paste(&text);
                 Ok(())
             }
+            AppEvent::CountriesFetched(result) => {
+                self.on_countries(result);
+                Ok(())
+            }
+            AppEvent::HolidaysFetched { country, year, result } => match result {
+                Ok(days) => self.store.set_holidays(&country, year, &days),
+                Err(e) => {
+                    self.status = Some(format!("Holidays: {e} — trying again next start"));
+                    Ok(())
+                }
+            },
             AppEvent::Tick => match self.store.data_version() {
                 Ok(version) if !should_reload(self.seen_version, version, self.seen_minute, now.timestamp().div_euclid(60)) => {
                     return;
@@ -283,6 +323,95 @@ impl App {
     }
 
     // ----- read access for the UI and tests -----
+
+    /// How the app starts network work (holidays); without it nothing is fetched.
+    pub fn set_jobs(&mut self, jobs: Jobs) {
+        self.jobs = Some(jobs);
+    }
+
+    /// At start: ask about holidays while no country is chosen (unless turned off), or fetch the
+    /// chosen country's missing years in the background.
+    pub fn holidays_at_start(&mut self) {
+        if self.config.holidays.is_some() {
+            self.fetch_missing_holidays();
+        } else if self.config.holiday_prompt && self.mode == Mode::Normal {
+            self.mode = Mode::HolidayPrompt;
+        }
+    }
+
+    /// Today's (or any day's) holiday name, if the chosen country has one.
+    pub fn holiday_on(&self, day: Day) -> Option<&str> {
+        self.holidays.iter().find(|(d, _)| *d == day).map(|(_, name)| name.as_str())
+    }
+
+    fn fetch_missing_holidays(&mut self) {
+        let Some(country) = self.config.holidays.clone() else { return };
+        let year = chrono::Datelike::year(&self.ctx.today);
+        for year in [year, year + 1] {
+            let key = (country.clone(), year);
+            if self.requested.contains(&key) || self.store.has_holiday_year(&country, year).unwrap_or(false) {
+                continue;
+            }
+            self.requested.push(key);
+            if let Some(jobs) = &self.jobs {
+                jobs(Job::Holidays { country: country.clone(), year });
+            }
+        }
+    }
+
+    fn country_picker(&self) -> Picker {
+        let mut items = vec![PickItem::new("No holidays", "", PickValue::Country(None))];
+        items.extend(
+            self.countries.iter().enumerate().map(|(i, (code, name))| PickItem::new(name.clone(), code.clone(), PickValue::Country(Some(i)))),
+        );
+        let title = if self.countries.is_empty() { "Holidays from (loading countries…)" } else { "Holidays from" };
+        Picker::new(title, items)
+    }
+
+    fn open_country_picker(&mut self) {
+        if self.countries.is_empty()
+            && let Some(jobs) = &self.jobs
+        {
+            jobs(Job::Countries);
+        }
+        self.mode = Mode::Countries(self.country_picker());
+    }
+
+    fn on_countries(&mut self, result: Result<Vec<(String, String)>, String>) {
+        match result {
+            Ok(countries) => {
+                self.countries = countries;
+                if matches!(self.mode, Mode::Countries(_)) {
+                    self.mode = Mode::Countries(self.country_picker());
+                }
+            }
+            Err(e) => {
+                self.status = Some(format!("Could not load the country list: {e}"));
+                if matches!(self.mode, Mode::Countries(_)) {
+                    self.mode = Mode::Normal;
+                }
+            }
+        }
+    }
+
+    fn choose_country(&mut self, choice: Option<usize>) {
+        let picked = choice.and_then(|i| self.countries.get(i).cloned());
+        self.config.holidays = picked.as_ref().map(|(code, _)| code.clone());
+        self.status = Some(match &picked {
+            Some((_, name)) => format!("Holidays: {name}"),
+            None => "Holidays off".to_string(),
+        });
+        self.save_config();
+        self.fetch_missing_holidays();
+    }
+
+    fn save_config(&mut self) {
+        if let Some(path) = &self.config_path
+            && let Err(e) = self.config.save(path)
+        {
+            self.status = Some(format!("Could not save settings: {e}"));
+        }
+    }
 
     /// Where the settings popup saves changes (the user's config.toml).
     pub fn set_config_path(&mut self, path: std::path::PathBuf) {
@@ -503,7 +632,7 @@ impl App {
     fn selected_key(&self) -> Option<&SectionKey> {
         match self.selected_row()? {
             Row::Task(_, key) | Row::Header(_, key) => Some(key),
-            Row::Empty(_) => None,
+            Row::Empty(_) | Row::Info(_) => None,
         }
     }
 
@@ -547,7 +676,11 @@ impl App {
         }
         let history = std::mem::take(&mut self.history);
         self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
-        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+        self.holidays = match &self.config.holidays {
+            Some(country) => self.store.holidays_between(country, today - chrono::Duration::days(7), today + chrono::Duration::days(450))?,
+            None => Vec::new(),
+        };
+        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
         // Marks follow the rows: a row that left the view is no longer marked.
         let shown: Vec<i64> =
             self.view.rows.iter().filter_map(|r| if let Row::Task(t, _) = r { Some(t.id) } else { None }).collect();
@@ -604,7 +737,7 @@ impl App {
         self.cursor = 0;
         self.filter.clear();
         self.tag_filter = None;
-        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter);
+        self.view = View::build(place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
     }
 
     fn go_back(&mut self) {
@@ -650,6 +783,26 @@ impl App {
             Mode::Normal => self.on_normal_key(key, now),
             Mode::Help => Ok(()),
             Mode::Settings(cursor) => self.on_settings_key(cursor, key),
+            Mode::HolidayPrompt => {
+                match key.code {
+                    KeyCode::Enter | KeyCode::Char('y' | 'p') => self.open_country_picker(),
+                    KeyCode::Char('d') => {
+                        self.config.holiday_prompt = false;
+                        self.save_config();
+                    }
+                    KeyCode::Char('n') | KeyCode::Esc => {}
+                    _ => self.mode = Mode::HolidayPrompt,
+                }
+                Ok(())
+            }
+            Mode::Countries(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Countries(picker),
+                    PickOutcome::Chosen(PickValue::Country(choice)) => self.choose_country(choice),
+                    PickOutcome::Chosen(_) | PickOutcome::Cancel => {}
+                }
+                Ok(())
+            }
             Mode::Confirm(kind) => {
                 if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
                     self.confirm(kind, now)?;
@@ -855,6 +1008,10 @@ impl App {
         };
         self.mode = Mode::Settings(cursor);
         let row = ROWS[cursor.min(last)];
+        if row == settings::Row::Holidays {
+            self.open_country_picker();
+            return Ok(());
+        }
         let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
         change(row, &mut self.config, forward, &themes);
         if row == settings::Row::Theme {
@@ -902,7 +1059,7 @@ impl App {
                 self.filter = editor.text().to_string();
             }
             Mode::EditNotes(area, _) => area.paste(text),
-            Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) => {
+            Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) | Mode::Countries(picker) => {
                 picker.query.paste(text);
                 picker.selected = 0;
             }
@@ -912,7 +1069,7 @@ impl App {
                 }
             }
             Mode::Normal => self.status = Some("To paste a to-do, press n first".to_string()),
-            Mode::Confirm(_) | Mode::Help | Mode::Settings(_) => {}
+            Mode::Confirm(_) | Mode::Help | Mode::Settings(_) | Mode::HolidayPrompt => {}
         }
     }
 

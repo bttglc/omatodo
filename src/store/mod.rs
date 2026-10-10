@@ -130,6 +130,43 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a country's holidays for `year` were fetched (even if there were none).
+    pub fn has_holiday_year(&self, country: &str, year: i32) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM holiday_year WHERE country = ?1 AND year = ?2)",
+            params![country, year],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Replaces a country's holidays for `year` with a fresh fetch.
+    pub fn set_holidays(&self, country: &str, year: i32, days: &[(Day, String)]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM holiday WHERE country = ?1 AND day >= ?2 AND day <= ?3",
+            params![country, format!("{year:04}-01-01"), format!("{year:04}-12-31")],
+        )?;
+        for (day, name) in days.iter().filter(|(d, _)| chrono::Datelike::year(d) == year) {
+            tx.execute("INSERT OR IGNORE INTO holiday (country, day, name) VALUES (?1, ?2, ?3)", params![country, day::to_text(*day), name])?;
+        }
+        tx.execute("INSERT OR IGNORE INTO holiday_year (country, year) VALUES (?1, ?2)", params![country, year])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A country's holidays from `from` to `to` (inclusive), in date order.
+    pub fn holidays_between(&self, country: &str, from: Day, to: Day) -> Result<Vec<(Day, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT day, name FROM holiday WHERE country = ?1 AND day >= ?2 AND day <= ?3 ORDER BY day, name")?;
+        let rows = stmt
+            .query_map(params![country, day::to_text(from), day::to_text(to)], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().filter_map(|(d, name)| day::from_text(&d).map(|d| (d, name))).collect())
+    }
+
     pub fn schema_version(&self) -> Result<i64> {
         schema::version(&self.conn)
     }
