@@ -433,3 +433,30 @@ fn due_reminders_once_per_day() {
     store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(20, 0, 0).unwrap()), 4).unwrap();
     assert!(store.due_reminders(at(21, 0)).unwrap().is_empty(), "done tasks don't remind");
 }
+
+#[test]
+fn snapshot_round_trip_restores_everything() {
+    let store = Store::in_memory().unwrap();
+    let area = store.insert_area("Home").unwrap();
+    let id = new(&store, "Keep");
+    store.set_task_tags(id, &["x".into()]).unwrap();
+    store.add_checklist_item(id, "item").unwrap();
+    store.set_setting("manual_log_time", "5").unwrap();
+    let snapshot = store.snapshot().unwrap();
+    let before = store.total_changes().unwrap();
+
+    store.update_title(id, "Changed", 1).unwrap();
+    store.delete_area(area, 2).unwrap();
+    new(&store, "Extra");
+    store.set_task_tags(id, &[]).unwrap();
+    assert!(store.total_changes().unwrap() > before);
+
+    store.restore(&snapshot).unwrap();
+    assert_eq!(store.all_tasks().unwrap().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Keep"]);
+    assert_eq!(store.all_areas().unwrap().len(), 1);
+    assert_eq!(store.task_tag_links().unwrap().len(), 1);
+    assert_eq!(store.all_checklist_items().unwrap().len(), 1);
+    assert_eq!(store.get_setting("manual_log_time").unwrap().as_deref(), Some("5"));
+    let fresh = new(&store, "After");
+    assert!(fresh > id, "ids are not reused after a restore");
+}

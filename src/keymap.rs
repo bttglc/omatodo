@@ -46,11 +46,17 @@ pub enum Action {
     Checklist,
     Repeat,
     Search,
+    Undo,
+    Redo,
 }
 
 pub fn action_for(key: KeyEvent) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
-        return (key.code == KeyCode::Char('c')).then_some(Action::Quit);
+        return match key.code {
+            KeyCode::Char('c') => Some(Action::Quit),
+            KeyCode::Char('r') => Some(Action::Redo),
+            _ => None,
+        };
     }
     if key.modifiers.contains(KeyModifiers::ALT) {
         return None;
@@ -102,6 +108,7 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'c' => Action::Checklist,
             'R' => Action::Repeat,
             'F' => Action::Search,
+            'u' => Action::Undo,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,

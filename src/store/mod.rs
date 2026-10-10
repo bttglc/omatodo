@@ -20,6 +20,15 @@ pub struct Store {
     conn: Connection,
 }
 
+/// Every user table's rows at one moment; `Store::restore` puts them back (undo/redo).
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    tables: Vec<(&'static str, Vec<Vec<rusqlite::types::Value>>)>,
+}
+
+/// Tables a snapshot covers (everything the user can change).
+const SNAPSHOT_TABLES: [&str; 6] = ["task", "area", "tag", "task_tag", "checklist_item", "setting"];
+
 /// Fields chosen when a task is created; everything else starts empty/open.
 #[derive(Debug, Clone, Default)]
 pub struct NewTask {
@@ -70,6 +79,41 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         schema::migrate(&mut conn)?;
         Ok(Store { conn })
+    }
+
+    /// Rows changed through this connection since it opened; compare before/after an action to see
+    /// whether it wrote anything.
+    pub fn total_changes(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT total_changes()", [], |row| row.get(0))?)
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let mut tables = Vec::new();
+        for table in SNAPSHOT_TABLES {
+            let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
+            let columns = stmt.column_count();
+            let rows = stmt
+                .query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i)).collect())?
+                .collect::<rusqlite::Result<Vec<Vec<_>>>>()?;
+            tables.push((table, rows));
+        }
+        Ok(Snapshot { tables })
+    }
+
+    /// Replaces all user data with a snapshot (ids are not reused afterwards).
+    pub fn restore(&self, snapshot: &Snapshot) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (table, rows) in &snapshot.tables {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+            let Some(first) = rows.first() else { continue };
+            let placeholders = vec!["?"; first.len()].join(", ");
+            let mut insert = tx.prepare(&format!("INSERT INTO {table} VALUES ({placeholders})"))?;
+            for row in rows {
+                insert.execute(rusqlite::params_from_iter(row.iter()))?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn schema_version(&self) -> Result<i64> {

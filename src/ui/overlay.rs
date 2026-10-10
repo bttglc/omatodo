@@ -56,6 +56,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("Backspace", "Back"),
     ]),
     ("Lists", &[
+        ("u  Ctrl-r", "Undo / redo"),
         ("L", "Log completed now"),
         ("E", "Empty Trash"),
         ("?", "This help"),

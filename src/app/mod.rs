@@ -19,7 +19,7 @@ use crate::domain::task::{Kind, ListId, Start, Status, Task};
 use crate::domain::when::{placement, When};
 use crate::domain::world::World;
 use crate::keymap::{action_for, Action};
-use crate::store::{Destination, NewTask, OrderField, Store};
+use crate::store::{Destination, NewTask, OrderField, Snapshot, Store};
 use crate::theme::Theme;
 use editor::{EditOutcome, LineEditor, TextArea};
 use picker::{PickItem, PickOutcome, PickValue, Picker};
@@ -31,6 +31,8 @@ const MANUAL_LOG_KEY: &str = "manual_log_time";
 const INDEX_STEP: i64 = 10;
 /// How many places Backspace remembers.
 const HISTORY: usize = 50;
+/// How many changes `u` can undo.
+const UNDO_LEVELS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -152,6 +154,8 @@ pub struct App {
     last_click: Option<(usize, i64)>,
     /// Delivers due reminders (title, body); none in tests unless set.
     notifier: Option<Notifier>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
 }
 
 impl App {
@@ -177,6 +181,8 @@ impl App {
             select_id: None,
             last_click: None,
             notifier: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
         };
         app.reload(now)?;
         Ok(app)
@@ -184,9 +190,13 @@ impl App {
 
     pub fn handle(&mut self, event: AppEvent, now: DateTime<Local>) {
         let result = match event {
+            AppEvent::Key(key) if self.mode == Mode::Normal && matches!(action_for(key), Some(Action::Undo | Action::Redo)) => {
+                self.status = None;
+                self.undo_redo(action_for(key) == Some(Action::Undo))
+            }
             AppEvent::Key(key) => {
                 self.status = None;
-                self.on_key(key, now)
+                self.recording(|app| app.on_key(key, now))
             }
             AppEvent::ThemeChanged => {
                 let (theme, warning) = Theme::load();
@@ -196,7 +206,7 @@ impl App {
             }
             AppEvent::Click(target) => {
                 self.status = None;
-                self.on_click(target, now)
+                self.recording(|app| app.on_click(target, now))
             }
             AppEvent::Scroll { sidebar, down } => {
                 if self.mode == Mode::Normal {
@@ -215,6 +225,34 @@ impl App {
         if let Err(e) = result.and_then(|_| self.reload(now)) {
             self.status = Some(format!("Error: {e:#}"));
         }
+    }
+
+    /// Runs a user action; if it wrote anything, the state before it becomes an undo step.
+    fn recording(&mut self, action: impl FnOnce(&mut App) -> Result<()>) -> Result<()> {
+        let before = self.store.total_changes()?;
+        let snapshot = self.store.snapshot()?;
+        let result = action(self);
+        if self.store.total_changes()? != before {
+            self.undo.push(snapshot);
+            if self.undo.len() > UNDO_LEVELS {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        result
+    }
+
+    fn undo_redo(&mut self, undo: bool) -> Result<()> {
+        let (from, label) = if undo { (&mut self.undo, "undo") } else { (&mut self.redo, "redo") };
+        let Some(target) = from.pop() else {
+            self.status = Some(format!("Nothing to {label}"));
+            return Ok(());
+        };
+        let current = self.store.snapshot()?;
+        self.store.restore(&target)?;
+        if undo { self.redo.push(current) } else { self.undo.push(current) }
+        self.status = Some(if undo { "Undone".to_string() } else { "Redone".to_string() });
+        Ok(())
     }
 
     // ----- read access for the UI and tests -----

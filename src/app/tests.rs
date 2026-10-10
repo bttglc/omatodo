@@ -703,3 +703,46 @@ fn search_finds_across_lists_and_jumps() {
     key(&mut app, KeyCode::Backspace, now);
     assert_eq!(app.place(), Place::Project(kitchen), "search jumps are remembered for Backspace");
 }
+
+fn ctrl_r(app: &mut App, now: DateTime<Local>) {
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
+}
+
+#[test]
+fn undo_restores_previous_state() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Completed);
+    keys(&mut app, "jkjk", now);
+    keys(&mut app, "u", now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Open, "navigation does not use up undo steps");
+    keys(&mut app, "u", now);
+    assert!(app.tasks().is_empty(), "creating it is undone too");
+    keys(&mut app, "u", now);
+    assert_eq!(app.status(), Some("Nothing to undo"));
+}
+
+#[test]
+fn redo_reapplies() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    keys(&mut app, "u", now);
+    ctrl_r(&mut app, now);
+    assert_eq!(find(&app, "Buy milk").status, Status::Completed);
+    ctrl_r(&mut app, now);
+    assert_eq!(app.status(), Some("Nothing to redo"));
+}
+
+#[test]
+fn new_change_clears_redo() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nx", now);
+    keys(&mut app, "u", now);
+    keys(&mut app, "s", now);
+    ctrl_r(&mut app, now);
+    assert_eq!(app.status(), Some("Nothing to redo"));
+    assert_eq!(find(&app, "Buy milk").status, Status::Open);
+}
