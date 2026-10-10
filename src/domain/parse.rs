@@ -5,7 +5,7 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Weekday};
 use super::day::Day;
 use super::when::When;
 
-const WEEKDAYS: [(Weekday, &str, &str); 7] = [
+pub(crate) const WEEKDAYS: [(Weekday, &str, &str); 7] = [
     (Weekday::Mon, "mon", "monday"),
     (Weekday::Tue, "tue", "tuesday"),
     (Weekday::Wed, "wed", "wednesday"),
@@ -52,7 +52,7 @@ pub fn format_date(day: Day, order: DateOrder) -> String {
 
 /// `2026-10-20` in any order; `20-10-2026` or `10-20-2026` as `order` says. `-`, `/` and `.`
 /// separate; day and month may have one digit, the year has four.
-fn numeric_date(text: &str, order: DateOrder) -> Option<Day> {
+pub(crate) fn numeric_date(text: &str, order: DateOrder) -> Option<Day> {
     let parts: Vec<&str> = text.split(['-', '/', '.']).collect();
     let [a, b, c] = parts[..] else { return None };
     if !parts.iter().all(|p| !p.is_empty() && p.chars().all(|ch| ch.is_ascii_digit())) {
@@ -161,7 +161,7 @@ fn safe_in_title(phrase: &str) -> bool {
 
 /// Splits a trailing time off. `None` = no time-looking suffix; `Some(None)` = a suffix that is not
 /// a valid time.
-fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
+pub(crate) fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
     if let Some((date, time)) = text.rsplit_once('@') {
         return (date.trim(), Some(parse_time(time.trim())));
     }
@@ -178,7 +178,7 @@ fn split_time(text: &str) -> (&str, Option<Option<NaiveTime>>) {
 }
 
 /// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`.
-fn parse_time(text: &str) -> Option<NaiveTime> {
+pub(crate) fn parse_time(text: &str) -> Option<NaiveTime> {
     let (clock, meridiem) = if let Some(c) = text.strip_suffix("am") {
         (c, Some(false))
     } else if let Some(c) = text.strip_suffix("pm") {
@@ -200,18 +200,18 @@ fn parse_time(text: &str) -> Option<NaiveTime> {
 }
 
 /// The next `weekday` strictly after `today`.
-fn next_weekday(today: Day, weekday: Weekday) -> Day {
+pub(crate) fn next_weekday(today: Day, weekday: Weekday) -> Day {
     let ahead = (weekday.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 7) % 7;
     today + Duration::days(if ahead == 0 { 7 } else { ahead })
 }
 
-fn first_of_next_month(today: Day) -> Day {
+pub(crate) fn first_of_next_month(today: Day) -> Day {
     let (year, month) = if today.month() == 12 { (today.year() + 1, 1) } else { (today.year(), today.month() + 1) };
     NaiveDate::from_ymd_opt(year, month, 1).expect("first of month exists")
 }
 
 /// `+3`, `3d`, `+3d`, `in 3 days`, `2w`, `in 2 weeks` as a number of days.
-fn relative_days(text: &str) -> Option<i64> {
+pub(crate) fn relative_days(text: &str) -> Option<i64> {
     let body = text.strip_prefix("in ").unwrap_or(text);
     if let Some(n) = body.strip_prefix('+') {
         return n.parse().ok().or_else(|| relative_days(n));
@@ -229,7 +229,7 @@ fn relative_days(text: &str) -> Option<i64> {
 }
 
 /// `oct 20`, `20 oct`, `october 20`: this year, or next year if that day has passed.
-fn month_day(text: &str, today: Day) -> Option<Day> {
+pub(crate) fn month_day(text: &str, today: Day) -> Option<Day> {
     let (a, b) = text.split_once(' ')?;
     let month_of = |word: &str| MONTHS.iter().position(|(short, long)| word == *short || word == *long);
     let (month, day) = match (month_of(a), month_of(b)) {
