@@ -100,6 +100,8 @@ pub enum Mode {
     HolidayPrompt,
     /// Choosing the country whose holidays are shown.
     Countries(Picker),
+    /// Choosing which of a to-do's links to open.
+    Links(Picker),
 }
 
 /// The checklist editor of one to-do: a cursor over its items and, while typing, the item being
@@ -184,6 +186,10 @@ pub struct App {
     requested: Vec<(String, i32)>,
     /// Holidays of the chosen country around today, for the views.
     holidays: Vec<(Day, String)>,
+    /// A link to open and notes to hand to `$EDITOR`, for the binary to act on.
+    open_url: Option<String>,
+    external_edit: Option<String>,
+    link_choices: Vec<String>,
     /// `data_version` and minute (unix minutes) at the last reload, for ticks.
     seen_version: i64,
     seen_minute: i64,
@@ -221,6 +227,9 @@ impl App {
             countries: Vec::new(),
             requested: Vec::new(),
             holidays: Vec::new(),
+            open_url: None,
+            external_edit: None,
+            link_choices: Vec::new(),
             seen_version: 0,
             seen_minute: 0,
         };
@@ -323,6 +332,38 @@ impl App {
     }
 
     // ----- read access for the UI and tests -----
+
+    /// A link the user asked to open; the binary opens it.
+    pub fn take_open_url(&mut self) -> Option<String> {
+        self.open_url.take()
+    }
+
+    /// Notes the user wants to edit in `$EDITOR`; the binary runs the editor.
+    pub fn take_external_edit(&mut self) -> Option<String> {
+        self.external_edit.take()
+    }
+
+    /// The text the editor left; it replaces the notes being edited (unsaved, as usual).
+    pub fn finish_external_edit(&mut self, text: String) {
+        if let Mode::EditNotes(area, _) = &mut self.mode {
+            area.set_text(text.trim_end_matches('\n'));
+        }
+    }
+
+    /// `U`: open the selected to-do's link, or offer a choice when there are several.
+    fn open_links(&mut self) {
+        let Some(task) = self.selected_item() else { return };
+        let links = crate::links::find(&task.notes);
+        match links.len() {
+            0 => self.status = Some("No links in this to-do's notes".to_string()),
+            1 => self.open_url = links.into_iter().next(),
+            _ => {
+                let items = links.iter().enumerate().map(|(i, url)| PickItem::new(url.clone(), "", PickValue::Link(i))).collect();
+                self.mode = Mode::Links(Picker::new("Open link", items));
+                self.link_choices = links;
+            }
+        }
+    }
 
     /// How the app starts network work (holidays); without it nothing is fetched.
     pub fn set_jobs(&mut self, jobs: Jobs) {
@@ -795,6 +836,14 @@ impl App {
                 }
                 Ok(())
             }
+            Mode::Links(mut picker) => {
+                match picker.handle(key) {
+                    PickOutcome::Continue => self.mode = Mode::Links(picker),
+                    PickOutcome::Chosen(PickValue::Link(i)) => self.open_url = self.link_choices.get(i).cloned(),
+                    PickOutcome::Chosen(_) | PickOutcome::Cancel => {}
+                }
+                Ok(())
+            }
             Mode::Countries(mut picker) => {
                 match picker.handle(key) {
                     PickOutcome::Continue => self.mode = Mode::Countries(picker),
@@ -824,6 +873,13 @@ impl App {
                     EditOutcome::Cancel => Ok(()),
                     EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
                 }
+            }
+            Mode::EditNotes(area, id)
+                if key.code == KeyCode::Char('o') && key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                self.external_edit = Some(area.text().to_string());
+                self.mode = Mode::EditNotes(area, id);
+                Ok(())
             }
             Mode::EditNotes(mut area, id) => match area.handle(key) {
                 EditOutcome::Continue => {
@@ -1059,7 +1115,11 @@ impl App {
                 self.filter = editor.text().to_string();
             }
             Mode::EditNotes(area, _) => area.paste(text),
-            Mode::Move(picker, _) | Mode::TagPick(picker) | Mode::Search(picker) | Mode::Countries(picker) => {
+            Mode::Move(picker, _)
+            | Mode::TagPick(picker)
+            | Mode::Search(picker)
+            | Mode::Countries(picker)
+            | Mode::Links(picker) => {
                 picker.query.paste(text);
                 picker.selected = 0;
             }
@@ -1146,6 +1206,7 @@ impl App {
             Action::NewArea => self.mode = Mode::Prompt(PromptKind::NewArea, LineEditor::new("")),
             Action::Search => self.mode = Mode::Search(self.search_picker()),
             Action::Settings => self.mode = Mode::Settings(0),
+            Action::OpenLinks => self.open_links(),
             Action::NewHeading => match self.place {
                 Place::Project(project) => {
                     self.mode = Mode::Prompt(PromptKind::NewHeading { project }, LineEditor::new(""));

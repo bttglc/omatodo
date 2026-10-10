@@ -978,6 +978,41 @@ fn failed_holiday_fetch_reports_and_keeps_going() {
     assert_eq!(task_titles(&app), ["Still works"]);
 }
 
+#[test]
+fn u_opens_a_link_or_offers_a_choice() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nNone\nnOne\nNdocs https://a.io/x", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "U", now);
+    assert_eq!(app.take_open_url().as_deref(), Some("https://a.io/x"));
+    assert_eq!(app.take_open_url(), None, "taken once");
+    keys(&mut app, "kU", now);
+    assert!(app.status().is_some_and(|s| s.contains("No links")), "{:?}", app.status());
+    keys(&mut app, "jNdocs https://a.io/x and https://b.io", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    keys(&mut app, "U", now);
+    assert!(matches!(app.mode(), Mode::Links(_)));
+    keys(&mut app, "b.io\n", now);
+    assert_eq!(app.take_open_url().as_deref(), Some("https://b.io"));
+}
+
+#[test]
+fn ctrl_o_hands_notes_to_the_editor_and_back() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nPlan trip\nNdraft", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)), now);
+    assert_eq!(app.take_external_edit().as_deref(), Some("draft"));
+    app.finish_external_edit("edited\nin nvim".to_string());
+    match app.mode() {
+        Mode::EditNotes(area, _) => assert_eq!(area.text(), "edited\nin nvim"),
+        other => panic!("{other:?}"),
+    }
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)), now);
+    assert_eq!(find(&app, "Plan trip").notes, "edited\nin nvim");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

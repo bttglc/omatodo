@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -287,7 +288,8 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     app.set_notifier(Box::new(omagtd::notify::send));
 
     let (tx, rx) = mpsc::channel();
-    spawn_input(tx.clone());
+    let input = InputGate::default();
+    spawn_input(tx.clone(), input.clone());
     spawn_ticker(tx.clone());
     // Network work (holidays) runs on its own thread and comes back as an event.
     let jobs_tx = tx.clone();
@@ -332,6 +334,17 @@ fn run(db: Option<PathBuf>) -> Result<()> {
             while let Ok(event) = rx.try_recv() {
                 app.handle(event, clock.now());
             }
+            if let Some(url) = app.take_open_url()
+                && let Err(e) = omagtd::links::open(&url)
+            {
+                app.set_status(Some(e));
+            }
+            if let Some(notes) = app.take_external_edit() {
+                match edit_in_editor(&mut terminal, &input, &notes) {
+                    Ok(edited) => app.finish_external_edit(edited),
+                    Err(e) => app.set_status(Some(format!("Editor: {e:#}"))),
+                }
+            }
             if app.should_quit() {
                 return Ok(());
             }
@@ -342,9 +355,83 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     result
 }
 
-fn spawn_input(tx: mpsc::Sender<AppEvent>) {
+/// Lets the main loop stop the input thread from reading while another program (`$EDITOR`)
+/// owns the terminal: `paused` asks, `idle` answers.
+#[derive(Clone, Default)]
+struct InputGate {
+    paused: Arc<AtomicBool>,
+    idle: Arc<AtomicBool>,
+}
+
+impl InputGate {
+    /// Stops reading input and waits (briefly) until the input thread has stopped.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        for _ in 0..50 {
+            if self.idle.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Hands notes to `$VISUAL`/`$EDITOR` (or nvim, or vi) and returns what the editor left.
+fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, notes: &str) -> Result<String> {
+    let file = std::env::temp_dir().join(format!("omagtd-notes-{}.md", std::process::id()));
+    std::fs::write(&file, notes)?;
+    input.pause();
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    let mut command = editor_command();
+    let program = command.remove(0);
+    let status = std::process::Command::new(&program).args(&command).arg(&file).status();
+    *terminal = ratatui::init();
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    terminal.clear()?;
+    input.resume();
+    let status = status.with_context(|| format!("could not run {program}"))?;
+    let edited = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    anyhow::ensure!(status.success(), "{program} exited with {status}");
+    Ok(edited?)
+}
+
+/// `$VISUAL`, then `$EDITOR` (with its arguments), then nvim if installed, else vi.
+fn editor_command() -> Vec<String> {
+    for var in ["VISUAL", "EDITOR"] {
+        if let Ok(value) = std::env::var(var) {
+            let words: Vec<String> = value.split_whitespace().map(String::from).collect();
+            if !words.is_empty() {
+                return words;
+            }
+        }
+    }
+    let on_path = |name: &str| {
+        std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+    };
+    vec![if on_path("nvim") { "nvim" } else { "vi" }.to_string()]
+}
+
+fn spawn_input(tx: mpsc::Sender<AppEvent>, gate: InputGate) {
     thread::spawn(move || {
         loop {
+            // While another program owns the terminal, don't read its keys.
+            if gate.paused.load(Ordering::SeqCst) {
+                gate.idle.store(true, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            gate.idle.store(false, Ordering::SeqCst);
+            match event::poll(Duration::from_millis(50)) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return,
+            }
             let input = match event::read() {
                 Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => AppEvent::Key(key),
                 Ok(Event::Resize(..)) => AppEvent::Resize,

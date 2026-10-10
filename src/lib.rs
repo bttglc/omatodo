@@ -7,6 +7,7 @@ pub mod holidays;
 pub mod domain;
 pub mod export;
 pub mod keymap;
+pub mod links;
 pub mod notify;
 pub mod store;
 pub mod theme;

@@ -52,6 +52,8 @@ pub enum Action {
     Mark,
     /// `,`: the settings popup.
     Settings,
+    /// `U`: open the links in the selected to-do's notes.
+    OpenLinks,
     /// Shift+↓ / Shift+↑: mark this row, move, mark the next.
     ExtendDown,
     ExtendUp,
@@ -121,6 +123,7 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'u' => Action::Undo,
             'v' => Action::Mark,
             ',' => Action::Settings,
+            'U' => Action::OpenLinks,
             'E' => Action::EmptyTrash,
             '?' => Action::Help,
             'q' => Action::Quit,

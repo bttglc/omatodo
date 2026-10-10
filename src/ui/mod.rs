@@ -65,7 +65,7 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
         Mode::Checklist(state) => overlay::checklist(frame, main, app, state),
         Mode::Settings(cursor) => overlay::settings(frame, main, app, *cursor),
         Mode::HolidayPrompt => overlay::holiday_prompt(frame, main, app.theme()),
-        Mode::Countries(picker) => overlay::picker(frame, main, app.theme(), picker),
+        Mode::Countries(picker) | Mode::Links(picker) => overlay::picker(frame, main, app.theme(), picker),
         _ => {}
     }
 }
@@ -162,12 +162,13 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             let (name, hint) = match mode {
                 Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area"),
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
-                Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard"),
+                Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Help => ("HELP", "any key closes"),
                 Mode::Settings(_) => ("SETTINGS", "changes apply and are saved at once"),
                 Mode::HolidayPrompt => ("HOLIDAYS", "Enter pick a country · n not now · d don't ask again"),
                 Mode::Countries(..) => ("HOLIDAYS", "type to filter · ↑↓ choose · Enter pick · Esc cancel"),
+                Mode::Links(..) => ("LINKS", "type to filter · ↑↓ choose · Enter open · Esc cancel"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
                 Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),

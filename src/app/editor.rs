@@ -172,6 +172,12 @@ impl TextArea {
         self.buffer.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
     }
 
+    /// Replaces the text (after `$EDITOR`); the cursor goes to the end. Still unsaved.
+    pub fn set_text(&mut self, text: &str) {
+        self.buffer = Buffer::new(text);
+        self.discard_armed = false;
+    }
+
     /// True right after an Esc that would discard changes; the next Esc does.
     pub fn discard_armed(&self) -> bool {
         self.discard_armed
