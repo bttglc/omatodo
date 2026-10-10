@@ -143,7 +143,7 @@ fn status_bar_previews_a_new_todos_destination() {
     let mut app = project_world();
     keys(&mut app, "1nBuy tiles +kit tomorrow");
     let screen = render(&app, 90, 20);
-    assert!(screen.contains("→ Kitchen · Sat, Oct 10"), "{screen}");
+    assert!(screen.contains("→ Kitchen · Tomorrow"), "{screen}");
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn hint_line_shows_legend_then_meaning() {
     let screen = render(&app, 100, 20);
     let lines: Vec<&str> = screen.lines().collect();
     let row = lines.iter().position(|l| l.contains("Buy tiles +kitchen tomorrow 9am")).expect("the new row");
-    assert!(lines[row + 1].contains("→ Kitchen · Sat, Oct 10 at 09:00"), "what it means, under the row:\n{screen}");
+    assert!(lines[row + 1].contains("→ Kitchen · Tomorrow at 09:00"), "what it means, under the row:\n{screen}");
     keys(&mut app, " every ");
     assert!(render(&app, 100, 20).contains("weekday · mon,thu"), "repeat forms after every");
 }
@@ -368,7 +368,7 @@ fn quick_entry_shows_colors_and_the_same_line() {
         quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
     }
     let buffer = draw(&quick);
-    assert!(line(&buffer).contains("Buy tiles → Kitchen · Sat, Oct 10"), "{}", line(&buffer));
+    assert!(line(&buffer).contains("Buy tiles → Kitchen · Tomorrow"), "{}", line(&buffer));
     assert_eq!(fg_of(&buffer, "+kitchen"), Some(Color::Blue));
     assert_eq!(fg_of(&buffer, "tomorrow"), Some(Color::Green));
 }
@@ -392,7 +392,7 @@ fn line_says_new_and_asks() {
     let mut app = seeded();
     keys(&mut app, "1nFix fence +Garden work tomorrow");
     let screen = render(&app, 100, 20);
-    assert!(screen.contains("new project \"Garden work\" · Sat, Oct 10"), "{screen}");
+    assert!(screen.contains("new project \"Garden work\" · Tomorrow"), "{screen}");
     keys(&mut app, "\n");
     let screen = render(&app, 100, 20);
     assert!(screen.contains("Create project \"Garden work\"?"), "{screen}");
@@ -554,4 +554,60 @@ fn prompt_counts_marked_todos() {
     let mut app = seeded();
     keys(&mut app, "1nOne\nnTwo\nkvjvw");
     assert!(key_bar(&app).contains("When (2 to-dos) ›"), "{}", key_bar(&app));
+}
+
+#[test]
+fn key_bar_follows_place_and_focus() {
+    let mut app = project_world();
+    keys(&mut app, "1");
+    assert!(key_bar(&app).contains("n new · m move · t today · w when · x done · ? help"), "Inbox: {}", key_bar(&app));
+    keys(&mut app, "2");
+    assert!(key_bar(&app).contains("n new · x done · t today · e evening · w when · ? help"), "Today: {}", key_bar(&app));
+    keys(&mut app, "6");
+    assert!(key_bar(&app).contains("x reopen · d trash · L log now · ? help"), "Logbook: {}", key_bar(&app));
+    keys(&mut app, "7");
+    assert!(key_bar(&app).contains("r restore · E empty · ? help"), "Trash: {}", key_bar(&app));
+    keys(&mut app, "h");
+    assert!(key_bar(&app).contains("Enter open · P project · A area · i rename · d delete · l list"), "sidebar: {}", key_bar(&app));
+    keys(&mut app, "G\n");
+    assert!(key_bar(&app).contains("n new · H heading · x done · w when · m move · ? help"), "project: {}", key_bar(&app));
+    keys(&mut app, "hk\n");
+    assert!(key_bar(&app).contains("n new · P project · x done · m move · ? help"), "area: {}", key_bar(&app));
+}
+
+#[test]
+fn no_match_says_so() {
+    let mut app = seeded();
+    keys(&mut app, "Fzzzz");
+    let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
+    assert!(screen.contains("Nothing matches \"zzzz\" (the Trash isn't searched)"), "{screen}");
+    esc_key(&mut app);
+    keys(&mut app, "mzzzz");
+    let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
+    assert!(screen.contains("Nothing matches \"zzzz\"") && !screen.contains("Trash isn't"), "{screen}");
+}
+
+#[test]
+fn quick_entry_says_its_keys() {
+    let draw = |quick: &crate::capture::Quick| {
+        let mut terminal = Terminal::new(TestBackend::new(98, 5)).unwrap();
+        terminal.draw(|frame| draw_quick(frame, quick, &Theme::ansi(), now().date_naive())).unwrap();
+        screen_text(terminal.backend().buffer()).last().cloned().unwrap()
+    };
+    let mut quick = crate::capture::Quick::default();
+    assert!(draw(&quick).contains("Enter adds · Esc closes"), "{}", draw(&quick));
+    quick.asking = true;
+    assert!(draw(&quick).contains("Enter creates · Esc back to the line"), "{}", draw(&quick));
+}
+
+#[test]
+fn picker_labels_name_path_and_kind() {
+    let mut app = project_world();
+    keys(&mut app, "1m");
+    let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
+    assert!(screen.contains("Home › Kitchen  Project") && screen.contains("Kitchen › Later  Heading") && screen.contains("Home  Area"), "{screen}");
+    esc_key(&mut app);
+    keys(&mut app, "Fkitchen");
+    let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
+    assert!(screen.contains("Kitchen  Project · Home") && !screen.contains("Kitchen  Kitchen"), "{screen}");
 }

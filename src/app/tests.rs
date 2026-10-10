@@ -773,7 +773,7 @@ fn new_todo_preview_shows_where_it_goes() {
     let now = at(10, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "PKitchen\nPKids party\n1nBuy paint +kit tomorrow", now);
-    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Sun, Oct 11"));
+    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Tomorrow"));
     keys(&mut app, "\x1b\x1bnBuy cake +ki", now);
     assert_eq!(app.new_todo_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
     keys(&mut app, "\x1b\x1bnPlain", now);
@@ -1265,6 +1265,23 @@ fn esc_twice_discards_a_typed_line() {
     assert_eq!(editing_text(&app).as_deref(), Some("Keep me!x"), "another key disarms, the next Esc arms again");
     keys(&mut app, "\x1b", now);
     assert_eq!(find(&app, "Keep me").title, "Keep me", "discarded: the title is as it was");
+}
+
+#[test]
+fn undo_says_what_it_undid() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nBuy milk\nu", now);
+    assert_eq!(app.status(), Some("Undone: added \"Buy milk\""));
+    ctrl_r(&mut app, now);
+    assert_eq!(app.status(), Some("Redone: added \"Buy milk\""));
+    keys(&mut app, "xu", now);
+    assert_eq!(app.status(), Some("Undone: completed \"Buy milk\""));
+    keys(&mut app, "tu", now);
+    assert_eq!(app.status(), Some("Undone: scheduled \"Buy milk\""));
+    app.handle(AppEvent::Paste("One\nTwo".to_string()), now);
+    keys(&mut app, "u", now);
+    assert_eq!(app.status(), Some("Undone: added \"One\" and 1 more"));
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

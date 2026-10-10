@@ -16,13 +16,24 @@ use crate::domain::when::{placement, When};
 use crate::domain::world::World;
 use crate::store::{NewTask, Store};
 
-/// A schedule in plain words: "Fri, Oct 16 at 09:00", "Weekdays at 09:30 from Mon, Oct 12 · due
-/// Tue, Oct 20". Empty when the schedule says nothing.
-pub fn describe(schedule: &Schedule) -> String {
+/// A day as omagtd says it everywhere (as Upcoming does): Today, Tomorrow, a weekday within the
+/// next six days, else "Fri, Oct 16".
+pub fn day_words(day: Day, today: Day) -> String {
+    match (day - today).num_days() {
+        0 => "Today".to_string(),
+        1 => "Tomorrow".to_string(),
+        2..=6 => day.format("%A").to_string(),
+        _ => day.format("%a, %b %-d").to_string(),
+    }
+}
+
+/// A schedule in plain words: "Tomorrow at 09:00", "Weekdays at 09:30 from Monday · due Friday".
+/// Empty when the schedule says nothing.
+pub fn describe(schedule: &Schedule, today: Day) -> String {
     let day = schedule.when.map(|when| match when {
         When::Today => "Today".to_string(),
         When::Evening => "This Evening".to_string(),
-        When::Date(d) => d.format("%a, %b %-d").to_string(),
+        When::Date(d) => day_words(d, today),
         When::Anytime => "Anytime".to_string(),
         When::Someday => "Someday".to_string(),
         When::Inbox => "Inbox".to_string(),
@@ -36,7 +47,9 @@ pub fn describe(schedule: &Schedule) -> String {
         (None, None) => {}
     }
     if let Some(deadline) = schedule.deadline {
-        parts.push(deadline.format("due %a, %b %-d").to_string());
+        let words = day_words(deadline, today);
+        let words = if (0..=1).contains(&(deadline - today).num_days()) { words.to_lowercase() } else { words };
+        parts.push(format!("due {words}"));
     }
     parts.join(" · ")
 }
@@ -62,6 +75,8 @@ pub struct Plan {
     pub container: Option<String>,
     /// Tag names, for messages.
     pub tags: Vec<String>,
+    /// The day dates are said from ("Tomorrow").
+    pub today: Day,
 }
 
 impl Plan {
@@ -69,9 +84,9 @@ impl Plan {
         &self.parsed.title
     }
 
-    /// "Kitchen · Sun, Oct 11 · #errands", "Inbox", "Today at 09:00".
+    /// "Kitchen · Tomorrow · #errands", "Inbox", "Today at 09:00".
     pub fn destination(&self) -> String {
-        let schedule = describe(&self.parsed.schedule);
+        let schedule = describe(&self.parsed.schedule, self.today);
         let new = |kind: SpanKind| self.parsed.new_names.iter().find(|n| n.kind == kind);
         let mut parts: Vec<String> = Vec::new();
         match (new(SpanKind::Project), new(SpanKind::Area), &self.container) {
@@ -123,7 +138,7 @@ fn plan_with(entry: &Entry, places: &Places, today: Day, order: DateOrder, allow
         (None, None) => None,
     };
     let tags = parsed.tags.iter().filter_map(|id| places.tags.iter().find(|(t, _)| t == id)).map(|(_, n)| n.clone()).collect();
-    Ok(Plan { parsed, container, tags })
+    Ok(Plan { parsed, container, tags, today })
 }
 
 /// The projects, areas and tags markers can name, as the store holds them now.
@@ -326,10 +341,31 @@ mod tests {
     }
 
     #[test]
+    fn dates_read_the_same_everywhere() {
+        use chrono::Duration;
+        let today = now().date_naive(); // Saturday, Oct 10
+        let on = |days: i64| Some(When::Date(today + Duration::days(days)));
+        let at = |when: Option<When>, h| describe(&Schedule { when, time: chrono::NaiveTime::from_hms_opt(h, 0, 0), ..Schedule::default() }, today);
+        let when = |when: Option<When>| describe(&Schedule { when, ..Schedule::default() }, today);
+        assert_eq!(when(Some(When::Today)), "Today");
+        assert_eq!(when(Some(When::Evening)), "This Evening");
+        assert_eq!(when(on(1)), "Tomorrow");
+        assert_eq!(at(on(1), 9), "Tomorrow at 09:00");
+        assert_eq!(when(on(2)), "Monday");
+        assert_eq!(when(on(6)), "Friday");
+        assert_eq!(when(on(7)), "Sat, Oct 17", "a week out: the date");
+        assert_eq!(when(on(22)), "Sun, Nov 1", "across a month end");
+        let due = |days: i64| describe(&Schedule { deadline: Some(today + Duration::days(days)), ..Schedule::default() }, today);
+        assert_eq!((due(0), due(1), due(3), due(-2)), ("due today".to_string(), "due tomorrow".to_string(), "due Tuesday".to_string(), "due Thu, Oct 8".to_string()));
+        let weekdays = crate::domain::repeat::parse_rule("weekdays").unwrap();
+        assert_eq!(describe(&Schedule { when: on(2), repeat: weekdays, ..Schedule::default() }, today), "Weekdays from Monday");
+    }
+
+    #[test]
     fn add_returns_destination() {
         let store = Store::in_memory().unwrap();
         assert_eq!(add(&store, &Entry { title: "Buy milk", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Inbox");
-        assert_eq!(add(&store, &Entry { title: "Pay rent tomorrow", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Sun, Oct 11");
+        assert_eq!(add(&store, &Entry { title: "Pay rent tomorrow", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Tomorrow");
         assert_eq!(add(&store, &Entry { title: "Read", when: Some("tonight 9pm"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "This Evening at 21:00");
         let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(titles, ["Buy milk", "Pay rent", "Read"]);
@@ -351,7 +387,7 @@ mod tests {
         assert!(!store.all_tasks().unwrap().iter().any(|t| t.title == "Garden work"), "no means nothing is created");
 
         let added = add(&store, &entry, now(), DateOrder::default(), &mut |_| true).unwrap();
-        assert_eq!((added.title(), added.destination()), ("Fix fence", "Garden work · Sun, Oct 11".to_string()));
+        assert_eq!((added.title(), added.destination()), ("Fix fence", "Garden work · Tomorrow".to_string()));
         let tasks = store.all_tasks().unwrap();
         let garden = tasks.iter().find(|t| t.title == "Garden work").unwrap();
         assert_eq!(tasks.iter().find(|t| t.title == "Fix fence").unwrap().project, Some(garden.id));
@@ -364,9 +400,9 @@ mod tests {
         for c in "Call mom friday".chars() {
             assert_eq!(quick.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), &store, now()).unwrap(), QuickOutcome::Continue);
         }
-        assert_eq!(quick.preview(now().date_naive()), "Call mom → Fri, Oct 16");
+        assert_eq!(quick.preview(now().date_naive()), "Call mom → Friday");
         let outcome = quick.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store, now()).unwrap();
-        assert_eq!(outcome, QuickOutcome::Saved("Added \u{201c}Call mom\u{201d} → Fri, Oct 16".to_string()));
+        assert_eq!(outcome, QuickOutcome::Saved("Added \u{201c}Call mom\u{201d} → Friday".to_string()));
         assert_eq!(store.all_tasks().unwrap().len(), 1);
 
         let mut empty = Quick::default();

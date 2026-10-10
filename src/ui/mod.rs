@@ -138,6 +138,24 @@ pub(crate) fn recognized(theme: &Theme, text: &str, offset: usize, spans: &[(std
     out
 }
 
+/// The keys that matter where you are: the sidebar, a list, a project or an area.
+fn normal_keys(app: &App) -> &'static str {
+    use crate::app::Focus;
+    use crate::domain::sidebar::Place;
+    use crate::domain::task::ListId;
+    if app.focus() == Focus::Sidebar {
+        return "Enter open · P project · A area · i rename · d delete · l list";
+    }
+    match app.place() {
+        Place::List(ListId::Inbox) => "n new · m move · t today · w when · x done · ? help",
+        Place::List(ListId::Logbook) => "x reopen · d trash · L log now · ? help",
+        Place::List(ListId::Trash) => "r restore · E empty · ? help",
+        Place::List(_) => "n new · x done · t today · e evening · w when · ? help",
+        Place::Project(_) => "n new · H heading · x done · w when · m move · ? help",
+        Place::Area(_) => "n new · P project · x done · m move · ? help",
+    }
+}
+
 /// A prompt's label, counting the to-dos it acts on when several are marked: `When (3 to-dos) › `.
 fn prompt_label(app: &App, name: &str) -> String {
     match app.marked().len() {
@@ -162,12 +180,12 @@ fn current_when(app: &App, id: i64) -> Option<String> {
         (_, Some(day)) => When::Date(day),
     };
     let repeat = current_rule(app, id);
-    Some(crate::capture::describe(&title::Schedule { when: Some(when), time: task.reminder, deadline: None, repeat }))
+    Some(crate::capture::describe(&title::Schedule { when: Some(when), time: task.reminder, deadline: None, repeat }, today))
 }
 
 fn current_deadline(app: &App, id: i64) -> Option<String> {
     let deadline = app.world().task(id)?.deadline?;
-    Some(crate::capture::describe(&title::Schedule { deadline: Some(deadline), ..title::Schedule::default() }))
+    Some(crate::capture::describe(&title::Schedule { deadline: Some(deadline), ..title::Schedule::default() }, app.ctx().today))
 }
 
 /// The repeat rule a to-do follows (its own, as a template, or its template's).
@@ -238,7 +256,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 };
                 match parsed {
                     Ok(schedule) => spans.push(Span::styled(
-                        format!("   → {}", crate::capture::describe(&schedule)),
+                        format!("   → {}", crate::capture::describe(&schedule, app.ctx().today)),
                         Style::new().fg(theme.green),
                     )),
                     Err(_) => spans.push(Span::styled("   ?", Style::new().fg(theme.dim))),
@@ -309,7 +327,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
                 Mode::Search(..) => ("SEARCH", "type to search titles and notes · ↑↓ choose · Enter go · Esc cancel"),
                 Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
-                _ => ("", "n new · x done · t today · e evening · w when · ? help"),
+                _ => ("", normal_keys(app)),
             };
             if !name.is_empty() {
                 spans.push(label(name));

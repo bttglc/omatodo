@@ -268,6 +268,13 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
         let style = if i == picker.selected { selection_style(theme) } else { Style::new() };
         frame.render_widget(Paragraph::new(line).style(style), Rect::new(inner.x, inner.y + 1 + row as u16, inner.width, 1));
     }
+    // An empty list says why instead of staying blank.
+    let typed = picker.query.text().trim();
+    if matches.is_empty() && !typed.is_empty() {
+        let trash = if picker.title == "Search" { " (the Trash isn't searched)" } else { "" };
+        let note = text::fit(&format!(" Nothing matches \"{typed}\"{trash}"), inner.width as usize);
+        frame.render_widget(Paragraph::new(Line::styled(note, Style::new().fg(theme.dim))), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+    }
 }
 
 pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistState) {

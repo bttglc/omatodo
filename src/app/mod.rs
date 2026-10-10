@@ -350,9 +350,17 @@ impl App {
             return Ok(());
         };
         let current = self.store.snapshot()?;
+        let before = self.store.all_tasks()?;
         self.store.restore(&target)?;
+        let after = self.store.all_tasks()?;
         if undo { self.redo.push(current) } else { self.undo.push(current) }
-        self.status = Some(if undo { "Undone".to_string() } else { "Redone".to_string() });
+        // Undo reverses the step that led from `after` to `before`; redo replays `before` to `after`.
+        let step = if undo { describe_change(&after, &before) } else { describe_change(&before, &after) };
+        let done = if undo { "Undone" } else { "Redone" };
+        self.status = Some(match step {
+            Some(step) => format!("{done}: {step}"),
+            None => done.to_string(),
+        });
         Ok(())
     }
 
@@ -654,7 +662,7 @@ impl App {
     pub fn new_todo_preview(&self) -> Option<String> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
         let parsed = self.parse_title(editor.text());
-        let schedule = crate::capture::describe(&parsed.schedule);
+        let schedule = crate::capture::describe(&parsed.schedule, self.ctx.today);
         let place = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
         if place.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
             return None;
@@ -1680,7 +1688,14 @@ impl App {
         tasks.sort_by_key(|t| (t.status != Status::Open, std::cmp::Reverse(t.modified), t.id));
         for task in tasks {
             let home = self.home_of(task);
-            let mut hint = self.place_title(home);
+            let mut hint = if task.kind == Kind::Project {
+                match self.world.area_of(task) {
+                    Some(area) => format!("Project · {}", area.title),
+                    None => "Project".to_string(),
+                }
+            } else {
+                self.place_title(home)
+            };
             if task.status != Status::Open {
                 hint.push_str(" · done");
             }
@@ -1710,8 +1725,11 @@ impl App {
             self.world.tasks.iter().filter(|t| t.kind == Kind::Project && is_live(t, &self.ctx)).collect();
         projects.sort_by_key(|p| (p.index, p.id));
         for project in projects {
-            let hint = self.world.area_of(project).map_or("Project".to_string(), |a| a.title.clone());
-            items.push(item(project.title.clone(), &hint, Destination::Project(project.id)));
+            let label = match self.world.area_of(project) {
+                Some(area) => format!("{} › {}", area.title, project.title),
+                None => project.title.clone(),
+            };
+            items.push(item(label, "Project", Destination::Project(project.id)));
             for heading in self.world.headings(project.id).into_iter().filter(|h| is_live(h, &self.ctx)) {
                 items.push(item(format!("{} › {}", project.title, heading.title), "Heading", Destination::Heading(heading.id)));
             }
@@ -2006,6 +2024,51 @@ impl App {
             return Ok(Some((id, in_view && self.order_group(&scheduled).contains(&id))));
         }
         Ok(Some((id, in_view)))
+    }
+}
+
+/// What a step did, going from the tasks `from` to the tasks `to`: `added "Fix fence"`,
+/// `completed "Pay rent" and 2 more`. Hidden repeat templates count as their to-do's repeat.
+fn describe_change(from: &[Task], to: &[Task]) -> Option<String> {
+    let find = |tasks: &[Task], id: i64| tasks.iter().find(|t| t.id == id).cloned();
+    let ids: std::collections::BTreeSet<i64> = from.iter().chain(to).map(|t| t.id).collect();
+    let mut changes: Vec<String> = Vec::new();
+    let mut repeats: Vec<String> = Vec::new();
+    for id in ids {
+        let (old, new) = (find(from, id), find(to, id));
+        let task = new.as_ref().or(old.as_ref()).expect("in one of them");
+        let what = match (&old, &new) {
+            (None, Some(_)) => "added",
+            (Some(_), None) => "deleted",
+            (Some(old), Some(new)) if old == new => continue,
+            (Some(old), Some(new)) if old.status != new.status => match new.status {
+                Status::Completed => "completed",
+                Status::Canceled => "canceled",
+                Status::Open => "reopened",
+            },
+            (Some(old), Some(new)) if old.trashed != new.trashed => {
+                if new.trashed { "trashed" } else { "restored" }
+            }
+            (Some(old), Some(new)) if old.title != new.title => "renamed",
+            (Some(old), Some(new))
+                if (old.start, old.start_date, old.evening, old.reminder, old.deadline)
+                    != (new.start, new.start_date, new.evening, new.reminder, new.deadline) =>
+            {
+                "scheduled"
+            }
+            (Some(old), Some(new)) if (old.project, old.area, old.heading) != (new.project, new.area, new.heading) => "moved",
+            _ => "changed",
+        };
+        let line = format!("{what} \"{}\"", task.title);
+        if task.is_template() { repeats.push(format!("changed the repeat of \"{}\"", task.title)) } else { changes.push(line) }
+    }
+    if changes.is_empty() {
+        changes = repeats;
+    }
+    match changes.len() {
+        0 => None,
+        1 => Some(changes.remove(0)),
+        n => Some(format!("{} and {} more", changes[0], n - 1)),
     }
 }
 
