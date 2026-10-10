@@ -67,7 +67,9 @@ fi
 if [[ $(uname -s) == Linux ]] && command -v systemctl >/dev/null; then
   units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   install -d "$units"
-  install -m 644 "$root/packaging/omagtd-notify.service" "$root/packaging/omagtd-notify.timer" "$units/"
+  install -m 644 "$root/packaging/omagtd-notify.timer" "$units/"
+  # The unit names the installed binary, which may live under $XDG_BIN_HOME.
+  sed "s|^ExecStart=.*|ExecStart=$binary notify|" "$root/packaging/omagtd-notify.service" >"$units/omagtd-notify.service"
   if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now omagtd-notify.timer >/dev/null 2>&1; then
     echo "Reminders on (systemd timer omagtd-notify)"
   else
