@@ -145,4 +145,9 @@ if (( bind )) && command -v omarchy-menu >/dev/null && [[ -d $omarchy_dir ]]; th
   echo "Added Trigger › To-do to the Omarchy menu"
 fi
 
+# A window that was open keeps the old version until it is reopened (it says so too).
+if pgrep -f "^$binary( --db [^ ]+)?\$" >/dev/null 2>&1; then
+  echo "omagtd is open: quit it (q) and reopen it to use the new version"
+fi
+
 echo "Done. Run omagtd, or press SUPER+SHIFT+T on Omarchy."

@@ -185,6 +185,8 @@ pub struct App {
     pending_paste: Option<String>,
     /// Esc was pressed once on a typed line; the next Esc discards it.
     discard_armed: bool,
+    /// omagtd was installed again while this one runs.
+    updated: bool,
     /// How far the help is scrolled, and how far it can go (set by the screen that draws it).
     help_scroll: usize,
     help_max: std::cell::Cell<usize>,
@@ -237,6 +239,7 @@ impl App {
             asking: false,
             pending_paste: None,
             discard_armed: false,
+            updated: false,
             help_scroll: 0,
             help_max: std::cell::Cell::new(0),
             marked: Vec::new(),
@@ -689,6 +692,15 @@ impl App {
         parts.extend(parsed.new_names.iter().filter(|n| n.kind == title::SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
         parts.extend(parsed.notes);
         Some(format!("→ {}", parts.join(" · ")))
+    }
+
+    /// omagtd was updated on disk: the key bar says to reopen it.
+    pub fn set_updated(&mut self) {
+        self.updated = true;
+    }
+
+    pub fn updated(&self) -> bool {
+        self.updated
     }
 
     /// How far the help is scrolled.

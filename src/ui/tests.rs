@@ -611,3 +611,11 @@ fn picker_labels_name_path_and_kind() {
     let screen = screen_text(&render_buffer(&app, 121, 34)).join("\n");
     assert!(screen.contains("Kitchen  Project · Home") && !screen.contains("Kitchen  Kitchen"), "{screen}");
 }
+
+#[test]
+fn update_notice_shows_in_the_key_bar() {
+    let mut app = seeded();
+    assert!(!key_bar(&app).contains("updated"));
+    app.set_updated();
+    assert!(key_bar(&app).contains("omagtd was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
+}

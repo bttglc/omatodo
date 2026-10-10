@@ -339,6 +339,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                     format!("{} selected · Esc clears", app.marked().len()),
                     Style::new().fg(theme.accent),
                 )),
+                None if name.is_empty() && app.updated() => spans.push(Span::styled(
+                    "omagtd was updated · quit (q) and reopen to use it",
+                    Style::new().fg(theme.yellow).add_modifier(Modifier::BOLD),
+                )),
                 None => spans.push(dim(hint.to_string())),
             }
         }

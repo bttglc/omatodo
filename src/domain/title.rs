@@ -645,7 +645,8 @@ fn item_at(words: &[String], today: Day, order: DateOrder) -> Option<(Item, usiz
     use super::parse::parse_time;
     let first = words[0].as_str();
     match first {
-        "by" => {
+        // `by friday` and `before friday` set a deadline.
+        "by" | "before" => {
             let (when, used, _) = date_at(&words[1..], today, order)?;
             return Some((Item::Deadline(day_of(when, today)?), 1 + used, false));
         }
@@ -1204,6 +1205,9 @@ mod tests {
             ("Plan #urgent it #urgent", "Plan it | #urgent | - | -"),
             // typos are still new names (the suggestion is separate)
             ("Buy +Kitchn paint tomorrow", "Buy | +Kitchn paint | - | 2026-10-11"),
+            // "before" sets a deadline, like "by"
+            ("Write report before Friday", "Write report | - | - | -"),
+            ("Wash hands before eating", "Wash hands before eating | - | - | -"),
             // not new names: digits, other signs, ambiguous prefixes, existing names
             ("Call +1 for this", "Call +1 for this | - | - | -"),
             ("Fix bug #123 tomorrow", "Fix bug #123 | - | - | 2026-10-11"),
@@ -1329,6 +1333,13 @@ mod tests {
         }
         let kept = parse_keeping_text("Fix fence +Garden work tomorrow", &places(), today(), YMD);
         assert_eq!((kept.title.as_str(), kept.notes.as_slice()), ("Fix fence +Garden work", &["no project \"Garden\"".to_string()][..]));
+    }
+
+    #[test]
+    fn before_a_date_is_a_deadline() {
+        let p = parse("Write report before Friday", &places(), today(), YMD);
+        assert_eq!((p.title.as_str(), p.schedule.when, p.schedule.deadline), ("Write report", None, from_text("2026-10-16")));
+        assert_eq!(schedule("before oct 20", today(), YMD).unwrap().deadline, from_text("2026-10-20"));
     }
 
     #[test]

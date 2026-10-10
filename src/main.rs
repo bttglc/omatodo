@@ -375,11 +375,21 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let mut ui_state = UiState::default();
     let result = (|| -> Result<()> {
         let mut dirty = true;
+        // An install while omagtd runs leaves this window on the old version: say so.
+        let binary = omagtd::update::BinaryWatch::current();
+        let mut checked = std::time::Instant::now();
         loop {
             if std::mem::take(&mut dirty) {
                 terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
             }
             let Ok(event) = rx.recv() else { return Ok(()) };
+            if checked.elapsed() >= Duration::from_secs(60) {
+                checked = std::time::Instant::now();
+                if !app.updated() && binary.as_ref().is_some_and(|b| b.changed()) {
+                    app.set_updated();
+                    dirty = true;
+                }
+            }
             dirty |= app.handle(event, clock.now());
             // Drain whatever else is queued before redrawing (key repeat, paste).
             while let Ok(event) = rx.try_recv() {
