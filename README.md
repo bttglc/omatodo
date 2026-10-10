@@ -74,7 +74,7 @@ until they're logged (at midnight by default).
 | `1` … `7` | Inbox, Today, Upcoming, Anytime, Someday, Logbook, Trash |
 | `Enter` / `Backspace` | open project/area (or edit a to-do) / go back |
 | `n` `o` `Space` / `O` | new to-do below / above — one line can say it all (see [Typing a to-do](#typing-a-to-do)) |
-| `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards, `Ctrl-O` opens them in `$EDITOR`) |
+| `i` / `N` | edit title / notes (`Ctrl-S` saves notes, `Esc` twice discards a typed title or notes, `Ctrl-O` opens notes in `$EDITOR`) |
 | `U` | open the links in a to-do's notes |
 | `v` / `Shift ↓ ↑` | mark several (then `x` `t` `w` `!` `d` `m` `T`… act on all of them); `Esc` clears |
 | `x` / `X` | complete / cancel (again to reopen) |
@@ -92,9 +92,11 @@ until they're logged (at midnight by default).
 | `u` / `Ctrl-r` | undo / redo |
 | `L` | log completed now |
 | `,` | settings |
-| `?` `q` | help, quit |
+| `?` `q` | help (`j`/`k` scroll, `Esc` closes), quit |
 
-omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual).
+omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual). The bottom
+line always shows the keys that matter where you are, and the prompts show what you can type and what
+is set now. Updated omagtd while a window was open? That window says so: quit it and reopen.
 Pasted text never runs as keys: it goes into whatever you are typing, and pasted in a list it adds one
 to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste).
 
@@ -115,7 +117,7 @@ Standup +Work #calls weekdays 9:30 by fri
   so `Score +1 for this` is safe; so does anything in quotes.
 - The schedule goes at the end, its parts in any order: a date (`tomorrow`, `fri`, `oct 20`,
   `in 3 days`), a time (`9am`, `9 am`, `17:30`, `at 9`), a repeat (`daily`, `weekdays`, `every mon,thu`,
-  `every 3 days`) and a deadline (`by fri`). `on`, `at` and `next` may be there or not.
+  `every 3 days`) and a deadline (`by fri` or `before fri`). `on`, `at` and `next` may be there or not.
 - Short forms (`tom`, `fri`, `+3`, `3d`) count only next to a clear word, so `Call Tom` stays a title.
 - Text in quotes is always text: `Read "Tomorrow and tomorrow"`.
 

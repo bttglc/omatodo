@@ -121,7 +121,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | Keys | Does |
 |---|---|
 | `Enter` | Save |
-| `Esc` | Cancel |
+| `Esc` | Cancel (twice when something was typed) |
 | `←` / `→` | Move the cursor |
 | `Home` / `Ctrl+a` | Start of the line |
 | `End` / `Ctrl+e` | End of the line |
@@ -167,7 +167,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 |---|---|
 | `y` / `Enter` | Yes, when omagtd asks (any other key is no) |
 | `,` | Settings: theme, date format, holidays, notifications… |
-| `?` | Key help inside omagtd (any key closes) |
+| `?` | Key help inside omagtd (j/k scroll, Esc closes) |
 | `q` / `Ctrl+c` | Quit |
 
 ## Public holidays (asked at start)
@@ -227,7 +227,7 @@ Every key in omagtd. Inside the app, `?` shows the short version.
 | `Standup weekdays 9:30` | “Standup”, every weekday at 09:30 |
 | `Gym every mon,thu 7am` | “Gym”, Mondays and Thursdays at 07:00 |
 | `Water plants every 3 days` | “Water plants”, today, then every 3 days |
-| `File taxes by oct 20` | “File taxes”, deadline Oct 20 (by sets a deadline) |
+| `File taxes by oct 20` | “File taxes”, deadline Oct 20 (by or before sets a deadline) |
 | `Buy paint +Kitchen #errands tomorrow` | “Buy paint”, in Kitchen, tagged errands, tomorrow |
 | `Read "Tomorrow and tomorrow"` | Stays as typed: quotes keep text |
 | `Fix fence +Garden work tomorrow` | Asks "Create project Garden work?"; Enter: new project, “Fix fence”, tomorrow |
