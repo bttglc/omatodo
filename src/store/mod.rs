@@ -259,7 +259,7 @@ impl Store {
             Destination::Inbox => {
                 tx.execute(
                     "UPDATE task SET project_id = NULL, area_id = NULL, heading_id = NULL,
-                            start = 0, start_date = NULL, evening = 0, modified = ?2 WHERE id = ?1",
+                            start = 0, start_date = NULL, evening = 0, reminder = NULL, modified = ?2 WHERE id = ?1",
                     params![id, now],
                 )?;
             }

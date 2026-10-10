@@ -543,6 +543,10 @@ fn a_reminder_goes_with_the_date() {
     assert!(get(&store, id).reminder.is_some(), "a new date keeps the time");
     store.apply_placement(id, &placement(When::Someday, today), 4).unwrap();
     assert_eq!(get(&store, id).reminder, None);
+    store.apply_placement(id, &placement(When::Today, today), 5).unwrap();
+    store.set_reminder(id, Some(chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap()), 6).unwrap();
+    store.move_task(id, Destination::Inbox, 7).unwrap();
+    assert_eq!(get(&store, id).reminder, None, "moving to the Inbox clears the date, and so the reminder");
 }
 
 #[test]
