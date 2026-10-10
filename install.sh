@@ -80,9 +80,10 @@ if (( bind )) && [[ -f $hypr_dir/hyprland.lua ]]; then
     "o.bind(\"SUPER + SHIFT + T\", \"omagtd\", { tui = \"$binary\", focus = true })
 o.bind(\"SUPER + ALT + T\", \"omagtd quick entry\", { launch = \"omarchy-launch-tui --app-id=org.omarchy.omagtd-quick $binary quick\" })"
   put_block "$hypr_dir/hyprland.lua" \
-    'o.window("org.omarchy.omagtd", { tag = "+floating-window" })
-o.window("org.omarchy.omagtd-quick", { tag = "+floating-window" })
-o.window("org.omarchy.omagtd-quick", { size = { 720, 120 } })'
+    'o.window("^org\\.omarchy\\.omagtd$", { tag = "+floating-window" })
+o.window("^org\\.omarchy\\.omagtd-quick$", { float = true })
+o.window("^org\\.omarchy\\.omagtd-quick$", { center = true })
+o.window("^org\\.omarchy\\.omagtd-quick$", { size = { 720, 120 } })'
   if command -v hyprctl >/dev/null; then
     hyprctl reload >/dev/null 2>&1 || true
   fi

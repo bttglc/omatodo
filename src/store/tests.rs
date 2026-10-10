@@ -475,3 +475,24 @@ fn repeats_pause_while_their_project_is_closed() {
     store.set_status(project, Status::Open, 7).unwrap();
     assert_eq!(store.run_repeats(d("2026-10-14"), 8).unwrap(), 1, "resumes when the project is active again");
 }
+
+#[test]
+fn concurrent_writer_waits_instead_of_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let store = Store::open(&path).unwrap();
+    let locker_path = path.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let locker = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&locker_path).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO setting (key, value) VALUES ('lock', '1');").unwrap();
+        ready_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        conn.execute_batch("COMMIT").unwrap();
+    });
+    ready_rx.recv().unwrap();
+    // Another process (e.g. the reminder timer) is mid-write; we wait for it rather than error.
+    store.set_setting("mine", "2").expect("waits for the lock");
+    locker.join().unwrap();
+    assert_eq!(store.get_setting("lock").unwrap().as_deref(), Some("1"));
+}
