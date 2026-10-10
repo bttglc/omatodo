@@ -622,3 +622,16 @@ fn update_notice_shows_in_the_key_bar() {
     app.set_updated();
     assert!(key_bar(&app).contains("omagtd was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
 }
+
+#[test]
+fn tags_prompt_lists_tags_matching_the_word() {
+    let mut app = seeded();
+    keys(&mut app, "1nTagged\nTerrands, shopping, work\nnPlain\nT");
+    assert!(key_bar(&app).contains("errands · shopping · work"), "nothing typed: all of them: {}", key_bar(&app));
+    keys(&mut app, "sh");
+    let bar = key_bar(&app);
+    assert!(bar.contains("shopping") && !bar.contains("errands") && !bar.contains("work"), "{bar}");
+    keys(&mut app, "opping, ");
+    let bar = key_bar(&app);
+    assert!(bar.contains("errands · work") && !bar.contains("· shopping"), "a new word: the ones not typed yet: {bar}");
+}

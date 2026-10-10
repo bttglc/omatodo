@@ -1282,6 +1282,8 @@ fn undo_says_what_it_undid() {
     app.handle(AppEvent::Paste("One\nTwo".to_string()), now);
     keys(&mut app, "u", now);
     assert_eq!(app.status(), Some("Undone: added \"One\" and 1 more"));
+    keys(&mut app, "nThree\nKu", now);
+    assert!(app.status().is_some_and(|s| s.starts_with("Undone: moved \"")), "a reorder is a move: {:?}", app.status());
 }
 
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {

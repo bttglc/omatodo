@@ -2068,7 +2068,12 @@ fn describe_change(from: &[Task], to: &[Task]) -> Option<String> {
             {
                 "scheduled"
             }
-            (Some(old), Some(new)) if (old.project, old.area, old.heading) != (new.project, new.area, new.heading) => "moved",
+            (Some(old), Some(new))
+                if (old.project, old.area, old.heading, old.index, old.today_index)
+                    != (new.project, new.area, new.heading, new.index, new.today_index) =>
+            {
+                "moved"
+            }
             _ => "changed",
         };
         let line = format!("{what} \"{}\"", task.title);

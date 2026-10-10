@@ -295,14 +295,16 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
             if let crate::app::PromptKind::Tags(_) = kind {
-                // The tags there are, so they needn't be remembered.
+                // The tags there are that fit the word being typed, so they needn't be remembered.
                 let typed: Vec<String> = editor.text().split(',').map(|t| t.trim().to_lowercase()).collect();
+                let word = typed.last().cloned().unwrap_or_default();
                 let others: Vec<&str> = app
                     .world()
                     .tags
                     .iter()
                     .map(|t| t.title.as_str())
-                    .filter(|t| !typed.contains(&t.to_lowercase()))
+                    .filter(|t| !typed[..typed.len().saturating_sub(1)].contains(&t.to_lowercase()))
+                    .filter(|t| t.to_lowercase().starts_with(&word) && t.to_lowercase() != word)
                     .collect();
                 if !others.is_empty() {
                     let more = if others.len() > 6 { " · …" } else { "" };
