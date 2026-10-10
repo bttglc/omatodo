@@ -82,10 +82,20 @@ fn help_overlay_lists_keys() {
     let mut app = seeded();
     keys(&mut app, "?");
     let screen = render(&app, 120, 40);
-    for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash"] {
+    for expected in ["Keys", "Today", "This Evening", "Someday", "Log completed", "Empty Trash", "Settings", "Mark", "+name %name", "Open links"] {
         assert!(screen.contains(expected), "missing {expected:?} in\n{screen}");
     }
     assert!(!screen.contains("Mouse"), "keyboard only:\n{screen}");
+}
+
+#[test]
+fn help_fits_the_floating_window() {
+    let mut app = seeded();
+    keys(&mut app, "?");
+    let screen = render(&app, 100, 28);
+    for expected in ["Search everything", "This help / quit", "Clear the marks", "Complete +name"] {
+        assert!(screen.contains(expected), "cut off: {expected:?}\n{screen}");
+    }
 }
 
 #[test]

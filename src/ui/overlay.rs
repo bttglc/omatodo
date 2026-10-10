@@ -36,6 +36,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ("Projects", &[
         ("P  A  H", "New project / area / heading"),
         ("m", "Move to project/area/…"),
+        ("+name %name", "In a new title: project / area"),
+        ("Tab", "Complete +name / %name"),
     ]),
     ("Edit", &[
         ("n o Space", "New to-do below"),
@@ -46,10 +48,17 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("J K", "Move down / up"),
         ("d  r", "Trash / restore"),
         ("u  Ctrl-r", "Undo / redo"),
+        ("U", "Open links in notes"),
+    ]),
+    ("Select", &[
+        ("v", "Mark / unmark"),
+        ("Shift ↓ ↑", "Extend the marks"),
+        ("Esc", "Clear the marks"),
     ]),
     ("Lists", &[
         ("L", "Log completed now"),
         ("E", "Empty Trash"),
+        (",", "Settings"),
         ("?  q", "This help / quit"),
     ]),
 ];
@@ -113,7 +122,8 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     let rect = centered(area, (area.width * 7 / 10).max(30), (area.height * 6 / 10).max(8));
     frame.render_widget(Clear, rect);
     let title = format!(" Notes · {} ", text::fit(task_title, (rect.width as usize).saturating_sub(12)));
-    let block = frame_block(theme, title).title_bottom(Span::styled(" Ctrl-S save · Esc Esc discard ", Style::new().fg(theme.dim)));
+    let block = frame_block(theme, title)
+        .title_bottom(Span::styled(" Ctrl-S save · Esc Esc discard · Ctrl-O $EDITOR ", Style::new().fg(theme.dim)));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     if inner.width == 0 || inner.height == 0 {
