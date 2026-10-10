@@ -105,6 +105,16 @@ fn when_prompt_previews_a_reminder_time() {
 }
 
 #[test]
+fn notes_editor_wraps_long_lines() {
+    let mut app = seeded();
+    keys(&mut app, "N");
+    keys(&mut app, "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore zebra");
+    let screen = render(&app, 60, 20);
+    assert!(screen.contains("lorem ipsum"), "{screen}");
+    assert!(screen.contains("labore zebra"), "the end of a long line is visible:\n{screen}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();

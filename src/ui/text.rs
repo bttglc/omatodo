@@ -40,3 +40,46 @@ pub fn tail(text: &str, max: usize) -> &str {
     }
     text
 }
+
+/// Splits `text` into display lines of at most `max` columns, breaking after a space when one
+/// is near; returns grapheme index ranges `[start, end)`. An empty text is one empty line.
+pub fn wrap(text: &str, max: usize) -> Vec<(usize, usize)> {
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    let mut lines = Vec::new();
+    let (mut start, mut used, mut last_space) = (0, 0, None);
+    let mut i = 0;
+    while i < graphemes.len() {
+        let w = graphemes[i].width();
+        if used + w > max.max(1) && i > start {
+            // A space that doesn't fit hangs off the end of this line instead of opening the next.
+            let end = if graphemes[i] == " " { i + 1 } else { last_space.filter(|&s| s > start).unwrap_or(i) };
+            lines.push((start, end));
+            start = end;
+            i = i.max(start);
+            used = graphemes[start..i].iter().map(|g| g.width()).sum();
+            last_space = None;
+            continue;
+        }
+        used += w;
+        if graphemes[i] == " " {
+            last_space = Some(i + 1);
+        }
+        i += 1;
+    }
+    lines.push((start, graphemes.len()));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_hard_breaks_long_words() {
+        assert_eq!(wrap("", 10), [(0, 0)]);
+        assert_eq!(wrap("one two three", 8), [(0, 8), (8, 13)], "\"one two \" then \"three\"");
+        assert_eq!(wrap("abcdefghij", 4), [(0, 4), (4, 8), (8, 10)]);
+        assert_eq!(wrap("abcd efgh", 4), [(0, 5), (5, 9)], "no line made of a lone space");
+        assert_eq!(wrap("日本語テキスト", 6), [(0, 3), (3, 6), (6, 7)], "wide characters count double");
+    }
+}

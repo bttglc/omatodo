@@ -126,21 +126,31 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
         return;
     }
 
+    // Soft-wrap each line to the box; find the display line and column of the cursor.
     let (row, col) = editor.cursor_row_col();
-    let scroll = row.saturating_sub(inner.height as usize - 1);
-    let lines: Vec<Line> = editor
-        .text()
-        .split('\n')
+    let mut display: Vec<String> = Vec::new();
+    let mut cursor = (0, 0);
+    for (r, line) in editor.text().split('\n').enumerate() {
+        let graphemes: Vec<&str> = line.graphemes(true).collect();
+        let segments = text::wrap(line, inner.width as usize);
+        for (s, &(start, end)) in segments.iter().enumerate() {
+            let last = s + 1 == segments.len();
+            if r == row && col >= start && (col < end || last) {
+                cursor = (display.len(), text::width(&graphemes[start..col].concat()));
+            }
+            display.push(graphemes[start..end].concat());
+        }
+    }
+    let scroll = cursor.0.saturating_sub(inner.height as usize - 1);
+    let lines: Vec<Line> = display
+        .into_iter()
         .skip(scroll)
         .take(inner.height as usize)
-        .map(|l| Line::styled(l.to_string(), Style::new().fg(theme.fg)))
+        .map(|l| Line::styled(l, Style::new().fg(theme.fg)))
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
-
-    let current = editor.text().split('\n').nth(row).unwrap_or("");
-    let before: String = current.graphemes(true).take(col).collect();
-    let x = inner.x + (text::width(&before) as u16).min(inner.width - 1);
-    frame.set_cursor_position((x, inner.y + (row - scroll) as u16));
+    let x = inner.x + (cursor.1 as u16).min(inner.width - 1);
+    frame.set_cursor_position((x, inner.y + (cursor.0 - scroll) as u16));
 }
 
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
