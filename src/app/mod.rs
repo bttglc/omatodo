@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
+use crate::domain::markers::{self, Places, Target as MarkerTarget};
 use crate::domain::parse::{format_date, parse_when, parse_when_time, split_title_when};
 use crate::domain::repeat;
 use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
@@ -143,6 +144,8 @@ pub struct App {
     /// `Store::data_version` the undo/redo snapshots belong to. Snapshots hold the whole database,
     /// so once another window has written, restoring one would erase that window's change.
     undo_version: i64,
+    /// Tab completion in progress: where the marker starts, the choices, which one is shown.
+    tab_cycle: Option<(usize, Vec<String>, usize)>,
 }
 
 impl App {
@@ -170,6 +173,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             undo_version: 0,
+            tab_cycle: None,
         };
         app.undo_version = app.store.data_version()?;
         app.reload(now)?;
@@ -324,6 +328,30 @@ impl App {
             Place::Project(id) => self.world.task(id).map_or_else(String::new, |t| t.title.clone()),
             Place::Area(id) => self.world.area(id).map_or_else(String::new, |a| a.title.clone()),
         }
+    }
+
+    /// Where the new to-do being typed will go, when markers or a date say something.
+    pub fn new_todo_preview(&self) -> Option<String> {
+        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
+        let marked = markers::resolve(editor.text(), &Places::from_world(&self.world));
+        let (_, when) = split_title_when(&marked.title, self.ctx.today, self.config.date_order);
+        if marked.target == MarkerTarget::None && when.is_none() && marked.notes.is_empty() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        match marked.target {
+            MarkerTarget::Project(id) | MarkerTarget::Area(id) if marked.target != MarkerTarget::None => {
+                let place = if matches!(marked.target, MarkerTarget::Project(_)) { Place::Project(id) } else { Place::Area(id) };
+                parts.push(self.place_title(place));
+            }
+            _ if when.is_none() => parts.push(self.place_title(self.place)),
+            _ => {}
+        }
+        if let Some(scheduled) = when {
+            parts.push(crate::capture::describe(Some(scheduled)));
+        }
+        parts.extend(marked.notes);
+        Some(format!("→ {}", parts.join(" · ")))
     }
 
     /// Index into `view.rows` of the cursor, if the view has anything selectable.
@@ -503,14 +531,22 @@ impl App {
                 }
                 Ok(())
             }
-            Mode::EditTitle(mut editor, target) => match editor.handle(key) {
-                EditOutcome::Continue => {
+            Mode::EditTitle(mut editor, target) => {
+                if key.code == KeyCode::Tab && matches!(target, Target::New { .. }) {
+                    self.complete_marker(&mut editor);
                     self.mode = Mode::EditTitle(editor, target);
-                    Ok(())
+                    return Ok(());
                 }
-                EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
-            },
+                self.tab_cycle = None;
+                match editor.handle(key) {
+                    EditOutcome::Continue => {
+                        self.mode = Mode::EditTitle(editor, target);
+                        Ok(())
+                    }
+                    EditOutcome::Cancel => Ok(()),
+                    EditOutcome::Submit(text) => self.submit_title(text.trim(), target, now),
+                }
+            }
             Mode::EditNotes(mut area, id) => match area.handle(key) {
                 EditOutcome::Continue => {
                     if area.discard_armed() {
@@ -651,6 +687,25 @@ impl App {
                     Ok(())
                 }
             },
+        }
+    }
+
+    /// Tab after `+ki`: replace the marker with the first matching name; Tab again cycles.
+    fn complete_marker(&mut self, editor: &mut LineEditor) {
+        let before = editor.before_cursor();
+        if let Some((start, choices, shown)) = self.tab_cycle.take()
+            && before.get(start..) == Some(choices[shown].as_str())
+        {
+            let next = (shown + 1) % choices.len();
+            editor.replace_before_cursor(start, &choices[next]);
+            self.tab_cycle = Some((start, choices, next));
+            return;
+        }
+        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let choices = markers::completions(&before[start..], &Places::from_world(&self.world));
+        if let Some(first) = choices.first() {
+            editor.replace_before_cursor(start, first);
+            self.tab_cycle = Some((start, choices, 0));
         }
     }
 
@@ -1196,8 +1251,12 @@ impl App {
 
     fn create_task(&mut self, title: &str, above: bool, now: DateTime<Local>) -> Result<()> {
         let today = self.ctx.today;
-        let (title, when) = split_title_when(title, today, self.config.date_order);
+        let marked = markers::resolve(title, &Places::from_world(&self.world));
+        let (title, when) = split_title_when(&marked.title, today, self.config.date_order);
         let title = title.as_str();
+        if title.is_empty() {
+            return Ok(());
+        }
         let selected = self.selected_task().cloned();
         let key = self.selected_key().cloned();
         let mut new = NewTask { title: title.to_string(), now: now.timestamp(), ..NewTask::default() };
@@ -1242,6 +1301,19 @@ impl App {
                 new.area = Some(area);
             }
         }
+        // Markers name the container outright; leaving the Inbox makes it Anytime (as `m` does).
+        match marked.target {
+            MarkerTarget::Project(project) => (new.project, new.area, new.heading) = (Some(project), None, None),
+            MarkerTarget::Area(area) => (new.project, new.area, new.heading) = (None, Some(area), None),
+            MarkerTarget::None => {}
+        }
+        if marked.target != MarkerTarget::None {
+            if new.start == Start::Inbox {
+                new.start = Start::Anytime;
+            }
+            let (project, area) = (new.project, new.area);
+            new.index = self.next_index(|t| t.project == project && t.area == area && t.kind == Kind::Todo);
+        }
         let id = self.store.insert(new)?;
         // In a tag-filtered list the new to-do takes the tag, so it stays in view.
         if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t)) {
@@ -1251,17 +1323,32 @@ impl App {
         // Position it next to the selection within its ordering group.
         self.reload_world()?;
         let created = self.world.task(id).cloned().expect("just inserted");
-        let mut ids: Vec<i64> = self.order_group(&created).into_iter().filter(|&i| i != id).collect();
-        let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
-        let at = match (anchor, above) {
-            (Some(p), true) => p,
-            (Some(p), false) => p + 1,
-            (None, true) => 0,
-            (None, false) => ids.len(),
-        };
-        ids.insert(at, id);
-        self.store.reorder(&ids, self.order_field())?;
+        let group = self.order_group(&created);
+        if group.contains(&id) {
+            let mut ids: Vec<i64> = group.into_iter().filter(|&i| i != id).collect();
+            let anchor = selected.and_then(|s| ids.iter().position(|&i| i == s.id));
+            let at = match (anchor, above) {
+                (Some(p), true) => p,
+                (Some(p), false) => p + 1,
+                (None, true) => 0,
+                (None, false) => ids.len(),
+            };
+            ids.insert(at, id);
+            self.store.reorder(&ids, self.order_field())?;
+        }
         self.select_id = Some(id);
+        let destination = match marked.target {
+            MarkerTarget::Project(p) => Some(self.place_title(Place::Project(p))),
+            MarkerTarget::Area(a) => Some(self.place_title(Place::Area(a))),
+            MarkerTarget::None => None,
+        };
+        let mut notes = marked.notes;
+        if let Some(destination) = destination {
+            notes.insert(0, format!("Added to {destination}"));
+        }
+        if !notes.is_empty() {
+            self.status = Some(notes.join(" · "));
+        }
         // A date at the end of the title schedules it ("Pay rent tomorrow").
         if let Some((when, time)) = when {
             self.apply_when(id, when, now)?;

@@ -157,6 +157,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
         }
         mode => {
             let (name, hint) = match mode {
+                Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area"),
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
@@ -171,9 +172,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 spans.push(label(name));
                 spans.push(Span::raw("  "));
             }
-            match app.status() {
-                Some(message) => spans.push(Span::styled(message.to_string(), Style::new().fg(theme.yellow))),
-                None => spans.push(dim(hint.to_string())),
+            match (app.status(), app.new_todo_preview()) {
+                (Some(message), _) => spans.push(Span::styled(message.to_string(), Style::new().fg(theme.yellow))),
+                (None, Some(preview)) => spans.push(Span::styled(preview, Style::new().fg(theme.green))),
+                (None, None) => spans.push(dim(hint.to_string())),
             }
         }
     }

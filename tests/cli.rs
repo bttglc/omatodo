@@ -116,6 +116,39 @@ fn add_reads_the_date_format_setting() {
 }
 
 #[test]
+fn add_with_markers_and_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    {
+        let store = omagtd::store::Store::open(&db).unwrap();
+        let area = store.insert_area("Home improvement").unwrap();
+        let task = omagtd::store::NewTask {
+            title: "Kitchen".into(),
+            kind: omagtd::domain::task::Kind::Project,
+            start: omagtd::domain::task::Start::Anytime,
+            area: Some(area),
+            now: 1,
+            ..Default::default()
+        };
+        store.insert(task).unwrap();
+    }
+    let run = |args: &[&str]| omagtd(&[&["--db", db.to_str().unwrap(), "add"], args].concat());
+    let out = run(&["Buy", "paint", "+kit"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Kitchen"), "{}", String::from_utf8_lossy(&out.stdout));
+    let out = run(&["--area", "Home improvement", "Sand", "floors"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run(&["--project", "Nope", "Lost"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no project"), "{}", String::from_utf8_lossy(&out.stderr));
+    let tasks = omagtd::store::Store::open(&db).unwrap().all_tasks().unwrap();
+    let get = |title: &str| tasks.iter().find(|t| t.title == title).unwrap().clone();
+    assert!(get("Buy paint").project.is_some());
+    assert!(get("Sand floors").area.is_some());
+    assert!(tasks.iter().all(|t| t.title != "Lost"));
+}
+
+#[test]
 fn add_creates_inbox_task() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("omagtd.db");

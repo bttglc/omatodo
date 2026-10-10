@@ -114,6 +114,14 @@ impl LineEditor {
         &self.buffer.text[..self.buffer.byte_at(self.buffer.cursor)]
     }
 
+    /// Replaces the text from byte `start` up to the cursor with `text` (Tab completion).
+    pub fn replace_before_cursor(&mut self, start: usize, text: &str) {
+        let from = self.buffer.text[..start].graphemes(true).count();
+        let to = self.buffer.cursor;
+        self.buffer.delete_range(from, to);
+        self.buffer.insert(text);
+    }
+
     /// Inserts pasted text at the cursor; its lines are joined with spaces.
     pub fn paste(&mut self, text: &str) {
         let line: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();

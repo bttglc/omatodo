@@ -725,6 +725,57 @@ fn titles_and_deadlines_use_the_chosen_date_format() {
     }
 }
 
+#[test]
+fn new_todo_with_markers_lands_in_project_and_area() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nPKitchen\n", now);
+    let home = app.world().areas[0].id;
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    keys(&mut app, "1nBuy paint +kit tomorrow\n", now);
+    let paint = find(&app, "Buy paint");
+    assert_eq!((paint.project, paint.start_date), (Some(kitchen), crate::domain::day::from_text("2026-10-11")));
+    assert!(app.status().is_some_and(|s| s.contains("Kitchen")), "{:?}", app.status());
+    keys(&mut app, "nCall plumber %home\n", now);
+    let call = find(&app, "Call plumber");
+    assert_eq!((call.area, call.start), (Some(home), Start::Anytime), "a marker takes it out of the Inbox");
+    keys(&mut app, "nScore +1 for this\n", now);
+    assert_eq!(find(&app, "Score +1 for this").project, None, "unknown markers stay text");
+}
+
+#[test]
+fn tab_completes_markers_and_cycles() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\nPKids party\n1nBuy cake +ki", now);
+    let text = |app: &App| match app.mode() {
+        Mode::EditTitle(editor, _) => editor.text().to_string(),
+        other => panic!("{other:?}"),
+    };
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kids party");
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kitchen");
+    key(&mut app, KeyCode::Tab, now);
+    assert_eq!(text(&app), "Buy cake +Kids party", "cycles");
+    keys(&mut app, " friday\n", now);
+    let cake = find(&app, "Buy cake");
+    assert_eq!(cake.project, Some(find_kind(&app, "Kids party", Kind::Project).id));
+    assert_eq!(cake.start_date, crate::domain::day::from_text("2026-10-16"));
+}
+
+#[test]
+fn new_todo_preview_shows_where_it_goes() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\nPKids party\n1nBuy paint +kit tomorrow", now);
+    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Sun, Oct 11"));
+    keys(&mut app, "\x1bnBuy cake +ki", now);
+    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
+    keys(&mut app, "\x1bnPlain", now);
+    assert_eq!(app.new_todo_preview(), None);
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }
@@ -742,7 +793,8 @@ fn undo_never_deletes_what_another_window_added() {
     let mut app = file_app(&path, now);
     keys(&mut app, "1nBuy milk\n", now);
     // The quick-entry window (another process) adds a to-do while the app is open.
-    crate::capture::add(&Store::open(&path).unwrap(), "Call mom", "", None, now, Default::default()).unwrap();
+    let entry = crate::capture::Entry { title: "Call mom", ..Default::default() };
+    crate::capture::add(&Store::open(&path).unwrap(), &entry, now, Default::default()).unwrap();
     app.handle(AppEvent::Tick, now);
     keys(&mut app, "u", now);
     let titles = |app: &App| app.tasks().iter().map(|t| t.title.clone()).collect::<Vec<_>>();

@@ -20,13 +20,14 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | add [--notes TEXT] [--when WHEN] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
   add TITLE…     Add a to-do to the Inbox; a trailing date in the title schedules it
-                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when
+                 (\"Pay rent tomorrow\", \"Call mom friday 9am\"), or pass --when;
+                 +Project and %Area in the title (or --project / --area) file it
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
 
 Options:
@@ -48,7 +49,7 @@ enum Command {
     Run { db: Option<PathBuf> },
     Notify { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
-    Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String> },
+    Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Help,
     Version,
 }
@@ -65,11 +66,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "notify" => notify = true,
             "quick" => quick = true,
             "add" => {
-                let (mut words, mut notes, mut when) = (Vec::new(), String::new(), None);
+                let (mut words, mut notes, mut when, mut project, mut area) = (Vec::new(), String::new(), None, None, None);
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--notes" => notes = args.next().ok_or("--notes needs text")?,
                         "--when" => when = Some(args.next().ok_or("--when needs a value")?),
+                        "--project" => project = Some(args.next().ok_or("--project needs a name")?),
+                        "--area" => area = Some(args.next().ok_or("--area needs a name")?),
                         _ => words.push(arg),
                     }
                 }
@@ -77,7 +80,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 if title.trim().is_empty() {
                     return Err("add needs a title".to_string());
                 }
-                return Ok(Command::Add { db, title, notes, when });
+                return Ok(Command::Add { db, title, notes, when, project, area });
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -119,7 +122,16 @@ fn main() -> ExitCode {
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
         Command::Quick { db } => quick(db),
-        Command::Add { db, title, notes, when } => add(db, &title, &notes, when.as_deref()),
+        Command::Add { db, title, notes, when, project, area } => {
+            let entry = omagtd::capture::Entry {
+                title: &title,
+                notes: &notes,
+                when: when.as_deref(),
+                project: project.as_deref(),
+                area: area.as_deref(),
+            };
+            add(db, &entry)
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -149,14 +161,11 @@ fn open_store(db: Option<PathBuf>) -> Result<Store> {
 }
 
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
-fn add(db: Option<PathBuf>, title: &str, notes: &str, when: Option<&str>) -> Result<()> {
+fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
-    let now = clock.now();
-    let order = Config::load().0.date_order;
-    let (shown, _) = omagtd::capture::resolve(title, when, now.date_naive(), order)?;
-    let destination = omagtd::capture::add(&store, title, notes, when, now, order)?;
-    println!("Added \u{201c}{shown}\u{201d} → {destination}");
+    let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order)?;
+    println!("Added \u{201c}{}\u{201d} → {}", added.title, added.destination());
     Ok(())
 }
 
@@ -168,7 +177,8 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let store = open_store(db)?;
     require_terminal()?;
     let (theme, _) = Theme::load();
-    let mut quick = Quick { order: Config::load().0.date_order, ..Quick::default() };
+    let places = omagtd::capture::places(&store)?;
+    let mut quick = Quick { order: Config::load().0.date_order, places, ..Quick::default() };
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
     let result = (|| -> Result<()> {

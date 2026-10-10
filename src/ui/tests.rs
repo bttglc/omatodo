@@ -128,6 +128,14 @@ fn quick_entry_keeps_the_cursor_end_in_view() {
 }
 
 #[test]
+fn status_bar_previews_a_new_todos_destination() {
+    let mut app = project_world();
+    keys(&mut app, "1nBuy tiles +kit tomorrow");
+    let screen = render(&app, 90, 20);
+    assert!(screen.contains("→ Kitchen · Sat, Oct 10"), "{screen}");
+}
+
+#[test]
 fn ascii_icons_option() {
     let config = Config { icons: crate::config::Icons::Ascii, ..Config::default() };
     let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();
