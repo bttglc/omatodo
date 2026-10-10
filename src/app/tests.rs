@@ -1089,6 +1089,18 @@ fn paste_refused_in_logbook_and_trash() {
     }
 }
 
+#[test]
+fn timed_todos_sort_first_by_time() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2nUntimed\nnLate 5pm\nnEarly 9am\nnRead tonight\nnDinner tonight 8pm\n", now);
+    assert_eq!(task_titles(&app), ["Early", "Late", "Untimed", "Dinner", "Read"], "by time, ahead of untimed, in Today and This Evening");
+    keys(&mut app, "3nBuy bread tomorrow\nnDentist tomorrow 2pm\nnGym tomorrow 7am\n", now);
+    let titles = task_titles(&app);
+    let at = |t: &str| titles.iter().position(|x| x == t).unwrap();
+    assert!(at("Gym") < at("Dentist") && at("Dentist") < at("Buy bread"), "on an Upcoming day too: {titles:?}");
+}
+
 fn ctrl_r(app: &mut App, now: DateTime<Local>) {
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)), now);
 }

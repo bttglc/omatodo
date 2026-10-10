@@ -275,6 +275,12 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         spans.push(Span::raw(" "));
         used += text::width(glyph) + 1;
     }
+    // A to-do with a day and a time reads like an appointment: the time comes first.
+    if let Some(time) = appointment_time(task) {
+        let time = format!("{}  ", time.format("%H:%M"));
+        used += text::width(&time);
+        spans.push(Span::styled(time, Style::new().fg(theme.yellow)));
+    }
 
     let meta = meta_spans(app, task, key);
     let meta_width: usize = meta.iter().map(|s| text::width(&s.content)).sum();
@@ -303,6 +309,11 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         spans.extend(meta);
     }
     Line::from(spans)
+}
+
+/// The time an open to-do with a day is set for, shown before its title.
+fn appointment_time(task: &Task) -> Option<chrono::NaiveTime> {
+    task.reminder.filter(|_| task.start_date.is_some() && task.status == Status::Open)
 }
 
 /// "today", "tomorrow", "3 days left", "2 days ago".
@@ -350,6 +361,7 @@ fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
     }
     if let Some(time) = task.reminder
         && task.status == Status::Open
+        && appointment_time(task).is_none()
     {
         push(format!("{} {}", icons::bell(icon_set), time.format("%H:%M")), Style::new().fg(theme.yellow));
     }

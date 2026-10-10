@@ -368,3 +368,17 @@ fn quick_entry_shows_colors_and_the_same_line() {
     assert_eq!(fg_of(&buffer, "+kitchen"), Some(Color::Blue));
     assert_eq!(fg_of(&buffer, "tomorrow"), Some(Color::Green));
 }
+
+#[test]
+fn rows_show_the_time_first() {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    keys(&mut app, "2nStandup 9:30\nnGym every monday 7am\n");
+    let bell = crate::ui::icons::bell(app.config().icons);
+    let screen = render(&app, 90, 16);
+    let row = screen.lines().find(|l| l.contains("Standup")).unwrap();
+    assert!(row.contains("09:30  Standup") && !row.contains(bell), "time first, no bell: {row:?}");
+    keys(&mut app, "3");
+    let screen = render(&app, 90, 30);
+    let rows: Vec<&str> = screen.lines().filter(|l| l.contains("Gym")).collect();
+    assert!(rows.iter().all(|row| row.contains("07:00  Gym")), "instances and the template show their time: {rows:?}");
+}

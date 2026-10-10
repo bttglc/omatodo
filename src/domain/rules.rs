@@ -144,8 +144,9 @@ pub fn in_list(task: &Task, list: ListId, world: &World, ctx: &Ctx) -> bool {
 pub fn list_tasks(world: &World, list: ListId, ctx: &Ctx) -> Vec<Task> {
     let mut members: Vec<Task> = world.tasks.iter().filter(|t| in_list(t, list, world, ctx)).cloned().collect();
     match list {
-        ListId::Today => members.sort_by_key(|t| (t.evening, t.today_index, t.id)),
-        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.index, t.id)),
+        // Timed to-dos are appointments: they come first on their day, by time.
+        ListId::Today => members.sort_by_key(|t| (t.evening, t.reminder.is_none(), t.reminder, t.today_index, t.id)),
+        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.reminder.is_none(), t.reminder, t.index, t.id)),
         ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse(t.id))),
         ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse(t.id))),
         ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by_key(|t| (t.index, t.id)),
