@@ -82,11 +82,13 @@ has seen. Stamps compare by ms, counter, device, then automatic after not.
 Applying a change, field by field: the value with the higher stamp wins; equal stamps keep the larger
 value (compared as canonical JSON). A delete is final: later changes to that uid are dropped (links
 are never deleted, only `present: false`). A change that refers to an item not yet seen waits until
-it arrives; one that refers to a deleted item drops the reference, and only if that reference wins:
-a to-do goes to the Inbox, a heading or checklist item goes, a to-do under a deleted heading stays in
-its project. These consequences are stamped as automatic changes after the later of the reference
-and the deletion, so every device reaches them identically whichever arrived first. When notes were edited on two devices, the lines are
-merged against `base_notes`; lines changed on both sides keep both versions, the older first.
+it arrives. A reference to a deleted item is simply empty (its stamp stays, so a newer move still
+wins): a to-do of a deleted project keeps its place in time (Anytime, Someday, a date) without the
+project, a heading without its project is no longer shown, a to-do under a deleted heading stays in
+its project. Nothing depends on whether the move or the deletion arrived first. Only a checklist
+item goes with its deleted to-do (it never moves to another one), stamped as an automatic change
+after the later of the two. When notes were edited on two devices, the lines are merged against
+`base_notes`; lines changed on both sides keep both versions, the older first.
 
 Applying the same changes in any order, any number of times, gives the same list.
 

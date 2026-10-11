@@ -2,7 +2,8 @@
 //! simulated sync tool copies files between their own copies of the folder late, out of order and
 //! partly. Once everything is delivered, every device must hold the same list, and the list must be
 //! valid. A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns one; `OMAGTD_SIM_SEEDS=<n>` runs
-//! more, e.g. 200 before a release; `OMAGTD_SIM_DEBUG=1` prints the stamps of what differs). Ids are
+//! more, e.g. 200 before a release; `OMAGTD_SIM_DEBUG=1` explains the first item that differs: its
+//! changes in every file, its stamps on every device, and the checkpoints). Ids are
 //! random, so a failing seed may need a few runs to fail again.
 
 use std::collections::BTreeMap;
@@ -189,10 +190,86 @@ fn sync(rng: &mut Rng, device: &mut Device, step: i64) {
     }
     let result = device.engine.sync_once(&device.store, now(device, step));
     device.engine.fail_after = None;
+    log_written(device);
     if let Ok(report) = result
         && let Some(Pause::MassChange { device: from, .. }) = report.paused
     {
         device.engine.approve_mass_change(&device.store, &from).unwrap();
+    }
+}
+
+thread_local! {
+    /// With OMAGTD_SIM_DEBUG: every change file each device wrote, kept before trimming deletes it.
+    static WRITTEN: std::cell::RefCell<BTreeMap<(String, u64), Vec<super::format::Change>>> = Default::default();
+}
+
+fn log_written(device: &Device) {
+    if std::env::var("OMAGTD_SIM_DEBUG").is_err() {
+        return;
+    }
+    let me = &device.engine.device;
+    for n in device.engine.layout.change_numbers(me).unwrap_or_default() {
+        if WRITTEN.with(|w| w.borrow().contains_key(&(me.clone(), n))) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(device.engine.layout.change_file(me, n)) else { continue };
+        let Ok(plain) = device.engine.key.decrypt(&bytes) else { continue };
+        let Ok(file) = super::format::ChangeFile::from_bytes(&plain) else { continue };
+        WRITTEN.with(|w| w.borrow_mut().insert((me.clone(), n), file.changes));
+    }
+}
+
+/// With OMAGTD_SIM_DEBUG: everything known about one item that differs, and what it refers to.
+fn explain(devices: &[Device], uid: &str) {
+    let mut referred: Vec<String> = Vec::new();
+    WRITTEN.with(|w| {
+        for ((owner, n), changes) in w.borrow().iter() {
+            for c in changes.iter().filter(|c| c.uid == uid) {
+                eprintln!("EXPLAIN file {owner}:{n} {} {:?} {}", c.stamp, c.op, serde_json::to_string(&c.fields).unwrap());
+                for field in ["project", "area", "heading"] {
+                    if let Some(Value::String(other)) = c.fields.get(field)
+                        && !referred.contains(other)
+                    {
+                        referred.push(other.clone());
+                    }
+                }
+            }
+        }
+        for other in &referred {
+            for ((owner, n), changes) in w.borrow().iter() {
+                for c in changes.iter().filter(|c| &c.uid == other) {
+                    let fields: BTreeMap<_, _> = c.fields.iter().filter(|(f, _)| ["title", "trashed", "kind", "status"].contains(&f.as_str())).collect();
+                    eprintln!("EXPLAIN   referred {other} in {owner}:{n} {} {:?} {fields:?}", c.stamp, c.op);
+                }
+            }
+        }
+    });
+    for d in devices {
+        let conn = d.store.conn();
+        let x: Option<(Option<i64>, Option<String>)> = conn
+            .query_row("SELECT t.project_id, p.uid FROM task t LEFT JOIN task p ON p.id = t.project_id WHERE t.uid = ?1", [uid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok();
+        eprintln!("EXPLAIN {} item's project here: {x:?}", d.engine.device);
+        for other in &referred {
+            let tomb: Option<String> = conn.query_row("SELECT stamp FROM tombstone WHERE uid = ?1", [other], |r| r.get(0)).ok();
+            let row: Option<(i64, i64)> = conn.query_row("SELECT id, trashed FROM task WHERE uid = ?1", [other], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+            eprintln!("EXPLAIN {}   referred {other}: row {row:?} tombstone {tomb:?}", d.engine.device);
+        }
+    }
+    for d in devices {
+        let conn = d.store.conn();
+        let rows = |sql: &str, arg: &str| -> Vec<String> {
+            conn.prepare(sql).unwrap().query_map([arg], |r| Ok(format!("{}={}", r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        eprintln!("EXPLAIN {} stamps {:?}", d.engine.device, rows("SELECT field, stamp FROM field_stamp WHERE uid = ?1 ORDER BY field", uid));
+        eprintln!("EXPLAIN {} seen {:?}", d.engine.device, rows("SELECT key, value FROM sync_state WHERE key LIKE ?1 OR key IN ('written', 'next_file')", "seen:%"));
+        eprintln!("EXPLAIN {} pending {:?}", d.engine.device, rows("SELECT uid, line FROM pending WHERE line LIKE ?1", &format!("%{uid}%")));
+        for other in d.engine.layout.device_ids().unwrap_or_default() {
+            let Ok(bytes) = fs::read(d.engine.layout.checkpoint(&other)) else { continue };
+            let Ok(cp) = super::format::Checkpoint::from_bytes(&d.engine.key.decrypt(&bytes).unwrap()) else { continue };
+            let item = cp.items.get(uid).map(|i| i.fields.iter().filter(|(f, _)| ["start", "area", "heading", "project"].contains(&f.as_str())).map(|(f, (v, s))| format!("{f}={v}@{s}")).collect::<Vec<_>>());
+            eprintln!("EXPLAIN {}'s copy: checkpoint of {other} covers {:?}; item {item:?}", d.engine.device, cp.covers);
+        }
     }
 }
 
@@ -215,7 +292,6 @@ fn check_invariants(store: &Store, seed: u64, who: &str) {
         ("SELECT count(*) FROM task WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM task)", "to-dos in missing projects"),
         ("SELECT count(*) FROM task WHERE heading_id IS NOT NULL AND heading_id NOT IN (SELECT id FROM task)", "to-dos under missing headings"),
         ("SELECT count(*) FROM task WHERE area_id IS NOT NULL AND area_id NOT IN (SELECT id FROM area)", "items in missing areas"),
-        ("SELECT count(*) FROM task WHERE kind = 2 AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM task))", "headings without a project"),
         ("SELECT count(*) FROM checklist_item WHERE task_id NOT IN (SELECT id FROM task)", "checklist items without a to-do"),
         ("SELECT count(*) FROM task_tag WHERE task_id NOT IN (SELECT id FROM task) OR tag_id NOT IN (SELECT id FROM tag)", "dangling tag links"),
         ("SELECT count(*) FROM task WHERE uid IS NULL", "items without an id"),
@@ -240,6 +316,7 @@ fn new_device(rng: &mut Rng, dir: &Path, secret: &str, i: usize, step_ms: i64) -
 /// halfway, starting from a checkpoint.
 fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    WRITTEN.with(|w| w.borrow_mut().clear());
     let dir = tempfile::tempdir().unwrap();
     let secret = FolderKey::generate().to_secret();
     let mut devices: Vec<Device> = (0..devices_n).map(|i| new_device(&mut rng, dir.path(), &secret, i, step_ms)).collect();
@@ -269,36 +346,25 @@ fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
         for device in devices.iter_mut() {
             device.engine.fail_after = None;
             let report = device.engine.sync_once(&device.store, now(device, steps + round)).unwrap();
+            log_written(device);
             if let Some(Pause::MassChange { device: from, .. }) = report.paused {
                 device.engine.approve_mass_change(&device.store, &from).unwrap();
             }
         }
         deliver(&mut rng, &devices, 100);
     }
+    if late && std::env::var("OMAGTD_SIM_DEBUG").is_ok() {
+        eprintln!("EXPLAIN late device: {}", devices[devices.len() - 1].engine.device);
+    }
     let first = values(&devices[0].store);
     for device in &devices {
         check_invariants(&device.store, seed, &device.engine.device);
         let mine = values(&device.store);
-        if mine != first && std::env::var("OMAGTD_SIM_DEBUG").is_ok() {
-            for key in first.keys().chain(mine.keys()).filter(|k| first.get(*k) != mine.get(*k)).take(2) {
-                for d in &devices {
-                    let conn = d.store.conn();
-                    let stamps: Vec<(String, String)> = conn
-                        .prepare("SELECT field, stamp FROM field_stamp WHERE uid = ?1 AND field IN ('start', 'project', 'start_date', 'area', 'heading')")
-                        .unwrap()
-                        .query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))
-                        .unwrap()
-                        .map(Result::unwrap)
-                        .collect();
-                    let v = values(&d.store).get(key).map(|f| (f.get("start").cloned(), f.get("project").cloned(), f.get("start_date").cloned()));
-                    eprintln!("DBG {key} {}: {v:?} {stamps:?}", d.engine.device);
-                }
-                let project = first.get(key).and_then(|f| f.get("project")).and_then(|p| p.as_str().map(str::to_string));
-                for d in &devices {
-                    let tombs: Vec<(String, String)> = d.store.conn().prepare("SELECT uid, stamp FROM tombstone").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).filter(|(u, _)| Some(u) == project.as_ref()).collect();
-                    eprintln!("DBG tomb {}: {tombs:?}", d.engine.device);
-                }
-            }
+        if mine != first
+            && std::env::var("OMAGTD_SIM_DEBUG").is_ok()
+            && let Some(key) = first.keys().chain(mine.keys()).find(|k| first.get(*k) != mine.get(*k))
+        {
+            explain(&devices, key);
         }
         if mine != first {
             let differing: Vec<_> = first

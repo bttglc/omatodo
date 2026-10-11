@@ -1,7 +1,7 @@
 //! Applying other devices' changes, field by field: the newer stamp wins (equal stamps: the larger
 //! value), so the same changes in any order, any number of times, give the same list. A delete is
-//! final. A change waits for the items it refers to; a reference to a deleted item is dropped (the
-//! to-do lands in the Inbox). Notes edited on two devices are merged line by line.
+//! final. A change waits for the items it refers to; a reference to a deleted item is dropped.
+//! Notes edited on two devices are merged line by line.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -344,7 +344,7 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
             insert_row(conn, table, &uid, &values, &change.stamp)?;
             applied.changed += 1;
             let id = id_of(conn, table, &uid)?.expect("just inserted");
-            repair(conn, table, id, &uid, &gone, &change.stamp, applied)?;
+            repair(conn, table, id, &uid, &gone, &change.stamp)?;
             return Ok(Outcome::Done);
         }
     };
@@ -375,7 +375,7 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     // Consequences only of references that took effect (an older move into a deleted project
     // changes nothing).
     let gone: Vec<(&str, Stamp)> = gone.into_iter().filter(|(column, _)| won.contains(column)).collect();
-    repair(conn, table, id, &uid, &gone, &change.stamp, applied)?;
+    repair(conn, table, id, &uid, &gone, &change.stamp)?;
     Ok(Outcome::Done)
 }
 
@@ -432,37 +432,17 @@ fn merge_notes(conn: &Connection, id: i64, uid: &str, base: &str, value: &Value,
     Ok(true)
 }
 
-/// What follows from references to deleted items, the same on every device whichever arrived
-/// first: a to-do whose project is gone lands in the Inbox; a heading whose project is gone goes
-/// too; a checklist item whose to-do is gone goes. Stamped from the later of the two causes, as an
-/// automatic change, so a later edit still wins.
-fn repair(conn: &Connection, table: &str, id: i64, uid: &str, gone: &[(&str, Stamp)], stamp: &Stamp, applied: &mut Applied) -> Result<()> {
+/// What follows from a reference to a deleted item, the same on every device whichever arrived
+/// first. Most items only lose the reference (done before this: a to-do keeps its place in time,
+/// a heading without its project is no longer shown); a checklist item, which never moves to
+/// another to-do, goes with its to-do. Stamped from the later of the two causes.
+fn repair(conn: &Connection, table: &str, id: i64, uid: &str, gone: &[(&str, Stamp)], stamp: &Stamp) -> Result<()> {
     for (column, tomb) in gone {
-        let cause = derived_from(stamp.max(tomb));
-        match (table, *column) {
-            ("task", "project_id") => {
-                let heading: bool = conn.query_row("SELECT kind = 2 FROM task WHERE id = ?1", [id], |r| r.get(0))?;
-                if heading {
-                    bury(conn, uid, &cause)?;
-                    delete_row(conn, "task", id, &cause)?;
-                    applied.removed += 1;
-                } else {
-                    to_inbox(conn, id, uid, &cause)?;
-                }
-            }
-            ("checklist_item", "task_id") => {
-                bury(conn, uid, &cause)?;
-                delete_row(conn, table, id, &cause)?;
-            }
-            _ => {}
+        if (table, *column) == ("checklist_item", "task_id") {
+            let cause = derived_from(stamp.max(tomb));
+            bury(conn, uid, &cause)?;
+            delete_row(conn, table, id, &cause)?;
         }
-    }
-    Ok(())
-}
-
-fn to_inbox(conn: &Connection, id: i64, uid: &str, cause: &Stamp) -> Result<()> {
-    for (column, value) in [("start", json!(0)), ("heading_id", Value::Null), ("area_id", Value::Null)] {
-        set_field(conn, "task", id, uid, column, &value, &to_sql(&value), cause)?;
     }
     Ok(())
 }
@@ -480,20 +460,9 @@ fn delete_row(conn: &Connection, table: &str, id: i64, stamp: &Stamp) -> Result<
                 conn.execute("DELETE FROM checklist_item WHERE id = ?1", [item])?;
             }
             conn.execute("DELETE FROM task_tag WHERE task_id = ?1", [id])?;
-            let inside: Vec<(i64, String, bool)> = conn
-                .prepare("SELECT id, uid, kind = 2 FROM task WHERE project_id = ?1")?
-                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (child, child_uid, heading) in inside {
-                let cause = derived_from(&stamp_of(conn, &child_uid, "project")?.unwrap_or_else(zero).max(stamp.clone()));
-                if heading {
-                    bury(conn, &child_uid, &cause)?;
-                    delete_row(conn, "task", child, &cause)?;
-                } else {
-                    conn.execute("UPDATE task SET project_id = NULL WHERE id = ?1", [child])?;
-                    to_inbox(conn, child, &child_uid, &cause)?;
-                }
-            }
+            // What is still inside only loses the reference (its stamp stays): a newer move still
+            // wins, and nothing here depends on whether the move or the deletion came first.
+            conn.execute("UPDATE task SET project_id = NULL WHERE project_id = ?1", [id])?;
             conn.execute("UPDATE task SET heading_id = NULL WHERE heading_id = ?1", [id])?;
             conn.execute("UPDATE task SET repeat_template_id = NULL WHERE repeat_template_id = ?1", [id])?;
             conn.execute("DELETE FROM task WHERE id = ?1", [id])?;
@@ -573,7 +542,9 @@ mod tests {
         (Store::in_memory().unwrap(), Hlc::new("Me", None))
     }
 
-    fn values(store: &Store) -> BTreeMap<String, BTreeMap<String, Value>> {
+    type List = BTreeMap<String, BTreeMap<String, Value>>;
+
+    fn values(store: &Store) -> List {
         items(store)
             .unwrap()
             .into_iter()
@@ -668,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn move_into_deleted_project_lands_in_inbox() {
+    fn move_into_deleted_project_drops_the_project() {
         let (s, mut clock) = store();
         let mut project = task("P", "Kitchen", 10);
         project.fields.insert("kind".into(), json!(1));
@@ -676,7 +647,7 @@ mod tests {
         apply(&s, &[set("X", "start", json!(1), 12, "R"), change("P", Kind::Task, Op::Delete, json!({}), at(20, "R"))], &mut clock).unwrap();
         apply(&s, &[set("X", "project", json!("P"), 30, "Q")], &mut clock).unwrap();
         let fields = &values(&s)["X"];
-        assert_eq!((fields["project"].clone(), fields["start"].clone()), (Value::Null, json!(0)), "in the Inbox, nothing lost");
+        assert_eq!((fields["project"].clone(), fields["start"].clone()), (Value::Null, json!(1)), "out of the project, still in Anytime");
     }
 
     #[test]
@@ -691,6 +662,48 @@ mod tests {
         apply(&s, &[set("X", "project", json!("P"), 20, "Q")], &mut clock).unwrap();
         let fields = &values(&s)["X"];
         assert_eq!((fields["project"].clone(), fields["start"].clone()), (json!("Q"), json!(1)), "the newer move stands; no Inbox");
+    }
+
+    fn project(uid: &str, title: &str, ms: i64) -> Change {
+        let mut project = task(uid, title, ms);
+        project.fields.insert("kind".into(), json!(1));
+        project
+    }
+
+    /// The list after `base`, then `one` and `two` in both orders: (one first, two first).
+    fn both_orders(base: &[Change], one: &[Change], two: &[Change]) -> (List, List) {
+        let run = |first: &[Change], second: &[Change]| {
+            let (s, mut clock) = store();
+            for changes in [base, first, second] {
+                apply(&s, changes, &mut clock).unwrap();
+            }
+            values(&s)
+        };
+        (run(one, two), run(two, one))
+    }
+
+    #[test]
+    fn a_move_out_of_a_deleted_project_is_the_same_in_any_order() {
+        // One device moves X from P to Q; another, which already saw that, deletes P.
+        let base = [project("P", "Kitchen", 10), project("Q", "Garden", 10), task("X", "Buy tiles", 11), set("X", "project", json!("P"), 12, "R"), set("X", "start", json!(1), 12, "R")];
+        let moved = [set("X", "project", json!("Q"), 20, "A")];
+        let deleted = [change("P", Kind::Task, Op::Delete, json!({}), at(30, "B"))];
+        let (one, two) = both_orders(&base, &moved, &deleted);
+        assert_eq!(one, two, "whichever arrives first");
+        assert_eq!((one["X"]["project"].clone(), one["X"]["start"].clone()), (json!("Q"), json!(1)));
+    }
+
+    #[test]
+    fn a_heading_moved_out_of_a_deleted_project_is_the_same_in_any_order() {
+        let mut heading = task("H", "Buy", 11);
+        heading.fields.insert("kind".into(), json!(2));
+        heading.fields.insert("project".into(), json!("P"));
+        let base = [project("P", "Kitchen", 10), project("Q", "Garden", 10), heading];
+        let moved = [set("H", "project", json!("Q"), 20, "A")];
+        let deleted = [change("P", Kind::Task, Op::Delete, json!({}), at(30, "B"))];
+        let (one, two) = both_orders(&base, &moved, &deleted);
+        assert_eq!(one, two, "whichever arrives first");
+        assert_eq!(one.get("H").map(|h| h["project"].clone()), Some(json!("Q")), "the heading is kept, in Q");
     }
 
     #[test]
