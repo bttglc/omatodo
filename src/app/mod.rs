@@ -219,6 +219,9 @@ pub struct App {
     sync_report: Option<crate::sync::engine::Report>,
     /// Why the last sync round failed (cleared by the next one that works).
     sync_error: Option<String>,
+    /// The colors shown here, as put in the sync folder for the phone (read again when the theme
+    /// changes).
+    palettes: Option<crate::sync::format::ThemeFile>,
     /// Where the sync key lives and this device's fingerprint (set by `main`).
     sync_context: Option<(std::path::PathBuf, String)>,
     /// A folder to start watching (sync was just turned on).
@@ -284,6 +287,7 @@ impl App {
             last_sync_ms: 0,
             sync_report: None,
             sync_error: None,
+            palettes: None,
             sync_context: None,
             watch_request: None,
             sync_flow: None,
@@ -319,8 +323,12 @@ impl App {
                 self.recording(|app| app.on_key(key, now))
             }
             // A theme chosen in settings stays put when Omarchy switches its own.
-            AppEvent::ThemeChanged if self.config.theme.is_some() => Ok(()),
+            AppEvent::ThemeChanged if self.config.theme.is_some() => {
+                self.palettes = None;
+                Ok(())
+            }
             AppEvent::ThemeChanged => {
+                self.palettes = None;
                 let (theme, warning) = Theme::load();
                 self.theme = theme;
                 self.status = warning;
@@ -793,6 +801,8 @@ impl App {
         }
         self.sync_due = false;
         self.last_sync_ms = now_ms;
+        let palettes = self.palettes.get_or_insert_with(|| crate::theme::palettes(self.config.theme.as_deref()));
+        let _ = engine.publish_theme(&self.store, palettes);
         match engine.sync_once(&self.store, now_ms) {
             Ok(report) => {
                 let applied = report.applied > 0;
@@ -1335,6 +1345,7 @@ impl App {
         let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
         change(row, &mut self.config, forward, &themes);
         if row == settings::Row::Theme {
+            self.palettes = None;
             let (theme, warning) = Theme::load_choice(self.config.theme.as_deref());
             self.theme = theme;
             self.status = warning;

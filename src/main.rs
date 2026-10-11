@@ -279,9 +279,14 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     Ok(())
 }
 
+/// The colors omagtd shows here (for the phone).
+fn palettes() -> omagtd::sync::format::ThemeFile {
+    omagtd::theme::palettes(Config::load().0.theme.as_deref())
+}
+
 /// A short-lived command sends what it changed before it exits (the window may be closed).
 fn send_before_exit(store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
-    if let Err(e) = omagtd::sync::run_once(store, path, now.timestamp_millis()) {
+    if let Err(e) = omagtd::sync::run_once(store, path, now.timestamp_millis(), Some(&palettes())) {
         eprintln!("omagtd: sync: {e:#}");
     }
 }
@@ -293,7 +298,7 @@ fn sync(db: Option<PathBuf>) -> Result<()> {
     let path = db_path(db)?;
     let store = Store::open(&path)?;
     let now = clock.now();
-    let Some(report) = omagtd::sync::run_once(&store, &path, now.timestamp_millis())? else {
+    let Some(report) = omagtd::sync::run_once(&store, &path, now.timestamp_millis(), Some(&palettes()))? else {
         println!("Sync is off: turn it on in omagtd's settings (press , then Sync).");
         return Ok(());
     };

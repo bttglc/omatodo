@@ -67,11 +67,17 @@ pub fn open(store: &Store, db_path: &Path) -> Result<Result<Option<Engine>, Paus
 }
 
 /// One sync round for a short-lived command (`omagtd add`, quick entry, the timer, `omagtd sync`):
-/// `None` when sync isn't set up.
-pub fn run_once(store: &Store, db_path: &Path, now_ms: i64) -> Result<Option<Report>> {
+/// `None` when sync isn't set up. `theme`: the colors this computer shows, put in the folder for
+/// the phone when they changed.
+pub fn run_once(store: &Store, db_path: &Path, now_ms: i64, theme: Option<&format::ThemeFile>) -> Result<Option<Report>> {
     match open(store, db_path)? {
         Err(pause) => Ok(Some(Report { paused: Some(pause), ..Report::default() })),
         Ok(None) => Ok(None),
-        Ok(Some(mut engine)) => Ok(Some(engine.sync_once(store, now_ms)?)),
+        Ok(Some(mut engine)) => {
+            if let Some(theme) = theme {
+                engine.publish_theme(store, theme)?;
+            }
+            Ok(Some(engine.sync_once(store, now_ms)?))
+        }
     }
 }

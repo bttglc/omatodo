@@ -90,6 +90,25 @@ pub struct DeviceFile {
     pub seen: BTreeMap<String, u64>,
 }
 
+/// The colors a computer shows, for other devices to use exactly: every installed theme's
+/// `colors.toml` values as written (key to `#rrggbb`), and the one shown now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeFile {
+    pub version: u32,
+    pub current: Option<String>,
+    pub palettes: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl ThemeFile {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("a theme file always serializes")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<ThemeFile, FormatError> {
+        versioned(utf8(bytes)?)
+    }
+}
+
 /// Columns named differently in files: `(column, field, table a reference points into)`. A reference
 /// holds the other item's uid; every other column keeps its name and its value.
 const RENAMED: [(&str, &str, Option<&str>); 7] = [
@@ -209,6 +228,15 @@ impl DeviceFile {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn theme_file_round_trips() {
+        let palette = BTreeMap::from([("background".to_string(), "#1a1b26".to_string()), ("accent".to_string(), "#7aa2f7".to_string())]);
+        let theme = ThemeFile { version: VERSION, current: Some("tokyo-night".into()), palettes: BTreeMap::from([("tokyo-night".to_string(), palette)]) };
+        assert_eq!(ThemeFile::from_bytes(&theme.to_bytes()), Ok(theme.clone()));
+        let newer = ThemeFile { version: VERSION + 1, ..theme };
+        assert_eq!(ThemeFile::from_bytes(&newer.to_bytes()), Err(FormatError::NewerVersion(VERSION + 1)));
+    }
 
     fn stamp(ms: i64) -> Stamp {
         Stamp { ms, counter: 0, device: "Laptop".into(), derived: false }

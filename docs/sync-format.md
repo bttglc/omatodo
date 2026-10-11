@@ -15,6 +15,7 @@ omagtd-sync/
     device.age                  its device file
     changes-000124.age          change files, numbered from 1 without gaps; never edited
     checkpoint.age              its checkpoint
+    theme.age                   a computer's colors (for the phone)
     removed/<device-id>         empty files: devices this device removed
 ```
 
@@ -116,6 +117,14 @@ only if that lasts (see Trimming).
 JSON: `{"version":1,"name":"laptop","active_ms":1791676800000,"seen":{"Phone…":7}}` — the device's
 name, when it was last active (its own clock), and the highest change file it has read from each
 device without a gap.
+
+## Theme files
+
+JSON, written by a computer when the colors it shows change:
+`{"version":1,"current":"tokyo-night","palettes":{"tokyo-night":{"background":"#1a1b26","accent":"#7aa2f7",…},…}}`.
+`palettes` holds every installed Omarchy theme's `colors.toml` colors exactly as written (only
+`#rrggbb` values); `current` names the one omagtd shows there. A phone follows the most recently
+active computer's `current` palette, or one the person picks; nothing else uses these files.
 
 ## Trimming
 

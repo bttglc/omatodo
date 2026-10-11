@@ -15,7 +15,7 @@ use super::apply;
 use super::clock::{derived_from, is_far_ahead, Hlc, Stamp};
 use super::crypto::FolderKey;
 use super::folder::Layout;
-use super::format::{Change, ChangeFile, Checkpoint, DeviceFile, FormatError, Kind, Op, PRESENT, VERSION};
+use super::format::{Change, ChangeFile, Checkpoint, DeviceFile, FormatError, Kind, Op, ThemeFile, PRESENT, VERSION};
 use crate::store::{OutboxRow, Store};
 
 /// How often own change files are trimmed, and the device file is refreshed when nothing changed.
@@ -123,6 +123,40 @@ impl Engine {
             Some(_) => {}
         }
         Ok(report)
+    }
+
+    /// Puts the colors this computer shows in its folder, for other devices (the phone) to use;
+    /// writes only when they changed. Returns whether it wrote.
+    pub fn publish_theme(&self, store: &Store, theme: &ThemeFile) -> Result<bool> {
+        if !self.layout.is_dir(&self.layout.root) {
+            return Ok(false);
+        }
+        let bytes = theme.to_bytes();
+        let hash = super::ids::hashed(&String::from_utf8_lossy(&bytes));
+        let path = self.layout.theme_file(&self.device);
+        if store.sync_state("theme_hash")?.as_deref() == Some(hash.as_str()) && self.layout.read(&path).is_ok() {
+            return Ok(false);
+        }
+        self.layout.write(&path, &self.key.encrypt(&bytes)?)?;
+        store.set_sync_state("theme_hash", &hash)?;
+        Ok(true)
+    }
+
+    /// Every other device's colors, with when that device was last active (0: unknown).
+    pub fn themes(&self) -> Vec<(String, i64, ThemeFile)> {
+        let removed = self.removed_devices().unwrap_or_default();
+        self.layout
+            .device_ids()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| *d != self.device && !removed.contains(d))
+            .filter_map(|d| {
+                let bytes = self.layout.read(&self.layout.theme_file(&d)).ok()?;
+                let theme = ThemeFile::from_bytes(&self.key.decrypt(&bytes).ok()?).ok()?;
+                let active_ms = self.device_file(&d).map_or(0, |f| f.active_ms);
+                Some((d, active_ms, theme))
+            })
+            .collect()
     }
 
     /// Writes a checkpoint and deletes own change files every listed device has read.
@@ -888,6 +922,62 @@ mod tests {
             fs::remove_file(f.layout.change_file("A", n)).unwrap();
         }
         assert_eq!(ec.sync_once(&c, T + 3 * GAP_PATIENCE_MS + 2000).unwrap().paused, None);
+    }
+
+    fn theme(current: &str, accent: &str) -> ThemeFile {
+        let palette = BTreeMap::from([("accent".to_string(), accent.to_string()), ("background".to_string(), "#000000".to_string())]);
+        ThemeFile { version: VERSION, current: Some(current.into()), palettes: BTreeMap::from([(current.to_string(), palette)]) }
+    }
+
+    #[test]
+    fn theme_is_written_only_when_changed() {
+        let f = folder();
+        let (a, ea) = device(&f, "A");
+        assert!(ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap());
+        assert!(f.layout.theme_file("A").exists());
+        assert!(!ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap(), "unchanged: nothing written");
+        assert!(ea.publish_theme(&a, &theme("nord", "#81a1c1")).unwrap());
+    }
+
+    #[test]
+    fn theme_is_not_written_without_the_folder() {
+        let f = folder();
+        let (a, ea) = device(&f, "A");
+        let moved = f.layout.root.with_file_name("elsewhere");
+        fs::rename(&f.layout.root, &moved).unwrap();
+        assert!(!ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap());
+        assert!(!f.layout.root.exists(), "an unmounted folder is not recreated");
+    }
+
+    #[test]
+    fn themes_are_read_from_every_device() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        let (p, ep) = device(&f, "Phone");
+        ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap();
+        ea.sync_once(&a, T).unwrap();
+        eb.publish_theme(&b, &theme("gruvbox", "#d79921")).unwrap();
+        eb.sync_once(&b, T + 5000).unwrap();
+        let mut found = ep.themes();
+        found.sort_by(|x, y| x.0.cmp(&y.0));
+        let names: Vec<(&str, Option<&str>, i64)> = found.iter().map(|(d, ms, t)| (d.as_str(), t.current.as_deref(), *ms)).collect();
+        assert_eq!(names, [("A", Some("nord"), T), ("B", Some("gruvbox"), T + 5000)]);
+        let _ = p;
+    }
+
+    #[test]
+    fn an_unknown_file_in_a_device_folder_is_ignored() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        add(&a, "Call mom");
+        ea.sync_once(&a, T).unwrap();
+        ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap();
+        write_atomic(&f.layout.device_dir("A").join("from-a-newer-omagtd.age"), b"?").unwrap();
+        let report = eb.sync_once(&b, T + 1000).unwrap();
+        assert_eq!((report.paused, report.unreadable.len()), (None, 0));
+        assert_eq!(titles(&b), ["Call mom"]);
     }
 
     #[test]

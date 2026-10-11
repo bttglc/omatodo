@@ -158,6 +158,55 @@ fn theme_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Every installed theme's colors as written, and the theme omagtd shows now (`choice`, else
+/// Omarchy's current one), for other devices (the phone) to use exactly.
+pub fn palettes(choice: Option<&str>) -> crate::sync::format::ThemeFile {
+    palettes_in(choice, &theme_roots(), &theme_dir_candidates())
+}
+
+pub fn palettes_in(choice: Option<&str>, roots: &[PathBuf], current_dirs: &[PathBuf]) -> crate::sync::format::ThemeFile {
+    let mut palettes = std::collections::BTreeMap::new();
+    for (name, path) in installed_themes_in(roots) {
+        if let Some(colors) = colors_as_written(&path) {
+            palettes.insert(name, colors);
+        }
+    }
+    let omarchy_current = current_dirs.iter().find(|d| d.is_dir());
+    let current = match choice {
+        Some(name) => Some(name.to_string()),
+        None => omarchy_current.and_then(|dir| current_name(dir)),
+    };
+    // Omarchy keeps a copy of the current theme's files; it counts even when not installed here.
+    if choice.is_none()
+        && let (Some(name), Some(colors)) = (&current, omarchy_current.and_then(|d| colors_as_written(&d.join("colors.toml"))))
+    {
+        palettes.entry(name.clone()).or_insert(colors);
+    }
+    crate::sync::format::ThemeFile { version: crate::sync::format::VERSION, current, palettes }
+}
+
+/// A `colors.toml`'s colors, exactly as written (`#rrggbb` values only).
+fn colors_as_written(path: &Path) -> Option<std::collections::BTreeMap<String, String>> {
+    let table: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+    Some(
+        table
+            .into_iter()
+            .filter_map(|(key, value)| {
+                let text = value.as_str()?.to_string();
+                parse_hex(&text).map(|_| (key, text))
+            })
+            .collect(),
+    )
+}
+
+/// The current theme's name: Omarchy writes it next to the theme folder (`theme.name`); older
+/// layouts link the folder to the installed theme.
+fn current_name(dir: &Path) -> Option<String> {
+    let named = dir.parent().and_then(|p| std::fs::read_to_string(p.join("theme.name")).ok());
+    let linked = || std::fs::read_link(dir).ok()?.file_name().map(|n| n.to_string_lossy().into_owned());
+    named.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).or_else(linked)
+}
+
 /// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omagtd.
 pub fn installed_themes() -> Vec<(String, PathBuf)> {
     installed_themes_in(&theme_roots())
@@ -206,6 +255,26 @@ mod tests {
 
     fn fixture(name: &str) -> String {
         std::fs::read_to_string(format!("{}/tests/fixtures/{name}.toml", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn palettes_carry_every_installed_theme_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join("themes")];
+        for (name, fixture_name) in [("tokyo-night", "tokyo-night"), ("catppuccin-latte", "catppuccin-latte")] {
+            std::fs::create_dir_all(roots[0].join(name)).unwrap();
+            std::fs::write(roots[0].join(name).join("colors.toml"), fixture(fixture_name)).unwrap();
+        }
+        let current = dir.path().join("state/current");
+        std::fs::create_dir_all(current.join("theme")).unwrap();
+        std::fs::write(current.join("theme.name"), "tokyo-night\n").unwrap();
+        let file = palettes_in(None, &roots, &[current.join("theme")]);
+        assert_eq!(file.current.as_deref(), Some("tokyo-night"));
+        assert_eq!(file.palettes.keys().collect::<Vec<_>>(), ["catppuccin-latte", "tokyo-night"]);
+        let tokyo = &file.palettes["tokyo-night"];
+        assert_eq!(tokyo["accent"], "#7aa2f7", "as written in colors.toml");
+        assert_eq!(tokyo["background"].len(), 7);
+        assert_eq!(palettes_in(Some("catppuccin-latte"), &roots, &[current.join("theme")]).current.as_deref(), Some("catppuccin-latte"), "omagtd's own choice wins");
     }
 
     #[test]

@@ -94,6 +94,11 @@ impl Layout {
         self.device_dir(device).join("device.age")
     }
 
+    /// The colors a computer shows (for the phone).
+    pub fn theme_file(&self, device: &str) -> PathBuf {
+        self.device_dir(device).join("theme.age")
+    }
+
     pub fn checkpoint(&self, device: &str) -> PathBuf {
         self.device_dir(device).join("checkpoint.age")
     }
