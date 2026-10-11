@@ -1,0 +1,192 @@
+package io.github.bttglc.omagtd
+
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import uniffi.omagtd_ffi.AddResult
+import uniffi.omagtd_ffi.DoneResult
+import uniffi.omagtd_ffi.LinePreview
+import uniffi.omagtd_ffi.ListScreen
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.Omagtd
+import uniffi.omagtd_ffi.PaletteView
+import uniffi.omagtd_ffi.PlaceRow
+
+/** What time it is (tests move it). */
+fun interface Clock {
+    fun now(): Moment
+}
+
+val systemClock = Clock { moment() }
+
+/** Where the app keeps the folder it was given and that setup was done (tests keep nothing). */
+interface Remember {
+    fun folder(tree: android.net.Uri?) {}
+    fun setUp() {}
+}
+
+/**
+ * The one thread that talks to the core: screens never wait on the database. Every call runs in
+ * order on it; results come back on the main thread and as state the screens observe.
+ */
+class CoreWorker(
+    val core: Omagtd,
+    val clock: Clock = systemClock,
+    val folder: SwitchableFolder = Core.folder,
+    setUp: Boolean = true,
+    private val remember: Remember = object : Remember {},
+) {
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "omagtd-core") }
+    private val main = Handler(Looper.getMainLooper())
+    private val pending = AtomicInteger(0)
+
+    val place = MutableStateFlow("today")
+    val screen = MutableStateFlow<ListScreen?>(null)
+    val places = MutableStateFlow<List<PlaceRow>>(emptyList())
+    val palette = MutableStateFlow<PaletteView?>(null)
+    val preview = MutableStateFlow<LinePreview?>(null)
+    /** "Completed · Undo" and the like, shown once. */
+    val offer = MutableStateFlow<String?>(null)
+    /** A problem in a line (the core's words), shown until the next refresh. */
+    val problem = MutableStateFlow<String?>(null)
+    /** Setup was done (alone or syncing): the lists show. */
+    val setUp = MutableStateFlow(setUp)
+    /** A question sync asks now (shown once), and the one waiting to be answered. */
+    val question = MutableStateFlow<uniffi.omagtd_ffi.Question?>(null)
+    val waiting = MutableStateFlow<uniffi.omagtd_ffi.Question?>(null)
+    val sync = MutableStateFlow(core.syncSetup())
+
+    /** Nothing is running or waiting (tests wait for this). */
+    val isIdle: Boolean get() = pending.get() == 0
+
+    fun <T> run(work: (Omagtd) -> T, then: (T) -> Unit = {}) {
+        pending.incrementAndGet()
+        thread.execute {
+            try {
+                val result = runCatching { work(core) }
+                main.post {
+                    result.onSuccess(then).onFailure { problem.value = it.message }
+                    pending.decrementAndGet()
+                }
+            } catch (e: Throwable) {
+                pending.decrementAndGet()
+                throw e
+            }
+        }
+    }
+
+    /** Opens a list. */
+    fun open(id: String) {
+        place.value = id
+        refresh()
+    }
+
+    /** Reads the open list, the places and the colors again (the day may have changed). */
+    fun refresh() {
+        val id = place.value
+        run({ core ->
+            val at = clock.now()
+            val listed = core.places(at)
+            val shown = if (listed.any { it.id == id }) id else "today"
+            Triple(core.view(shown, at), listed, core.palette())
+        }) { (list, listed, colors) ->
+            screen.value = list
+            place.value = list.place
+            places.value = listed
+            palette.value = colors
+        }
+    }
+
+    private val typed = AtomicReference<Pair<String, Int>?>(null)
+
+    /** What the line being typed means; only the newest line is read. */
+    fun preview(line: String, cursor: Int) {
+        if (typed.getAndSet(line to cursor) != null) return
+        run({ core ->
+            val (text, at) = typed.getAndSet(null) ?: return@run null
+            core.preview(text, at.toUInt(), place.value, clock.now())
+        }) { if (it != null) preview.value = it }
+    }
+
+    fun add(line: String, createNew: Boolean?, done: (AddResult) -> Unit) {
+        val id = place.value
+        run({ core -> core.add(line, id, createNew, clock.now()) }) { result ->
+            done(result)
+            if (result is AddResult.Added) {
+                refresh()
+                soon()
+            }
+        }
+    }
+
+    fun setDone(id: Long, done: Boolean, confirmed: Boolean, result: (DoneResult) -> Unit = {}) {
+        run({ core -> core.setDone(id, done, confirmed, clock.now()) }) {
+            result(it)
+            if (it is DoneResult.Done) {
+                if (done) offer.value = "Completed"
+                refresh()
+                soon()
+            }
+        }
+    }
+
+    fun undo() {
+        run({ core -> core.undo(clock.now()) }) {
+            refresh()
+            soon()
+        }
+    }
+
+    /** One sync round now; what arrives shows, a question opens. */
+    fun sync() {
+        run({ core -> core.syncRound(clock.now()) to core.syncSetup() }) { (report, setup) ->
+            sync.value = setup
+            problem.value = report.problem
+            if (report.question != null && report.question != waiting.value) question.value = report.question
+            waiting.value = report.question
+            if (report.applied > 0u) refresh()
+        }
+    }
+
+    private val pendingSync = Runnable { sync() }
+
+    /** A sync about a second after the last edit (edits close together share one). */
+    fun soon() {
+        main.removeCallbacks(pendingSync)
+        main.postDelayed(pendingSync, 1_000)
+    }
+
+    fun answer(key: String) {
+        question.value = null
+        if (key == "later") return
+        run({ core -> core.syncAnswer(key, clock.now()) }) {
+            waiting.value = null
+            sync()
+            refresh()
+        }
+    }
+
+    fun useFolder(storage: uniffi.omagtd_ffi.FolderStorage, tree: android.net.Uri?) {
+        folder.target = storage
+        remember.folder(tree)
+    }
+
+    fun markSetUp() {
+        setUp.value = true
+        remember.setUp()
+        refresh()
+    }
+
+    /** Runs a sync call (setup, devices, passphrase…) and refreshes what it changed. */
+    fun <T> syncCall(work: (Omagtd) -> T, then: (T) -> Unit = {}) {
+        run({ core -> work(core) to core.syncSetup() }) { (result, setup) ->
+            sync.value = setup
+            then(result)
+            refresh()
+        }
+    }
+}

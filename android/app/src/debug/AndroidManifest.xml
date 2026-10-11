@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets instrumented tests obtain a folder grant through the real picker. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".GrantFolderActivity" android:exported="false" />
+    </application>
+</manifest>

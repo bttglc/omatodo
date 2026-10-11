@@ -30,13 +30,13 @@ const PALETTE_KEY: &str = "phone_palette";
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum OmagtdError {
-    Failed { message: String },
+    Failed { reason: String },
 }
 
 impl std::fmt::Display for OmagtdError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OmagtdError::Failed { message } => write!(f, "{message}"),
+            OmagtdError::Failed { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -45,7 +45,7 @@ impl std::error::Error for OmagtdError {}
 
 impl From<anyhow::Error> for OmagtdError {
     fn from(e: anyhow::Error) -> OmagtdError {
-        OmagtdError::Failed { message: format!("{e:#}") }
+        OmagtdError::Failed { reason: format!("{e:#}") }
     }
 }
 
@@ -290,7 +290,7 @@ impl Omagtd {
     pub fn view(&self, place: String, at: Moment) -> Outcome<ListScreen> {
         let inner = self.lock();
         let (world, ctx) = inner.now(at)?;
-        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { message: format!("no place {place}") })?;
+        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
         Ok(rows::screen(place, &world, &ctx, at.offset()))
     }
 
@@ -326,7 +326,7 @@ impl Omagtd {
     /// Adds the to-do a line describes, typed in `place` (see `capture::add_in`).
     pub fn add(&self, line: String, place: String, create_new: Option<bool>, at: Moment) -> Outcome<AddResult> {
         let mut inner = self.lock();
-        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { message: format!("no place {place}") })?;
+        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
         let snapshot = inner.store.snapshot()?;
         let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), DateOrder::default())?;
         Ok(match added {
@@ -343,7 +343,7 @@ impl Omagtd {
     pub fn set_done(&self, id: i64, done: bool, confirmed: bool, at: Moment) -> Outcome<DoneResult> {
         let mut inner = self.lock();
         let (world, ctx) = inner.now(at)?;
-        let task = world.task(id).cloned().ok_or_else(|| OmagtdError::Failed { message: "that to-do is gone".into() })?;
+        let task = world.task(id).cloned().ok_or_else(|| OmagtdError::Failed { reason: "that to-do is gone".into() })?;
         let status = if done { Status::Completed } else { Status::Open };
         let snapshot = inner.store.snapshot()?;
         match omagtd_core::actions::set_status(&inner.store, &world, &task, status, ctx.today, at.seconds(), confirmed)? {

@@ -11,14 +11,14 @@ use omagtd_core::sync::storage::{Entry, KeySafe as CoreKeySafe, Storage};
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum StorageError {
     NotFound,
-    Failed { message: String },
+    Failed { reason: String },
 }
 
 impl std::fmt::Display for StorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StorageError::NotFound => write!(f, "not found"),
-            StorageError::Failed { message } => write!(f, "{message}"),
+            StorageError::Failed { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -27,7 +27,7 @@ impl std::error::Error for StorageError {}
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for StorageError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> StorageError {
-        StorageError::Failed { message: e.reason }
+        StorageError::Failed { reason: e.reason }
     }
 }
 
@@ -69,7 +69,7 @@ fn text(path: &Path) -> String {
 fn io_error(e: StorageError) -> io::Error {
     match e {
         StorageError::NotFound => io::ErrorKind::NotFound.into(),
-        StorageError::Failed { message } => io::Error::other(message),
+        StorageError::Failed { reason } => io::Error::other(reason),
     }
 }
 

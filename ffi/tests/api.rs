@@ -13,7 +13,7 @@ struct Folder(MemStorage);
 fn failed(e: std::io::Error) -> StorageError {
     match e.kind() {
         std::io::ErrorKind::NotFound => StorageError::NotFound,
-        _ => StorageError::Failed { message: e.to_string() },
+        _ => StorageError::Failed { reason: e.to_string() },
     }
 }
 
