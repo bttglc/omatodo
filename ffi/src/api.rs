@@ -114,6 +114,8 @@ pub enum SyncSetup {
     On { name: String },
     /// This database was copied from another device: set sync up again first.
     Copied,
+    /// This phone lost its folder key (a reset or a damaged key): set sync up again (the list stays).
+    KeyLost,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -176,6 +178,8 @@ struct Inner {
     key_safe: Arc<dyn CoreKeySafe>,
     engine: Option<Engine>,
     copied: bool,
+    /// Sync was on, but this phone's folder key is gone: it must be set up again.
+    key_lost: bool,
     /// The pause the last round reported (what `sync_answer` answers).
     paused: Option<Pause>,
     undo: Vec<Snapshot>,
@@ -269,12 +273,17 @@ impl Omagtd {
             key_safe: Arc::new(ForeignKeySafe(key_safe)),
             engine: None,
             copied: false,
+            key_lost: false,
             paused: None,
             undo: Vec::new(),
         };
         inner.copied = inner.here().is_copied()?;
         if !inner.copied {
-            inner.engine = inner.here().open()?;
+            // A lost or damaged key never keeps the list from opening: sync asks to be set up again.
+            match inner.here().open() {
+                Ok(engine) => inner.engine = engine,
+                Err(_) => inner.key_lost = true,
+            }
         }
         Ok(Arc::new(Omagtd { inner: Mutex::new(inner) }))
     }
@@ -367,6 +376,7 @@ impl Omagtd {
         let inner = self.lock();
         match (&inner.engine, inner.copied) {
             (_, true) => SyncSetup::Copied,
+            (None, false) if inner.key_lost => SyncSetup::KeyLost,
             (Some(engine), false) => SyncSetup::On { name: engine.name.clone() },
             (None, false) => SyncSetup::Off,
         }
@@ -382,7 +392,7 @@ impl Omagtd {
     pub fn sync_start(&self, passphrase: String, name: String, at: Moment) -> Outcome<()> {
         let mut inner = self.lock();
         let engine = inner.here().start(Path::new(""), &passphrase, &name, at.ms)?;
-        (inner.engine, inner.copied) = (Some(engine), false);
+        (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
         Ok(())
     }
 
@@ -392,7 +402,7 @@ impl Omagtd {
         let joined = inner.here().join(Path::new(""), &passphrase, &name, at.ms)?;
         Ok(match joined {
             Joined::Ready(engine) => {
-                (inner.engine, inner.copied) = (Some(engine), false);
+                (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
                 inner.undo.clear();
                 JoinOutcome::Ready
             }
@@ -408,7 +418,7 @@ impl Omagtd {
             JoinAnswer::KeepMine => JoinChoice::KeepMine,
         };
         let engine = inner.here().resolve_join(Path::new(""), &passphrase, &name, choice, at.ms)?;
-        (inner.engine, inner.copied) = (Some(engine), false);
+        (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
         inner.undo.clear();
         Ok(())
     }

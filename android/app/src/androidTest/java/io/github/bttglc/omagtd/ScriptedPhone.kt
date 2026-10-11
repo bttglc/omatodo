@@ -13,6 +13,7 @@ import uniffi.omagtd_ffi.Omagtd
  * folder): the phone joins the folder at /sdcard/Sync/e2e, adds, syncs and checks, as a person
  * would, with the real folder grant and the real core.
  */
+@ScriptOnly
 @RunWith(AndroidJUnit4::class)
 class ScriptedPhone {
     private val args = InstrumentationRegistry.getArguments()

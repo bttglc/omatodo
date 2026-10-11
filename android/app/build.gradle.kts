@@ -15,6 +15,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Steps that only scripts run (tools/e2e/phone_sync.py, the monkey check).
+        testInstrumentationRunnerArguments["notAnnotation"] = "io.github.bttglc.omagtd.ScriptOnly"
     }
 
     buildFeatures {

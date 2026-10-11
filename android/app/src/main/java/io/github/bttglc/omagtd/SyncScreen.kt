@@ -212,6 +212,10 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                 Note("Sync is off: your to-dos stay on this phone.")
                 Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Sync with your computer") }
             }
+            SyncSetup.KeyLost -> {
+                Note("This phone lost its sync key (after a reset, or a damaged key). Set sync up again: your list stays.")
+                Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }
+            }
             SyncSetup.Copied -> {
                 Note("This list was copied from another phone. Set sync up again to use it here as a new device.")
                 Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }

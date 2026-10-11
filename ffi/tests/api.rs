@@ -221,3 +221,21 @@ fn a_big_list_is_quick() {
         assert!(took.as_millis() < 50, "opening a list of 1,000 took {took:?}");
     }
 }
+
+#[test]
+fn a_lost_key_still_opens_the_list() {
+    let folder = Arc::new(Folder(MemStorage::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db").to_string_lossy().into_owned();
+    let data = dir.path().to_string_lossy().into_owned();
+    {
+        let app = Omagtd::open(db.clone(), data.clone(), "phone".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
+        app.sync_start("pass".into(), "Pixel".into(), at(0)).unwrap();
+        app.add("Call mom".into(), "inbox".into(), None, at(1)).unwrap();
+    }
+    // The key store lost the key (a reset, a damaged file): the list must still open.
+    let app = Omagtd::open(db, data, "phone".into(), folder, Arc::new(Safe::default())).expect("opens without its key");
+    assert_eq!(titles(&app, "inbox"), ["Call mom"]);
+    assert_eq!(app.sync_setup(), SyncSetup::KeyLost);
+    assert_eq!(app.sync_round(at(2)).unwrap().problem, None, "no round runs without the key");
+}

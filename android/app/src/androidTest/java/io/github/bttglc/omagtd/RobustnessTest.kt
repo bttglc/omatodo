@@ -50,6 +50,7 @@ class RobustnessTest {
     }
 
     /** After `adb shell monkey` (tools: Task 10): nothing it did removed a to-do. */
+    @ScriptOnly
     @Test
     fun stillThereAfterMonkey() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("monkey") == "1")

@@ -18,6 +18,7 @@ object Folders {
 
     /** `/sdcard/<path>` (emptied unless `fresh` is false), granted to the app as its sync folder. */
     fun grant(path: String, fresh: Boolean = true): Uri {
+        shell("cmd statusbar collapse")
         if (fresh) shell("rm -rf /sdcard/$path")
         shell("mkdir -p /sdcard/$path")
         context.getSharedPreferences("tests", Context.MODE_PRIVATE).edit().remove("tree").commit()
