@@ -108,7 +108,8 @@ holds the changes from covered files that still wait for an item they refer to, 
 covering a file means carrying everything in it. A new device applies every
 checkpoint in the folder (applying one is the same as applying its changes, in any order), then reads
 each device's change files after the furthest checkpoint's `covers`. A device that finds files it
-never read already trimmed applies a checkpoint that covers them; only when none does, it asks.
+never read already trimmed applies a checkpoint that covers them; when none does, it waits, and asks
+only if that lasts (see Trimming).
 
 ## Device files
 
@@ -120,4 +121,6 @@ device without a gap.
 
 A device deletes one of its own change files once every device in the folder (minus removed ones)
 has read it, after writing a checkpoint that covers it. A device that finds another device's oldest
-remaining file newer than what it has read never merges silently: it asks.
+remaining file newer than what it has read applies a checkpoint that covers the missing files; when
+none does, it waits (the files or a checkpoint may still be on their way) and, if the gap lasts 10
+minutes, asks. It never merges silently.

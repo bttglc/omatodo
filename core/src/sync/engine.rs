@@ -20,6 +20,9 @@ use crate::store::{OutboxRow, Store};
 
 /// How often own change files are trimmed, and the device file is refreshed when nothing changed.
 const HOURLY_MS: i64 = 3_600_000;
+/// How long a gap in another device's files is waited on before asking: a sync tool can deliver a
+/// deletion before a creation, and a phone replaces a file by removing it first.
+pub const GAP_PATIENCE_MS: i64 = 600_000;
 
 /// Removals in one sync that pause it until the person agrees: more than this many…
 pub const BRAKE_ITEMS: usize = 50;
@@ -330,9 +333,25 @@ impl Engine {
                 }
                 seen = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
                 if !healed || first > seen + 1 {
-                    report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
+                    // Waited on quietly at first (the missing files or a checkpoint may still be on
+                    // their way); asked about only once the gap has lasted.
+                    let since_key = format!("gap_since:{other}");
+                    let since = match store.sync_state(&since_key)?.and_then(|s| s.parse::<i64>().ok()) {
+                        Some(since) => since,
+                        None => {
+                            store.set_sync_state(&since_key, &now_ms.to_string())?;
+                            now_ms
+                        }
+                    };
+                    if now_ms - since >= GAP_PATIENCE_MS {
+                        report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
+                    }
                     continue;
                 }
+            }
+            let since_key = format!("gap_since:{other}");
+            if store.sync_state(&since_key)?.is_some() {
+                store.conn().execute("DELETE FROM sync_state WHERE key = ?1", [&since_key])?;
             }
             let approved: u64 = store.sync_state(&format!("brake_ok:{other}"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
             let mut removals = 0;
@@ -819,6 +838,56 @@ mod tests {
         ex.sync_once(&x, T + 5000).unwrap();
         assert_eq!(titles(&x), ["Call dad"]);
         assert_eq!(titles(&l), ["Call dad"], "the waiting rename travels in the checkpoint");
+    }
+
+    /// C arrives after A's first file is gone, with no checkpoint covering it; the missing file's
+    /// bytes are kept for a late delivery.
+    fn gap_folder() -> (Folder, (Store, Engine), (Store, Engine), Vec<u8>) {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        add(&a, "One");
+        ea.sync_once(&a, T).unwrap();
+        add(&a, "Two");
+        ea.sync_once(&a, T + 1000).unwrap();
+        let first = fs::read(f.layout.change_file("A", 1)).unwrap();
+        fs::remove_file(f.layout.change_file("A", 1)).unwrap();
+        let c = device(&f, "C");
+        (f, (a, ea), c, first)
+    }
+
+    #[test]
+    fn a_short_gap_waits_quietly() {
+        let (_f, _a, (c, mut ec), _) = gap_folder();
+        assert_eq!(ec.sync_once(&c, T + 2000).unwrap().paused, None, "nothing asked yet");
+        assert!(titles(&c).is_empty(), "A's later files wait behind the gap");
+        assert_eq!(ec.sync_once(&c, T + 2000 + GAP_PATIENCE_MS - 60_000).unwrap().paused, None);
+    }
+
+    #[test]
+    fn a_lasting_gap_asks() {
+        let (_f, _a, (c, mut ec), _) = gap_folder();
+        ec.sync_once(&c, T + 2000).unwrap();
+        let report = ec.sync_once(&c, T + 2000 + GAP_PATIENCE_MS).unwrap();
+        assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::Gap { device: "A".into() })));
+    }
+
+    #[test]
+    fn a_gap_that_heals_starts_patience_over() {
+        let (f, (a, mut ea), (c, mut ec), first) = gap_folder();
+        ec.sync_once(&c, T + 2000).unwrap();
+        // The missing file arrives late (a sync tool delivering out of order): everything applies.
+        fs::write(f.layout.change_file("A", 1), first).unwrap();
+        assert_eq!(ec.sync_once(&c, T + 4000).unwrap().paused, None);
+        assert_eq!(titles(&c), ["One", "Two"], "the gap closed");
+        // A new gap much later is waited on afresh, not asked about at once.
+        add(&a, "Three");
+        ea.sync_once(&a, T + 3 * GAP_PATIENCE_MS).unwrap();
+        add(&a, "Four");
+        ea.sync_once(&a, T + 3 * GAP_PATIENCE_MS + 1000).unwrap();
+        for n in 1..=3 {
+            fs::remove_file(f.layout.change_file("A", n)).unwrap();
+        }
+        assert_eq!(ec.sync_once(&c, T + 3 * GAP_PATIENCE_MS + 2000).unwrap().paused, None);
     }
 
     #[test]

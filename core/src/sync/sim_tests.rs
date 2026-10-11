@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -16,6 +18,7 @@ use super::apply;
 use super::crypto::FolderKey;
 use super::engine::{Engine, Pause};
 use super::folder::{write_atomic, Layout};
+use super::storage::{Entry, FsStorage, Storage};
 use crate::domain::day::Day;
 use crate::domain::task::Status;
 use crate::domain::when::{placement, When};
@@ -41,7 +44,66 @@ impl Rng {
     }
 }
 
+/// A phone's folder: replacing a file removes it at once and writes the new one only at the
+/// device's next sync, the window a phone's document API leaves (the sync tool may copy in between).
+#[derive(Default)]
+struct PhoneStorage {
+    pending: Mutex<Vec<(PathBuf, Vec<u8>)>>,
+}
+
+impl PhoneStorage {
+    fn settle(&self) {
+        for (path, bytes) in self.pending.lock().unwrap().drain(..) {
+            FsStorage.write(&path, &bytes).unwrap();
+        }
+    }
+}
+
+impl Storage for PhoneStorage {
+    fn list(&self, dir: &Path) -> io::Result<Vec<Entry>> {
+        FsStorage.list(dir)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if self.pending.lock().unwrap().iter().any(|(p, _)| p == path) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        FsStorage.read(path)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut pending = self.pending.lock().unwrap();
+        if path.exists() || pending.iter().any(|(p, _)| p == path) {
+            FsStorage.remove(path)?;
+            pending.retain(|(p, _)| p != path);
+            pending.push((path.to_path_buf(), bytes.to_vec()));
+            return Ok(());
+        }
+        FsStorage.write(path, bytes)
+    }
+
+    fn make_dir(&self, dir: &Path) -> io::Result<()> {
+        FsStorage.make_dir(dir)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.pending.lock().unwrap().retain(|(p, _)| p != path);
+        FsStorage.remove(path)
+    }
+
+    fn remove_dir(&self, dir: &Path) -> io::Result<()> {
+        self.pending.lock().unwrap().retain(|(p, _)| !p.starts_with(dir));
+        FsStorage.remove_dir(dir)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        FsStorage.is_dir(path)
+    }
+}
+
 struct Device {
+    /// The first device is a phone (see `PhoneStorage`).
+    phone: Option<Arc<PhoneStorage>>,
     store: Store,
     engine: Engine,
     root: std::path::PathBuf,
@@ -188,6 +250,9 @@ fn sync(rng: &mut Rng, device: &mut Device, step: i64) {
     if rng.chance(8) {
         device.engine.fail_after = Some(1 + rng.below(2) as u8);
     }
+    if let Some(phone) = &device.phone {
+        phone.settle();
+    }
     let result = device.engine.sync_once(&device.store, now(device, step));
     device.engine.fail_after = None;
     log_written(device);
@@ -307,9 +372,14 @@ fn new_device(rng: &mut Rng, dir: &Path, secret: &str, i: usize, step_ms: i64) -
     let store = Store::in_memory().unwrap();
     store.set_sync_state("capture", "1").unwrap();
     let id = format!("D{i}");
-    let engine = Engine::new(Layout::new(&root), FolderKey::from_secret(secret).unwrap(), &id, "H1", &id);
+    let phone = (i == 0).then(|| Arc::new(PhoneStorage::default()));
+    let layout = match &phone {
+        Some(phone) => Layout::with_storage(&root, phone.clone() as Arc<dyn Storage>),
+        None => Layout::new(&root),
+    };
+    let engine = Engine::new(layout, FolderKey::from_secret(secret).unwrap(), &id, "H1", &id);
     let skew_ms = (rng.below(4 * 3600) as i64 - 2 * 3600) * 1000;
-    Device { store, engine, root, skew_ms, step_ms, undo: None }
+    Device { phone, store, engine, root, skew_ms, step_ms, undo: None }
 }
 
 /// `step_ms` of simulated time per step (minutes: trimming happens); `late`: one more device joins
@@ -345,6 +415,9 @@ fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
     for round in 0..12 {
         for device in devices.iter_mut() {
             device.engine.fail_after = None;
+            if let Some(phone) = &device.phone {
+                phone.settle();
+            }
             let report = device.engine.sync_once(&device.store, now(device, steps + round)).unwrap();
             log_written(device);
             if let Some(Pause::MassChange { device: from, .. }) = report.paused {
