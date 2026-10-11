@@ -657,7 +657,7 @@ fn finder_says_what_it_finds() {
     let mut app = project_world();
     keys(&mut app, "F");
     assert!(render(&app, 121, 34).contains("╭ Find "), "{}", render(&app, 121, 34));
-    assert!(key_bar(&app).contains("FIND  type to find to-dos, projects, areas, lists, tags"), "{}", key_bar(&app));
+    assert!(key_bar(&app).contains("FIND  type to find anything · ↑↓ choose · Enter go · Esc cancel"), "{}", key_bar(&app));
     keys(&mut app, "zzqx");
     assert!(render(&app, 121, 34).contains("(the Trash isn't searched)"));
 }
@@ -697,5 +697,25 @@ fn a_hint_that_fills_the_row_never_panics() {
     keys(&mut app, "tiles");
     for width in [24, 30, 40, 50] {
         render(&app, width, 12);
+    }
+}
+
+#[test]
+fn key_hints_drop_whole_parts_when_narrow() {
+    let bar = |app: &App, width: u16| screen_text(&render_buffer(app, width, 20)).last().cloned().unwrap_or_default().trim_end().to_string();
+    let mut app = project_world();
+    keys(&mut app, "1F");
+    assert!(bar(&app, 80).ends_with("Esc cancel"), "fits at 80: {}", bar(&app, 80));
+    let full = "type to find anything · ↑↓ choose · Enter go · Esc cancel";
+    let whole: Vec<String> = (1..=4).map(|n| full.split(" · ").take(n).collect::<Vec<_>>().join(" · ")).collect();
+    for width in [30, 40, 50, 60] {
+        let shown = bar(&app, width);
+        assert!(whole.iter().any(|w| shown.ends_with(w.as_str())), "{width} columns: whole parts only, got {shown:?}");
+    }
+    esc_key(&mut app);
+    keys(&mut app, "nNew");
+    for width in [30, 40, 50] {
+        let shown = bar(&app, width);
+        assert!(shown.ends_with("Enter save") || shown.ends_with("Esc cancel"), "{width} columns: {shown:?}");
     }
 }

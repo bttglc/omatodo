@@ -332,7 +332,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::Links(..) => ("LINKS", "type to filter · ↑↓ choose · Enter open · Esc cancel"),
                 Mode::Move(..) => ("MOVE", "type to filter · ↑↓ choose · Enter move · Esc cancel"),
                 Mode::TagPick(..) => ("TAG", "type to filter · ↑↓ choose · Enter filter · Esc cancel"),
-                Mode::Search(..) => ("FIND", "type to find to-dos, projects, areas, lists, tags · ↑↓ choose · Enter go · Esc cancel"),
+                Mode::Search(..) => ("FIND", "type to find anything · ↑↓ choose · Enter go · Esc cancel"),
                 Mode::Checklist(..) => ("CHECKLIST", "n add · x check · i edit · d delete · J/K move · Esc close"),
                 _ => ("", if app.config().key_hints { normal_keys(app) } else { "" }),
             };
@@ -350,7 +350,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                     "omagtd was updated · quit (q) and reopen to use it",
                     Style::new().fg(theme.yellow).add_modifier(Modifier::BOLD),
                 )),
-                None => spans.push(dim(hint.to_string())),
+                None => {
+                    let room = width.saturating_sub(1 + if name.is_empty() { 0 } else { text::width(name) + 2 });
+                    spans.push(dim(text::fit_parts(hint, room)));
+                }
             }
         }
     }

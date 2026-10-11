@@ -29,6 +29,20 @@ pub fn fit(text: &str, max: usize) -> String {
     out
 }
 
+/// `a · b · c` in `max` columns: whole parts from the start, so a narrow window loses the last
+/// hints rather than half a word (one part too long is cut as usual).
+pub fn fit_parts(text: &str, max: usize) -> String {
+    let mut shown = String::new();
+    for part in text.split(" · ") {
+        let next = if shown.is_empty() { part.to_string() } else { format!("{shown} · {part}") };
+        if next.width() > max {
+            break;
+        }
+        shown = next;
+    }
+    if shown.is_empty() { fit(text, max) } else { shown }
+}
+
 /// Keeps the last `max` columns of `text` (for input fields whose cursor is at the end).
 pub fn tail(text: &str, max: usize) -> &str {
     let mut used = 0;
