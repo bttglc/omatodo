@@ -218,6 +218,8 @@ pub struct App {
     last_sync_ms: i64,
     /// What the last sync round said (for Settings › Sync).
     sync_report: Option<crate::sync::engine::Report>,
+    /// Why the last sync round failed (cleared by the next one that works).
+    sync_error: Option<String>,
     /// Where the sync key lives and this device's fingerprint (set by `main`).
     sync_context: Option<(std::path::PathBuf, String)>,
     /// A folder to start watching (sync was just turned on).
@@ -282,6 +284,7 @@ impl App {
             sync_due: false,
             last_sync_ms: 0,
             sync_report: None,
+            sync_error: None,
             sync_context: None,
             watch_request: None,
             sync_flow: None,
@@ -801,9 +804,15 @@ impl App {
                     self.redo.clear();
                 }
                 let asked = self.ask_about(paused.as_ref());
-                applied || asked
+                let recovered = self.sync_error.take().is_some();
+                applied || asked || recovered
             }
-            Err(_) => false,
+            Err(error) => {
+                let error = error.to_string();
+                let new = self.sync_error.as_ref() != Some(&error);
+                self.sync_error = Some(error);
+                new
+            }
         }
     }
 

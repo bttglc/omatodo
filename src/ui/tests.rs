@@ -899,3 +899,41 @@ fn brake_question_says_how_many() {
     app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(4));
     assert!(!app.world().tasks.iter().any(|t| t.title.starts_with("Item")), "applied once agreed");
 }
+
+#[test]
+fn a_failing_sync_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, _phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    let devices = folder.path().join("omagtd-sync/devices");
+    std::fs::set_permissions(&devices, std::fs::Permissions::from_mode(0o000)).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));
+    std::fs::set_permissions(&devices, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let problem = app.sync_problem().unwrap_or_default();
+    assert!(problem.contains("Sync failed"), "the window says so: {problem:?}");
+}
+
+#[test]
+fn a_dismissed_question_stays_visible() {
+    use crate::sync::setup::Here;
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    let mut phone_engine = Here::new(&phone, phone_data.path(), "phone").open().unwrap().unwrap();
+    let ids: Vec<i64> = (0..60).map(|n| phone.insert(crate::store::NewTask { title: format!("Item {n}"), now: 2, ..Default::default() }).unwrap()).collect();
+    phone_engine.sync_once(&phone, now().timestamp_millis()).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));
+    for id in ids {
+        phone.set_trashed(id, true, 3).unwrap();
+    }
+    phone.empty_trash().unwrap();
+    phone_engine.sync_once(&phone, now().timestamp_millis() + 2000).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(3));
+    typed(&mut app, "n");
+    assert!(app.sync_problem().unwrap_or_default().contains("paused"), "{:?}", app.sync_problem());
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, "\nr");
+    assert!(render(&app, 121, 34).contains("would remove 60"), "r brings the question back");
+}

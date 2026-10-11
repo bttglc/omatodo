@@ -147,11 +147,18 @@ impl App {
 
     /// What sync is doing, in a line (`None`: all is well, or sync is off).
     pub fn sync_problem(&self) -> Option<String> {
-        let report = self.sync_report()?;
+        self.sync.as_ref()?;
         let name = |id: &str| self.device_name(id);
         let mut problems: Vec<String> = Vec::new();
+        if let Some(error) = &self.sync_error {
+            problems.push(format!("Sync failed: {error}"));
+        }
+        let Some(report) = &self.sync_report else { return (!problems.is_empty()).then(|| problems.join(" · ")) };
         match &report.paused {
-            None | Some(Pause::Returning(_)) | Some(Pause::MassChange { .. }) | Some(Pause::CopiedDatabase) => {}
+            None => {}
+            Some(Pause::Returning(_) | Pause::MassChange { .. } | Pause::CopiedDatabase) => {
+                problems.push("Sync paused: press r to answer its question".to_string())
+            }
             Some(Pause::FolderMissing) => problems.push("Folder not found: changes wait here".to_string()),
             Some(Pause::NewerFormat { device }) => problems.push(format!("{} runs a newer omagtd: update omagtd here", name(device))),
         }
@@ -206,6 +213,14 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q' | ',') => {}
             KeyCode::Char('j') | KeyCode::Down => self.mode = Mode::Sync((cursor + 1).min(last)),
             KeyCode::Char('k') | KeyCode::Up => self.mode = Mode::Sync(cursor.saturating_sub(1)),
+            KeyCode::Char('r') => {
+                // The question put off with "later", asked again.
+                let paused = self.sync_report.as_ref().and_then(|r| r.paused.clone());
+                self.asked = None;
+                if !self.ask_about(paused.as_ref()) {
+                    self.mode = Mode::Sync(cursor);
+                }
+            }
             KeyCode::Char('d') => match &rows[cursor] {
                 SyncRow::Device { id, name, .. } => self.mode = Mode::SyncQuestion(SyncQuestion::RemoveDevice { id: id.clone(), name: name.clone() }),
                 SyncRow::ThisDevice | SyncRow::Stop => self.mode = Mode::SyncQuestion(SyncQuestion::Leave),
