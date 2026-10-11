@@ -15,7 +15,7 @@ use crate::domain::day::Day;
 use crate::domain::parse::{format_date, parse_when};
 use crate::domain::title::{self, Places};
 use crate::domain::repeat;
-use crate::domain::rules::{is_live, is_today, list_tasks, log_cutoff, open_count, Ctx};
+use crate::domain::rules::{is_live, is_today, list_tasks, open_count, Ctx};
 use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::{sidebar_entries, Place, SidebarEntry};
 use crate::domain::task::{Kind, ListId, Start, Status, Task};
@@ -29,7 +29,7 @@ use picker::{PickItem, PickOutcome, PickValue, Picker};
 pub use crate::view::{Row, View};
 
 /// Setting key holding the unix time of the last "Log Completed".
-const MANUAL_LOG_KEY: &str = "manual_log_time";
+use crate::view::MANUAL_LOG_KEY;
 /// Gap between manual positions of newly appended items.
 const INDEX_STEP: i64 = 10;
 /// How many places Backspace remembers.
@@ -671,14 +671,7 @@ impl App {
                 let target = if action == Action::Complete { Status::Completed } else { Status::Canceled };
                 let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
                 for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
-                    if task.kind == Kind::Project && next != Status::Open {
-                        self.store.set_status_with_children(task.id, next, ts)?;
-                    } else {
-                        self.store.set_status(task.id, next, ts)?;
-                        if next != Status::Open && task.repeat_template.is_some() {
-                            self.store.on_completed(task.id, self.ctx.today, ts)?;
-                        }
-                    }
+                    crate::actions::set_status(&self.store, &self.world, task, next, self.ctx.today, ts, true)?;
                 }
             }
             Action::When(when) => {
@@ -875,15 +868,13 @@ impl App {
         }
         self.reload_world()?;
 
-        let manual: Option<i64> = self.store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
         let midnight = today
             .and_hms_opt(0, 0, 0)
             .and_then(|m| m.and_local_timezone(Local).earliest())
             .map_or(now.timestamp(), |m| m.timestamp());
-        let cutoff = log_cutoff(self.config.logbook, now.timestamp(), midnight, manual).max(manual.unwrap_or(i64::MIN));
         self.seen_version = self.store.data_version()?;
         self.seen_minute = now.timestamp().div_euclid(60);
-        self.ctx = Ctx { today, now: now.timestamp(), log_cutoff: cutoff };
+        self.ctx = crate::view::ctx_at(&self.store, today, now.timestamp(), midnight, self.config.logbook)?;
         self.offset = *now.offset();
         self.sidebar = sidebar_entries(&self.world, &self.ctx);
 
@@ -1663,24 +1654,9 @@ impl App {
 
     /// Projects with open to-dos ask before closing them all; everything else changes directly.
     fn change_status(&mut self, task: &Task, status: Status, ts: i64) -> Result<()> {
-        if task.kind == Kind::Project && status != Status::Open {
-            let open = self.world.children(task.id).iter().filter(|t| t.status == Status::Open && !t.trashed).count();
-            if open > 0 {
-                let verb = if status == Status::Completed { "Complete" } else { "Cancel" };
-                self.mode = Mode::Confirm(ConfirmKind::CloseProject { id: task.id, status });
-                self.status = Some(format!(
-                    "{verb} \"{}\" and its {open} open to-do{}? (y/n)",
-                    task.title,
-                    if open == 1 { "" } else { "s" }
-                ));
-                return Ok(());
-            }
-            self.store.set_status_with_children(task.id, status, ts)?;
-            return Ok(());
-        }
-        self.store.set_status(task.id, status, ts)?;
-        if status != Status::Open && task.repeat_template.is_some() {
-            self.store.on_completed(task.id, self.ctx.today, ts)?;
+        if let Some(question) = crate::actions::set_status(&self.store, &self.world, task, status, self.ctx.today, ts, false)? {
+            self.mode = Mode::Confirm(ConfirmKind::CloseProject { id: task.id, status });
+            self.status = Some(format!("{question} (y/n)"));
         }
         Ok(())
     }
@@ -1838,9 +1814,7 @@ impl App {
     }
 
     fn reload_world(&mut self) -> Result<()> {
-        self.world = World::new(self.store.all_tasks()?, self.store.all_areas()?)
-            .with_tags(self.store.all_tags()?, self.store.task_tag_links()?)
-            .with_checklists(self.store.all_checklist_items()?);
+        self.world = crate::view::load_world(&self.store)?;
         Ok(())
     }
 

@@ -2,7 +2,10 @@
 
 use chrono::FixedOffset;
 
-use crate::domain::rules::{list_tasks, parent_active, Ctx};
+use anyhow::Result;
+
+use crate::domain::rules::{list_tasks, log_cutoff, parent_active, Ctx, LogbookMode};
+use crate::store::Store;
 use crate::domain::sections::{
     area_sections, grouped_sections, logbook_sections, project_sections, upcoming_sections, Section,
     SectionKey,
@@ -22,6 +25,24 @@ pub enum Row {
     Empty(String),
     /// A dim line that is not a to-do, such as a holiday in a month section.
     Info(String),
+}
+
+/// Where "log completed now" is remembered (the Logbook's cutoff when it is set by hand).
+pub const MANUAL_LOG_KEY: &str = "manual_log_time";
+
+/// Everything in the database, as the lists are computed from it.
+pub fn load_world(store: &Store) -> Result<World> {
+    Ok(World::new(store.all_tasks()?, store.all_areas()?)
+        .with_tags(store.all_tags()?, store.task_tag_links()?)
+        .with_checklists(store.all_checklist_items()?))
+}
+
+/// The moment the lists are computed for: `midnight` is today's start in local time, which decides
+/// what the Logbook already holds (by the person's `logbook` setting, or by hand).
+pub fn ctx_at(store: &Store, today: Day, now: i64, midnight: i64, logbook: LogbookMode) -> Result<Ctx> {
+    let manual: Option<i64> = store.get_setting(MANUAL_LOG_KEY)?.and_then(|v| v.parse().ok());
+    let cutoff = log_cutoff(logbook, now, midnight, manual).max(manual.unwrap_or(i64::MIN));
+    Ok(Ctx { today, now, log_cutoff: cutoff })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

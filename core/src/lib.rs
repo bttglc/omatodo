@@ -1,6 +1,7 @@
 //! omagtd's core: what each list shows and in what order, the to-do line's meaning, the database,
 //! and sync. No terminal and no phone code: the terminal app and the phone app both build on it.
 
+pub mod actions;
 pub mod backup;
 pub mod capture;
 pub mod clock;
