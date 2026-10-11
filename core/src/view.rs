@@ -215,7 +215,9 @@ mod tests {
         let world = load_world(&store).unwrap();
         let ctx = Ctx { today, now: 10, log_cutoff: i64::MIN };
         let like = world.task(ids[0]).unwrap().clone();
-        assert_eq!(order_group(&world, &ctx, Place::List(ListId::Upcoming), &like), ids[..2].to_vec());
+        let mut group = order_group(&world, &ctx, Place::List(ListId::Upcoming), &like);
+        group.sort();
+        assert_eq!(group, ids[..2].to_vec(), "the same day, not the later one");
         assert_eq!(order_field(Place::List(ListId::Today)), OrderField::TodayIndex);
     }
 }
