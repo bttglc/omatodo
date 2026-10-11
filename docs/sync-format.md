@@ -101,7 +101,9 @@ JSON: the whole list as one device has it.
 ```
 
 `covers` says which change files of each device the checkpoint already includes. Tag links appear
-whether on or off (an "off" link with its stamp carries a removal). A new device applies every
+whether on or off (an "off" link with its stamp carries a removal). `pending` (left out when empty)
+holds the changes from covered files that still wait for an item they refer to, as change lines:
+covering a file means carrying everything in it. A new device applies every
 checkpoint in the folder (applying one is the same as applying its changes, in any order), then reads
 each device's change files after the furthest checkpoint's `covers`. A device that finds files it
 never read already trimmed applies a checkpoint that covers them; only when none does, it asks.

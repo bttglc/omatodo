@@ -107,12 +107,14 @@ pub(crate) fn fields_now(conn: &Connection, table: &str, id: i64) -> Result<serd
 }
 
 /// Applies a checkpoint: each item as a create at its oldest stamp, then each field at its own
-/// stamp, so it merges field by field with what is here; then its deletions.
+/// stamp, so it merges field by field with what is here; then its deletions and the changes it
+/// carries that still wait.
 pub fn apply_checkpoint(store: &Store, checkpoint: &super::format::Checkpoint, hlc: &mut Hlc) -> Result<Applied> {
     let mut changes: Vec<Change> = checkpoint.items.iter().flat_map(|(uid, item)| item_changes(uid, item)).collect();
     for (uid, stamp) in &checkpoint.tombstones {
         changes.push(Change { stamp: stamp.clone(), uid: uid.clone(), kind: Kind::Task, op: Op::Delete, fields: Default::default(), base_notes: None });
     }
+    changes.extend(checkpoint.pending.iter().cloned());
     apply(store, &changes, hlc)
 }
 
@@ -757,6 +759,7 @@ mod tests {
             covers: Default::default(),
             items: items(s).unwrap(),
             tombstones: Default::default(),
+            pending: Vec::new(),
         };
         let (late, mut c3) = store();
         apply_checkpoint(&late, &checkpoint(&old), &mut c3).unwrap();

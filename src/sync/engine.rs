@@ -417,6 +417,11 @@ impl Engine {
             .filter_map(|row| row.ok())
             .filter_map(|(uid, stamp)| Some((uid, stamp.parse().ok()?)))
             .collect();
+        let pending: Vec<Change> = conn
+            .prepare("SELECT line FROM pending ORDER BY seq")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .filter_map(|line| serde_json::from_str(&line.ok()?).ok())
+            .collect();
         let mut covers = seen_map(conn)?;
         covers.insert(self.device.clone(), written(store)?);
         let checkpoint = Checkpoint {
@@ -426,6 +431,7 @@ impl Engine {
             covers,
             items: apply::items(store)?,
             tombstones,
+            pending,
         };
         write_atomic(&self.layout.checkpoint(&self.device), &self.key.encrypt(&checkpoint.to_bytes())?)?;
         Ok(())
@@ -786,6 +792,33 @@ mod tests {
         let report = ec.sync_once(&c, T + 6000).unwrap();
         assert_eq!(report.paused, None, "no question: the checkpoints cover everything trimmed");
         assert_eq!(titles(&c), ["From B", "One", "Two"]);
+    }
+
+    #[test]
+    fn a_checkpoint_carries_changes_still_waiting() {
+        // X gets Y's rename of a to-do before Z's create of it (the rename waits), then writes a
+        // checkpoint covering Y's file. A device starting from it must still get the rename.
+        let f = folder();
+        let (z, mut ez) = device(&f, "Z");
+        let (y, mut ey) = device(&f, "Y");
+        let (x, mut ex) = device(&f, "X");
+        add(&z, "Call mom");
+        ez.sync_once(&z, T).unwrap();
+        ey.sync_once(&y, T + 1000).unwrap();
+        let id = y.all_tasks().unwrap()[0].id;
+        y.update_title(id, "Call dad", 200).unwrap();
+        ey.sync_once(&y, T + 2000).unwrap();
+        let hidden = f.layout.root.join("hidden-z");
+        fs::rename(f.layout.device_dir("Z"), &hidden).unwrap();
+        ex.sync_once(&x, T + 3000).unwrap();
+        fs::rename(&hidden, f.layout.device_dir("Z")).unwrap();
+        ex.write_checkpoint(&x).unwrap();
+        let (l, mut el) = device(&f, "L");
+        assert!(el.start_from_checkpoint(&l).unwrap());
+        el.sync_once(&l, T + 4000).unwrap();
+        ex.sync_once(&x, T + 5000).unwrap();
+        assert_eq!(titles(&x), ["Call dad"]);
+        assert_eq!(titles(&l), ["Call dad"], "the waiting rename travels in the checkpoint");
     }
 
     #[test]

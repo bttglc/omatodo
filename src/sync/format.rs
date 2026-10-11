@@ -57,7 +57,8 @@ pub struct ChangeFile {
 }
 
 /// A whole list as one device has it: every item's fields with their stamps, the deletions still
-/// needed, and how far it covers each device's change files.
+/// needed, the changes still waiting for an item they refer to, and how far it covers each
+/// device's change files.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub version: u32,
@@ -66,6 +67,10 @@ pub struct Checkpoint {
     pub covers: BTreeMap<String, u64>,
     pub items: BTreeMap<String, Item>,
     pub tombstones: BTreeMap<String, Stamp>,
+    /// Changes read from the covered files that still wait for an item they refer to: covering a
+    /// file means carrying everything in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,6 +244,7 @@ mod tests {
             covers: BTreeMap::from([("Phone".to_string(), 7)]),
             items: BTreeMap::from([("Abc".to_string(), item)]),
             tombstones: BTreeMap::from([("Gone".to_string(), stamp(9))]),
+            pending: Vec::new(),
         };
         assert_eq!(Checkpoint::from_bytes(&checkpoint.to_bytes()), Ok(checkpoint));
         let device = DeviceFile { version: VERSION, name: "laptop".into(), active_ms: 42, seen: BTreeMap::from([("Phone".to_string(), 7)]) };
