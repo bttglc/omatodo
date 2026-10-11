@@ -76,13 +76,38 @@ QML until the next login, so a changed widget shows only after logging in again.
 `journalctl --user -t omarchy-shell`. The Omarchy menu reads
 `~/.config/omarchy/extensions/omarchy-menu.jsonc`, where only whole-line `//` comments are allowed.
 
+## The phone app (Android)
+
+The tools, once (`tools/android/env.sh` sets them up for each command; your shell profile is not
+touched): a JDK 21 (Homebrew `openjdk@21`), Android's command-line tools (Homebrew
+`android-commandlinetools`), Gradle, rustup with Rust 1.99 and the `aarch64-linux-android` target,
+and `cargo install cargo-ndk`. Accept the Android SDK licenses yourself, then install the SDK pieces:
+
+```bash
+JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home sdkmanager --sdk_root="$HOME/Library/Android/sdk" --licenses
+tools/android/setup.sh
+```
+
+- **Build:** `cd android && ./gradlew assembleDebug`. Gradle first builds the core for arm64 with
+  `tools/android/build-rust.sh` (into `target/android`) and writes its Kotlin bindings.
+- **Emulator:** `tools/android/emulator.sh` (add `--window` to see it) starts Android 16 without
+  Google services, as on GrapheneOS.
+- **Tests:** `cargo test -p omagtd-ffi` checks the phone's API without a phone; `cd android &&
+  ./gradlew connectedDebugAndroidTest` runs the app's tests on the emulator (the folder tests drive
+  the system folder picker).
+- **Phone and computer together:** `tools/e2e/phone_sync.py` plays the sync tool between the
+  terminal omagtd on this Mac and the phone in the emulator (late, out of order, the phone stopped
+  during a round) and checks both end with the same list.
+- **Robustness:** `adb shell monkey -p io.github.bttglc.omagtd --throttle 50 -v 5000`, then
+  `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omagtd.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner`.
+
 ## Keeping documents current
 
 Documentation is part of the change, in the same commit or branch:
 
 | Document | Update when |
 |---|---|
-| `README.md` | anything a user sees: keys, commands, settings, install |
+| `README.md` | anything a user sees: keys, commands, settings, install, the phone app |
 | `docs/cheatsheet.md` | any key or typed syntax changes |
 | `docs/architecture.md` | a module, process, boundary or invariant changes |
 | `docs/list-rules.md` | which list shows what, or the order, changes |

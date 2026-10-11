@@ -20,7 +20,9 @@ omagtd-sync/
 ```
 
 A file is written under a temporary name (`.tmp-…`) and renamed when complete; readers ignore names
-they don't know. Only the device a folder belongs to writes in it (a remover also deletes the removed
+they don't know. A phone can't replace a file in one step: it removes the old one first, so a
+rewritten file (`device.age`, `checkpoint.age`, `theme.age`) can be missing for a moment, never
+partial; readers take that as not there yet. Only the device a folder belongs to writes in it (a remover also deletes the removed
 device's folder).
 
 ## Encryption

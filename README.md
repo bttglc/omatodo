@@ -208,6 +208,28 @@ written once a day to `backups/` next to it (the newest seven are kept); to rest
 copy one over `omagtd.db`.
 `OMAGTD_NOW=2026-10-12T09:00 omagtd` pretends it's another time, handy for watching Upcoming roll into Today.
 
+## On your phone
+
+omagtd for Android shows the same lists and syncs with your computers through the same folder. It is
+made for GrapheneOS and runs on any Android 10 or newer, without Google services.
+
+- **Lists:** tap the list's name for Places (every list, area and project, with counts). The capture
+  bar at the bottom reads a line as the computer does: the line under it says what it will do, and a
+  new project, area or tag is asked about first. Tap a circle to complete a to-do; Undo is right
+  there.
+- **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
+  access, so it can't reach the network at all.
+- **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,
+  from F-Droid, does this). In omagtd choose *Sync with your computer*, pick that folder (omagtd
+  reaches only that folder), type the passphrase and name the phone. Places › Sync lists your
+  devices, changes the passphrase or stops syncing.
+- **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open and
+  every 15 minutes in the background; the sync app moves the files on its own schedule.
+- **Colors:** the theme your computer shows (computers put their colors in the folder); until the
+  first sync, the phone's own light or dark look.
+- **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android
+  backups (a copy on another phone is set up again).
+
 ## Development
 
 ```bash
