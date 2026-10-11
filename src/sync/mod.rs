@@ -12,5 +12,6 @@ pub mod folder;
 pub mod format;
 pub mod ids;
 pub mod merge3;
+pub mod setup;
 #[cfg(test)]
 mod sim_tests;

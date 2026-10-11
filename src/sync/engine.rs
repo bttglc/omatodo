@@ -176,6 +176,33 @@ impl Engine {
         Ok(())
     }
 
+    /// Queues changes this device already stamped (its whole list, when it starts or merges) as the
+    /// next batch; the next run writes it.
+    pub fn enqueue(&self, store: &Store, changes: Vec<Change>) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
+        let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
+        let tx = store.conn().unchecked_transaction()?;
+        tx.execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
+        tx.execute(
+            "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [(number + 1).to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Applies everything in the folder to `store` and writes nothing (to see what joining brings).
+    pub fn preview(&self, store: &Store) -> Result<()> {
+        let mut hlc = Hlc::new(&self.device, None);
+        for checkpoint in self.checkpoints()? {
+            self.take_checkpoint(store, &checkpoint, &mut hlc)?;
+        }
+        self.read_others(store, &mut hlc, 0, &mut Report::default())
+    }
+
     /// The person agreed to a mass change from `device`: the next sync applies it.
     pub fn approve_mass_change(&self, store: &Store, device: &str) -> Result<()> {
         let last = self.layout.change_numbers(device)?.last().copied().unwrap_or(0);

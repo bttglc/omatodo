@@ -109,22 +109,27 @@ pub(crate) fn fields_now(conn: &Connection, table: &str, id: i64) -> Result<serd
 /// Applies a checkpoint: each item as a create at its oldest stamp, then each field at its own
 /// stamp, so it merges field by field with what is here; then its deletions.
 pub fn apply_checkpoint(store: &Store, checkpoint: &super::format::Checkpoint, hlc: &mut Hlc) -> Result<Applied> {
-    let mut changes = Vec::new();
-    for (uid, item) in &checkpoint.items {
-        let oldest = item.fields.values().map(|(_, s)| s).min().cloned().unwrap_or_else(zero);
-        if item.kind != Kind::Link {
-            let fields = item.fields.iter().map(|(f, (v, _))| (f.clone(), v.clone())).collect();
-            changes.push(Change { stamp: oldest, uid: uid.clone(), kind: item.kind, op: Op::Create, fields, base_notes: None });
-        }
-        for (field, (value, stamp)) in &item.fields {
-            let fields = serde_json::Map::from_iter([(field.clone(), value.clone())]);
-            changes.push(Change { stamp: stamp.clone(), uid: uid.clone(), kind: item.kind, op: Op::Update, fields, base_notes: None });
-        }
-    }
+    let mut changes: Vec<Change> = checkpoint.items.iter().flat_map(|(uid, item)| item_changes(uid, item)).collect();
     for (uid, stamp) in &checkpoint.tombstones {
         changes.push(Change { stamp: stamp.clone(), uid: uid.clone(), kind: Kind::Task, op: Op::Delete, fields: Default::default(), base_notes: None });
     }
     apply(store, &changes, hlc)
+}
+
+/// An item with per-field stamps as changes: a create at its oldest stamp, then each field at its
+/// own stamp (so it merges field by field with whatever is there).
+pub fn item_changes(uid: &str, item: &Item) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let oldest = item.fields.values().map(|(_, s)| s).min().cloned().unwrap_or_else(zero);
+    if item.kind != Kind::Link {
+        let fields = item.fields.iter().map(|(f, (v, _))| (f.clone(), v.clone())).collect();
+        changes.push(Change { stamp: oldest, uid: uid.to_string(), kind: item.kind, op: Op::Create, fields, base_notes: None });
+    }
+    for (field, (value, stamp)) in &item.fields {
+        let fields = serde_json::Map::from_iter([(field.clone(), value.clone())]);
+        changes.push(Change { stamp: stamp.clone(), uid: uid.to_string(), kind: item.kind, op: Op::Update, fields, base_notes: None });
+    }
+    changes
 }
 
 /// Whether a change was applied (or dropped for good), or waits for an item it refers to.

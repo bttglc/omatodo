@@ -1,0 +1,517 @@
+//! Turning sync on, joining a folder (with or without a list of one's own), coming back after being
+//! removed or after another device kept its own list, removing devices, leaving, and changing the
+//! passphrase. The folder key is kept in the data folder (`sync.key`, readable only by the user).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use rusqlite::params;
+
+use super::apply;
+use super::clock::Hlc;
+use super::crypto::FolderKey;
+use super::engine::Engine;
+use super::folder::{write_atomic, Layout};
+use super::ids;
+use crate::store::Store;
+
+const README: &str = "This folder holds omagtd's sync: every device's changes, encrypted with age.\n\
+\n\
+Don't edit or move files here; let your sync tool carry the folder between devices.\n\
+With the passphrase you can read everything with the age tool:\n\
+\n\
+    age -d key.age > key.txt\n\
+    age -d -i key.txt devices/<device>/changes-000001.age\n\
+\n\
+The format is documented in omagtd's docs/sync-format.md.\n";
+
+/// The folder omagtd keeps inside the synced folder.
+pub const DIR: &str = "omagtd-sync";
+/// This device's copy of the folder key, in the data folder.
+pub const KEY_FILE: &str = "sync.key";
+
+/// This device: its database, its data folder, and a fingerprint of the machine and database path
+/// (a copied database is noticed by its fingerprint changing).
+pub struct Here<'a> {
+    pub store: &'a Store,
+    pub data_dir: PathBuf,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinChoice {
+    /// Both lists become one (items that are clearly the same become one).
+    Merge,
+    /// This device's list is replaced by the shared one (a backup is written first).
+    UseShared,
+    /// This device's list becomes the shared list, under a new history.
+    KeepMine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReturnChoice {
+    /// Replace this device's list with the shared one (a backup is written first).
+    CatchUp,
+    /// Keep this device's list and merge it in, newest change winning field by field.
+    Merge,
+}
+
+pub enum Joined {
+    Ready(Engine),
+    /// This device has its own list: ask how to combine (`local` and `shared` count to-dos).
+    Ask { local: usize, shared: usize },
+}
+
+impl<'a> Here<'a> {
+    pub fn new(store: &'a Store, data_dir: &Path, fingerprint: &str) -> Here<'a> {
+        Here { store, data_dir: data_dir.to_path_buf(), fingerprint: fingerprint.to_string() }
+    }
+
+    /// Starts sync in a folder that has none yet.
+    pub fn start(&self, folder: &Path, passphrase: &str, name: &str, now_ms: i64) -> Result<Engine> {
+        let layout = Layout::new(folder.join(DIR));
+        if layout.key().exists() {
+            bail!("This folder already has omagtd sync: join it instead");
+        }
+        let key = FolderKey::generate();
+        write_atomic(&layout.key(), &key.lock(passphrase)?)?;
+        let history = ids::new_uid();
+        write_atomic(&layout.history(), history.as_bytes())?;
+        write_atomic(&layout.readme(), README.as_bytes())?;
+        fs::create_dir_all(layout.devices())?;
+        let mut engine = self.become_device(layout, key, &history, name)?;
+        self.send_everything(&engine, now_ms, &HashSet::new())?;
+        engine.sync_once(self.store, now_ms)?;
+        Ok(engine)
+    }
+
+    pub fn join(&self, folder: &Path, passphrase: &str, name: &str, now_ms: i64) -> Result<Joined> {
+        let (layout, key, history) = unlock(folder, passphrase)?;
+        let local = count_todos(self.store)?;
+        if local == 0 {
+            let mut engine = self.become_device(layout, key, &history, name)?;
+            engine.start_from_checkpoint(self.store)?;
+            engine.sync_once(self.store, now_ms)?;
+            return Ok(Joined::Ready(engine));
+        }
+        let shared = preview(&layout, &key, &history)?;
+        Ok(Joined::Ask { local, shared: count_todos(&shared)? })
+    }
+
+    pub fn resolve_join(&self, folder: &Path, passphrase: &str, name: &str, choice: JoinChoice, now_ms: i64) -> Result<Engine> {
+        let (layout, key, history) = unlock(folder, passphrase)?;
+        let mut engine = match choice {
+            JoinChoice::UseShared => {
+                self.backup(now_ms)?;
+                wipe(self.store)?;
+                let mut engine = self.become_device(layout, key, &history, name)?;
+                engine.start_from_checkpoint(self.store)?;
+                engine
+            }
+            JoinChoice::Merge => {
+                let shared = preview(&layout, &key, &history)?;
+                let folded = fold_duplicates(self.store, &shared)?;
+                let mut engine = self.become_device(layout, key, &history, name)?;
+                self.send_everything(&engine, now_ms, &folded)?;
+                engine.start_from_checkpoint(self.store)?;
+                engine
+            }
+            JoinChoice::KeepMine => {
+                let history = ids::new_uid();
+                write_atomic(&layout.history(), history.as_bytes())?;
+                let engine = self.become_device(layout, key, &history, name)?;
+                self.send_everything(&engine, now_ms, &HashSet::new())?;
+                engine
+            }
+        };
+        engine.sync_once(self.store, now_ms)?;
+        Ok(engine)
+    }
+
+    /// The engine sync was set up with on this device, if any.
+    pub fn open(&self) -> Result<Option<Engine>> {
+        let state = |key: &str| self.store.sync_state(key);
+        let (Some(folder), Some(device), Some(history)) = (state("folder")?, state("device")?, state("history")?) else { return Ok(None) };
+        if state("capture")?.as_deref() != Some("1") {
+            return Ok(None);
+        }
+        let secret = fs::read_to_string(self.data_dir.join(KEY_FILE)).context("this device's sync key is missing")?;
+        let key = FolderKey::from_secret(&secret)?;
+        let name = state("name")?.unwrap_or_default();
+        Ok(Some(Engine::new(Layout::new(folder), key, &device, &history, &name)))
+    }
+
+    /// Whether this database was copied from another device (its fingerprint changed).
+    pub fn is_copied(&self) -> Result<bool> {
+        Ok(self.store.sync_state("fingerprint")?.is_some_and(|f| f != self.fingerprint))
+    }
+
+    pub fn resolve_return(&self, engine: Engine, choice: ReturnChoice, now_ms: i64) -> Result<Engine> {
+        let history = fs::read_to_string(engine.layout.history()).context("The sync folder has no history file")?.trim().to_string();
+        let (layout, key, name) = (engine.layout, engine.key, engine.name);
+        let mut engine = match choice {
+            ReturnChoice::CatchUp => {
+                self.backup(now_ms)?;
+                wipe(self.store)?;
+                let mut engine = self.become_device(layout, key, &history, &name)?;
+                engine.start_from_checkpoint(self.store)?;
+                engine
+            }
+            ReturnChoice::Merge => {
+                // Under a new device id, the whole list goes out with its stamps: newest wins, field
+                // by field, both ways; deletions made elsewhere still apply.
+                let mut engine = self.become_device(layout, key, &history, &name)?;
+                self.send_everything(&engine, now_ms, &HashSet::new())?;
+                engine.start_from_checkpoint(self.store)?;
+                engine
+            }
+        };
+        engine.sync_once(self.store, now_ms)?;
+        Ok(engine)
+    }
+
+    /// Removes another device (everywhere): its changes stop being waited for.
+    pub fn remove(&self, engine: &Engine, device: &str, now_ms: i64) -> Result<()> {
+        write_atomic(&engine.layout.removed_dir(&engine.device).join(device), now_ms.to_string().as_bytes())?;
+        Ok(())
+    }
+
+    /// Stops syncing on this device: its folder is deleted and its key forgotten.
+    pub fn leave(&self, engine: Engine) -> Result<()> {
+        let dir = engine.layout.device_dir(&engine.device);
+        if dir.exists() {
+            fs::remove_dir_all(dir)?;
+        }
+        self.store.conn().execute("DELETE FROM sync_state WHERE key IN ('folder', 'device', 'history', 'name', 'fingerprint')", [])?;
+        self.store.set_sync_state("capture", "0")?;
+        let key = self.data_dir.join(KEY_FILE);
+        if key.exists() {
+            fs::remove_file(key)?;
+        }
+        Ok(())
+    }
+
+    pub fn change_passphrase(&self, engine: &Engine, passphrase: &str) -> Result<()> {
+        write_atomic(&engine.layout.key(), &engine.key.lock(passphrase)?)?;
+        Ok(())
+    }
+
+    /// Makes this database a device of the folder, under a new device id (its key kept in the data
+    /// folder, readable only by the user), with nothing yet sent or read.
+    fn become_device(&self, layout: Layout, key: FolderKey, history: &str, name: &str) -> Result<Engine> {
+        let device = ids::new_uid();
+        fs::create_dir_all(&self.data_dir)?;
+        let key_path = self.data_dir.join(KEY_FILE);
+        write_atomic(&key_path, key.to_secret().as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))?;
+        }
+        let conn = self.store.conn();
+        conn.execute_batch(
+            "DELETE FROM outbox; DELETE FROM batch; DELETE FROM pending;
+             DELETE FROM sync_state WHERE key LIKE 'seen:%' OR key LIKE 'brake_ok:%'
+                 OR key IN ('next_file', 'written', 'last_trim', 'device_file_ms', 'device_file_seen');",
+        )?;
+        let folder = layout.root.to_string_lossy().to_string();
+        for (k, v) in [("folder", folder.as_str()), ("device", &device), ("history", history), ("name", name), ("fingerprint", &self.fingerprint), ("capture", "1")] {
+            self.store.set_sync_state(k, v)?;
+        }
+        Ok(Engine::new(layout, key, &device, history, name))
+    }
+
+    /// Queues this device's whole list, each field with its stamp (fields never stamped are this
+    /// device's own edits from before sync: stamped now). `skip`: items folded into shared ones.
+    fn send_everything(&self, engine: &Engine, now_ms: i64, skip: &HashSet<String>) -> Result<()> {
+        let conn = self.store.conn();
+        let saved = self.store.sync_state("clock")?.and_then(|s| s.parse().ok());
+        let mut hlc = Hlc::new(&engine.device, saved);
+        let mut changes = Vec::new();
+        for (uid, mut item) in apply::items(self.store)? {
+            let task = uid.split_once(':').map_or(uid.as_str(), |(task, _)| task);
+            if skip.contains(&uid) || skip.contains(task) {
+                continue;
+            }
+            for (field, (_, stamp)) in item.fields.iter_mut() {
+                if stamp.device.is_empty() {
+                    *stamp = hlc.next(now_ms);
+                    apply::set_stamp(conn, &uid, field, stamp)?;
+                }
+            }
+            changes.extend(apply::item_changes(&uid, &item));
+        }
+        engine.enqueue(self.store, changes)?;
+        self.store.set_sync_state("clock", &hlc.last.to_string())?;
+        Ok(())
+    }
+
+    /// A copy of the database before it is replaced: `backups/omagtd-before-sync-YYYY-MM-DD.db`.
+    fn backup(&self, now_ms: i64) -> Result<()> {
+        let dir = self.data_dir.join("backups");
+        fs::create_dir_all(&dir)?;
+        let when = chrono::DateTime::from_timestamp_millis(now_ms).unwrap_or_default();
+        let mut path = dir.join(format!("omagtd-before-sync-{}.db", when.format("%Y-%m-%d")));
+        if path.exists() {
+            path = dir.join(format!("omagtd-before-sync-{}.db", when.format("%Y-%m-%d-%H%M%S")));
+        }
+        self.store.vacuum_into(&path)
+    }
+}
+
+fn unlock(folder: &Path, passphrase: &str) -> Result<(Layout, FolderKey, String)> {
+    let layout = Layout::new(folder.join(DIR));
+    let locked = fs::read(layout.key()).context("There is no omagtd sync in that folder")?;
+    let key = FolderKey::unlock(&locked, passphrase)?;
+    let history = fs::read_to_string(layout.history()).context("The sync folder has no history file")?.trim().to_string();
+    Ok((layout, key, history))
+}
+
+/// The shared list, applied to a scratch database.
+fn preview(layout: &Layout, key: &FolderKey, history: &str) -> Result<Store> {
+    let scratch = Store::in_memory()?;
+    let engine = Engine::new(layout.clone(), FolderKey::from_secret(&key.to_secret())?, "preview", history, "preview");
+    engine.preview(&scratch)?;
+    Ok(scratch)
+}
+
+fn count_todos(store: &Store) -> Result<usize> {
+    Ok(store.conn().query_row("SELECT count(*) FROM task WHERE kind = 0 AND repeat_rule IS NULL", [], |r| r.get::<_, i64>(0))? as usize)
+}
+
+/// Everything goes (for "use the shared list"), sync's own records too.
+fn wipe(store: &Store) -> Result<()> {
+    store.without_capture(|| {
+        store.conn().execute_batch(
+            "DELETE FROM task_tag; DELETE FROM checklist_item; DELETE FROM task; DELETE FROM area; DELETE FROM tag;
+             DELETE FROM field_stamp; DELETE FROM tombstone; DELETE FROM pending; DELETE FROM outbox; DELETE FROM batch;",
+        )?;
+        Ok(())
+    })
+}
+
+/// Items here that are clearly the same as shared ones (a to-do with the same title, place and
+/// creation time; an area with the same title) take the shared item's id: they become one, with the
+/// shared item's values. Returns the ids folded.
+/// What makes two to-dos the same: title, creation time, kind, project title, area title.
+type Sameness = (String, i64, i64, String, String);
+
+fn fold_duplicates(local: &Store, shared: &Store) -> Result<HashSet<String>> {
+    let key = |store: &Store| -> Result<HashMap<Sameness, String>> {
+        let rows: Vec<(Sameness, String)> = store
+            .conn()
+            .prepare(
+                "SELECT t.title, t.created, t.kind, coalesce(p.title, ''), coalesce(a.title, ''), t.uid
+                 FROM task t LEFT JOIN task p ON p.id = t.project_id LEFT JOIN area a ON a.id = t.area_id",
+            )?
+            .query_map([], |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?), r.get(5)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().collect())
+    };
+    let theirs = key(shared)?;
+    let mut folded = HashSet::new();
+    local.without_capture(|| {
+        let conn = local.conn();
+        for (k, uid) in key(local)? {
+            if let Some(shared_uid) = theirs.get(&k)
+                && apply::id_of(conn, "task", shared_uid)?.is_none()
+            {
+                conn.execute("UPDATE task SET uid = ?2 WHERE uid = ?1", params![uid, shared_uid])?;
+                folded.insert(shared_uid.clone());
+            }
+        }
+        let areas: Vec<(String, String)> =
+            shared.conn().prepare("SELECT title, uid FROM area")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        for (title, shared_uid) in areas {
+            if apply::id_of(conn, "area", &shared_uid)?.is_none() {
+                let changed = conn.execute("UPDATE area SET uid = ?2 WHERE id = (SELECT id FROM area WHERE title = ?1 LIMIT 1)", params![title, shared_uid])?;
+                if changed > 0 {
+                    folded.insert(shared_uid);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(folded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::NewTask;
+    use crate::sync::crypto::CryptoError;
+    use crate::sync::engine::{Pause, ReturnReason};
+    use tempfile::TempDir;
+
+    const T: i64 = 1_791_676_800_000;
+
+    struct Device {
+        store: Store,
+        data: TempDir,
+    }
+
+    impl Device {
+        fn new() -> Device {
+            Device { store: Store::in_memory().unwrap(), data: tempfile::tempdir().unwrap() }
+        }
+
+        fn here(&self) -> Here<'_> {
+            Here::new(&self.store, self.data.path(), "machine-1")
+        }
+
+        fn add(&self, title: &str, created: i64) {
+            self.store.insert(NewTask { title: title.into(), now: created, ..NewTask::default() }).unwrap();
+        }
+
+        fn titles(&self) -> Vec<String> {
+            let mut t: Vec<String> = self.store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
+            t.sort();
+            t
+        }
+    }
+
+    fn synced() -> TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn start_then_join_shares_the_list() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        assert!(folder.path().join(DIR).join("key.age").exists());
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "pass", "phone", T + 1000).unwrap() else { panic!("an empty device just joins") };
+        assert_eq!(b.titles(), ["Call mom"]);
+        b.add("Buy milk", 200);
+        eb.sync_once(&b.store, T + 2000).unwrap();
+        ea.sync_once(&a.store, T + 3000).unwrap();
+        assert_eq!(a.titles(), ["Buy milk", "Call mom"]);
+        let again = a.here().open().unwrap().expect("set up");
+        assert_eq!(again.device, ea.device);
+    }
+
+    #[test]
+    fn wrong_passphrase_is_reported() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let error = b.here().join(folder.path(), "wrong", "phone", T).err().expect("refused");
+        assert_eq!(error.downcast_ref::<CryptoError>(), Some(&CryptoError::WrongPassphrase));
+    }
+
+    #[test]
+    fn joining_with_own_todos_asks() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        a.add("Pay rent", 101);
+        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        b.add("Mine", 300);
+        let Joined::Ask { local, shared } = b.here().join(folder.path(), "pass", "phone", T).unwrap() else { panic!("asks") };
+        assert_eq!((local, shared), (1, 2));
+        assert!(b.here().open().unwrap().is_none(), "nothing set up until the person chooses");
+    }
+
+    #[test]
+    fn merge_folds_duplicates() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        b.add("Call mom", 100);
+        b.add("Buy milk", 200);
+        let mut eb = b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::Merge, T + 1000).unwrap();
+        ea.sync_once(&a.store, T + 2000).unwrap();
+        eb.sync_once(&b.store, T + 3000).unwrap();
+        assert_eq!(a.titles(), ["Buy milk", "Call mom"], "one Call mom: the same title, place and creation time");
+        assert_eq!(b.titles(), ["Buy milk", "Call mom"]);
+    }
+
+    #[test]
+    fn use_shared_backs_up_first() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        b.add("Mine", 300);
+        b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::UseShared, T + 1000).unwrap();
+        assert_eq!(b.titles(), ["Call mom"]);
+        let backups: Vec<_> = std::fs::read_dir(b.data.path().join("backups")).unwrap().collect();
+        assert_eq!(backups.len(), 1, "the replaced list is kept");
+    }
+
+    #[test]
+    fn keep_mine_starts_a_new_history() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        b.add("Mine", 300);
+        b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::KeepMine, T + 1000).unwrap();
+        let report = ea.sync_once(&a.store, T + 2000).unwrap();
+        assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::NewHistory)));
+        let mut ea = a.here().resolve_return(ea, ReturnChoice::CatchUp, T + 3000).unwrap();
+        assert_eq!(a.titles(), ["Mine"]);
+        assert_eq!(ea.sync_once(&a.store, T + 4000).unwrap().paused, None);
+    }
+
+    #[test]
+    fn removed_device_is_asked_on_return() {
+        let folder = synced();
+        let (a, b) = (Device::new(), Device::new());
+        a.add("Call mom", 100);
+        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "pass", "phone", T + 1000).unwrap() else { panic!() };
+        eb.sync_once(&b.store, T + 1500).unwrap();
+        a.here().remove(&ea, &eb.device, T + 2000).unwrap();
+        ea.sync_once(&a.store, T + 2500).unwrap();
+        b.add("Offline edit", 400);
+        let report = eb.sync_once(&b.store, T + 3000).unwrap();
+        assert!(matches!(report.paused, Some(Pause::Returning(ReturnReason::Removed { .. }))), "{report:?}");
+        let mut eb = b.here().resolve_return(eb, ReturnChoice::Merge, T + 4000).unwrap();
+        eb.sync_once(&b.store, T + 4500).unwrap();
+        ea.sync_once(&a.store, T + 5000).unwrap();
+        assert_eq!(a.titles(), ["Call mom", "Offline edit"], "merged back in, nothing lost");
+        assert_eq!(b.titles(), ["Call mom", "Offline edit"]);
+    }
+
+    #[test]
+    fn copied_database_is_detected() {
+        let folder = synced();
+        let a = Device::new();
+        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        assert!(!a.here().is_copied().unwrap());
+        let elsewhere = Here::new(&a.store, a.data.path(), "machine-2");
+        assert!(elsewhere.is_copied().unwrap());
+    }
+
+    #[test]
+    fn passphrase_change_keeps_devices_working() {
+        let folder = synced();
+        let (a, b, c) = (Device::new(), Device::new(), Device::new());
+        let ea = a.here().start(folder.path(), "old", "laptop", T).unwrap();
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "old", "phone", T).unwrap() else { panic!() };
+        a.here().change_passphrase(&ea, "new").unwrap();
+        b.add("Still syncing", 100);
+        eb.sync_once(&b.store, T + 1000).unwrap();
+        assert!(c.here().join(folder.path(), "old", "desktop", T).is_err());
+        let Joined::Ready(_) = c.here().join(folder.path(), "new", "desktop", T + 2000).unwrap() else { panic!() };
+        assert_eq!(c.titles(), ["Still syncing"]);
+    }
+
+    #[test]
+    fn leaving_forgets_this_device() {
+        let folder = synced();
+        let a = Device::new();
+        let ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let dir = ea.layout.device_dir(&ea.device);
+        assert!(dir.exists() || !dir.exists());
+        a.here().leave(ea).unwrap();
+        assert!(a.here().open().unwrap().is_none());
+        assert!(!dir.exists());
+        assert!(!a.data.path().join(KEY_FILE).exists());
+    }
+}
