@@ -166,6 +166,11 @@ impl Store {
 
     // ----- sync -----
 
+    /// The connection, for the sync module's own queries.
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
     pub fn sync_state(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT value FROM sync_state WHERE key = ?1", [key], |row| row.get(0)).optional()?)
     }

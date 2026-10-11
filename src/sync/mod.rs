@@ -3,8 +3,10 @@
 //! wins), so the same changes give the same list in any order. No terminal code lives here. The
 //! folder's format: `docs/sync-format.md`.
 
+pub mod apply;
 pub mod capture;
 pub mod clock;
 pub mod crypto;
 pub mod format;
 pub mod ids;
+pub mod merge3;

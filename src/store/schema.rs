@@ -111,6 +111,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     CREATE TABLE sync_state (
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
+    );
+    CREATE TABLE alias (
+        uid    TEXT PRIMARY KEY,
+        target TEXT NOT NULL
     );",
 ];
 
