@@ -5,7 +5,7 @@ edition = "2024"
 description = "A keyboard-only GTD to-do list for the terminal, themed by Omarchy"
 
 [workspace]
-members = ["core"]
+members = ["core", "ffi"]
 
 [dependencies]
 omagtd-core = { path = "core" }
