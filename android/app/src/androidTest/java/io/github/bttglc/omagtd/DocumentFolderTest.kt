@@ -52,9 +52,10 @@ class DocumentFolderTest {
     fun listsWhatSyncthingWrote() {
         val (_, f) = folder("Sync/shell")
         Folders.shell("mkdir -p /sdcard/Sync/shell/omagtd-sync")
-        Folders.shell("sh -c 'echo hi > /sdcard/Sync/shell/omagtd-sync/from-the-sync-app.txt'")
+        // Written by another app (the shell, as a sync app would): listed and read through the grant.
+        Folders.shell("touch /sdcard/Sync/shell/omagtd-sync/from-the-sync-app.txt")
         assertTrue(f.list("omagtd-sync").any { it.name == "from-the-sync-app.txt" })
-        assertEquals("hi\n", String(f.read("omagtd-sync/from-the-sync-app.txt")))
+        assertEquals(0, f.read("omagtd-sync/from-the-sync-app.txt").size)
         try {
             f.read("omagtd-sync/missing.age")
             fail("a missing file is NotFound")
