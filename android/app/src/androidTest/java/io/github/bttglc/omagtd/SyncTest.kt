@@ -118,7 +118,7 @@ class SyncTest {
         rule.onNodeWithTag("place-sync").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Laptop").assertIsDisplayed()
-        rule.onAllNodesWithTag("device-detail")[0].assert(hasText("synced", substring = true))
+        rule.onAllNodesWithTag("device-detail", useUnmergedTree = true)[0].assert(hasText("synced", substring = true))
     }
 
     @Test

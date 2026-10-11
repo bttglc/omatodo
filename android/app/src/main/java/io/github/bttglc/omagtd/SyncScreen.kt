@@ -111,7 +111,7 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
                 if (picked) TextButton(onClick = { next() }, modifier = Modifier.fillMaxWidth()) { Text("Use this folder") }
             }
             Step.Start -> {
-                Heading("Start syncing")
+                Heading("Sync this folder")
                 Note("This folder has no omagtd sync yet. Choose a passphrase: every device that joins needs it. It can't be recovered.")
                 Secret("Passphrase", "passphrase", passphrase) { passphrase = it }
                 Secret("Passphrase again", "passphrase-again", again) { again = it }

@@ -92,12 +92,14 @@ class CoreWorker(
             val at = clock.now()
             val listed = core.places(at)
             val shown = if (listed.any { it.id == id }) id else "today"
-            Triple(core.view(shown, at), listed, core.palette())
-        }) { (list, listed, colors) ->
+            Triple(core.view(shown, at), listed, core.palette()) to core.syncSetup()
+        }) { (shownNow, setup) ->
+            val (list, listed, colors) = shownNow
             screen.value = list
             place.value = list.place
             places.value = listed
             palette.value = colors
+            sync.value = setup
         }
     }
 
