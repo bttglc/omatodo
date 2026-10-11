@@ -15,14 +15,14 @@ use crate::domain::day::Day;
 use crate::domain::parse::{format_date, parse_when};
 use crate::domain::title::{self, Places};
 use crate::domain::repeat;
-use crate::domain::rules::{is_live, is_today, list_tasks, open_count, Ctx};
+use crate::domain::rules::{open_count, Ctx};
 use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::{sidebar_entries, Place, SidebarEntry};
 use crate::domain::task::{Kind, ListId, Start, Status, Task};
-use crate::domain::when::{placement, When};
+use crate::domain::when::When;
 use crate::domain::world::World;
 use crate::keymap::{action_for, Action};
-use crate::store::{Destination, NewTask, OrderField, Snapshot, Store};
+use crate::store::{NewTask, OrderField, Snapshot, Store};
 use crate::theme::Theme;
 use editor::{EditOutcome, LineEditor, TextArea};
 use picker::{PickItem, PickOutcome, PickValue, Picker};
@@ -1825,171 +1825,51 @@ impl App {
 
     /// Where a task lives: its project, its area, or the first list that shows it. Logged to-dos
     /// live in the Logbook (projects hide them).
-    fn home_of(&self, task: &Task) -> Place {
-        if task.kind == Kind::Project {
-            return Place::Project(task.id);
-        }
-        if crate::domain::rules::in_list(task, ListId::Logbook, &self.world, &self.ctx) {
-            return Place::List(ListId::Logbook);
-        }
-        if let Some(project) = self.world.project_of(task) {
-            return Place::Project(project.id);
-        }
-        if let Some(area) = task.area {
-            return Place::Area(area);
-        }
-        [ListId::Today, ListId::Inbox, ListId::Upcoming, ListId::Anytime, ListId::Someday, ListId::Logbook]
-            .into_iter()
-            .find(|l| crate::domain::rules::in_list(task, *l, &self.world, &self.ctx))
-            .map_or(Place::List(ListId::Anytime), Place::List)
-    }
-
     /// `F`: everything you can go to — the lists, to-dos and projects, areas, tags — each saying
     /// where it lives and when.
     fn search_picker(&self) -> Picker {
-        let mut items: Vec<PickItem> =
-            ListId::ALL.iter().map(|&list| PickItem::new(self.place_title(Place::List(list)), "List", PickValue::Goto(Place::List(list), None))).collect();
-        let mut tasks: Vec<&Task> = self
-            .world
-            .tasks
-            .iter()
-            .filter(|t| t.kind != Kind::Heading && !t.is_template() && !t.trashed)
+        let items = crate::find::items(&self.world, &self.ctx)
+            .into_iter()
+            .map(|found| {
+                let value = match found.target {
+                    crate::find::Target::Place(place, select) => PickValue::Goto(place, select),
+                    crate::find::Target::Tag(tag) => PickValue::Tag(Some(tag)),
+                };
+                let mut item = PickItem::new(found.label, found.hint, value);
+                item.search = found.search;
+                item
+            })
             .collect();
-        // Open items first, then most recently touched.
-        tasks.sort_by_key(|t| (t.status != Status::Open, std::cmp::Reverse(t.modified), t.id));
-        for task in tasks {
-            let home = self.home_of(task);
-            let mut hint = if task.kind == Kind::Project {
-                match self.world.area_of(task) {
-                    Some(area) => format!("Project · {}", area.title),
-                    None => "Project".to_string(),
-                }
-            } else {
-                let mut parts = vec![self.place_title(home)];
-                parts.extend(self.when_words(task, home));
-                parts.join(" · ")
-            };
-            if task.status != Status::Open {
-                hint.push_str(" · done");
-            }
-            let select = (task.kind != Kind::Project).then_some(task.id);
-            let mut item = PickItem::new(task.title.clone(), hint, PickValue::Goto(home, select));
-            item.search = task.notes.clone();
-            items.push(item);
-        }
-        items.extend(self.world.areas.iter().map(|a| PickItem::new(a.title.clone(), "Area", PickValue::Goto(Place::Area(a.id), None))));
-        items.extend(self.world.tags.iter().map(|t| PickItem::new(format!("#{}", t.title), "Tag", PickValue::Tag(Some(t.id)))));
         Picker::new("Find", items)
     }
 
-    /// When a to-do is set for, beyond what its list says: "Tomorrow at 15:00", "due Friday".
-    fn when_words(&self, task: &Task, home: Place) -> Option<String> {
-        let today = self.ctx.today;
-        let in_today = home == Place::List(ListId::Today);
-        let when = task.start_date.and_then(|day| match (day <= today && task.start == Start::Anytime, in_today) {
-            (true, true) => None,
-            (true, false) => Some(When::Today),
-            (false, _) => Some(When::Date(day)),
-        });
-        let schedule = title::Schedule { when, time: when.and(task.reminder), deadline: task.deadline, repeat: None };
-        let words = crate::capture::describe(&schedule, today);
-        (!words.is_empty()).then_some(words)
-    }
-
     fn move_picker(&self, task: &Task) -> Picker {
-        let mut items = Vec::new();
-        let item =
-            |label: String, hint: &str, destination: Destination| PickItem::new(label, hint, PickValue::Destination(destination));
-        let mut areas: Vec<_> = self.world.areas.iter().collect();
-        areas.sort_by_key(|a| (a.index, a.uid.clone()));
-        if task.kind == Kind::Project {
-            items.push(item("No area".to_string(), "", Destination::NoArea));
-            items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
-            return Picker::new("Move project to", items);
-        }
-        items.push(item("Inbox".to_string(), "", Destination::Inbox));
-        items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
-        let mut projects: Vec<&Task> =
-            self.world.tasks.iter().filter(|t| t.kind == Kind::Project && is_live(t, &self.ctx)).collect();
-        projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
-        for project in projects {
-            let label = match self.world.area_of(project) {
-                Some(area) => format!("{} › {}", area.title, project.title),
-                None => project.title.clone(),
-            };
-            items.push(item(label, "Project", Destination::Project(project.id)));
-            for heading in self.world.headings(project.id).into_iter().filter(|h| is_live(h, &self.ctx)) {
-                items.push(item(format!("{} › {}", project.title, heading.title), "Heading", Destination::Heading(heading.id)));
-            }
-        }
-        Picker::new("Move to", items)
+        let project = task.kind == Kind::Project;
+        let items = crate::find::move_targets(&self.world, &self.ctx, project)
+            .into_iter()
+            .map(|t| PickItem::new(t.label, t.hint, PickValue::Destination(t.destination)))
+            .collect();
+        Picker::new(if project { "Move project to" } else { "Move to" }, items)
     }
 
     // ----- edits -----
 
     fn apply_when(&mut self, id: i64, when: When, now: DateTime<Local>) -> Result<()> {
-        let mut place = placement(when, self.ctx.today);
-        // Taking a deadline-due task out of Today keeps it out until the deadline changes.
-        if let Some(task) = self.world.task(id)
-            && crate::domain::rules::deadline_due(task, &self.ctx)
-            && when != When::Today
-        {
-            self.store.suppress_deadline(id, now.timestamp())?;
-        }
-        if let Some(task) = self.world.task(id)
-            && is_today(task, &self.ctx)
-            && place.start == Start::Anytime
-            && place.start_date.is_some()
-        {
-            place.to_today_top = false;
-        }
-        self.store.apply_placement(id, &place, now.timestamp())
+        crate::actions::apply_when(&self.store, &self.world, &self.ctx, id, when, now.timestamp())
     }
 
     /// Everything a schedule says: the When day, then reminder, deadline and repeat.
     fn apply_schedule(&mut self, id: i64, schedule: &title::Schedule, now: DateTime<Local>) -> Result<()> {
-        if let Some(when) = schedule.when {
-            self.apply_when(id, when, now)?;
-        }
-        crate::capture::apply_schedule_extras(&self.store, id, schedule, self.ctx.today, now.timestamp())
+        crate::actions::apply_schedule(&self.store, &self.world, &self.ctx, id, schedule, now.timestamp())
     }
 
     /// Tasks that share a manual order with `like` in the current place, in display order.
     fn order_group(&self, like: &Task) -> Vec<i64> {
-        let same_container = |t: &Task| t.project == like.project && t.area == like.area;
-        let ids = |tasks: Vec<&Task>| tasks.into_iter().map(|t| t.id).collect();
-        match self.place {
-            Place::List(list) => list_tasks(&self.world, list, &self.ctx)
-                .into_iter()
-                .filter(|t| match list {
-                    ListId::Upcoming => t.start_date == like.start_date,
-                    ListId::Anytime | ListId::Someday => t.kind == like.kind && same_container(t),
-                    _ => true,
-                })
-                .map(|t| t.id)
-                .collect(),
-            Place::Project(project) => ids(
-                self.world
-                    .children(project)
-                    .into_iter()
-                    .filter(|t| is_live(t, &self.ctx) && t.heading == like.heading)
-                    .collect(),
-            ),
-            Place::Area(area) => {
-                let mut members: Vec<&Task> = self
-                    .world
-                    .tasks
-                    .iter()
-                    .filter(|t| t.kind == like.kind && !t.is_template() && t.area == Some(area) && is_live(t, &self.ctx))
-                    .collect();
-                members.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
-                ids(members)
-            }
-        }
+        crate::view::order_group(&self.world, &self.ctx, self.place, like)
     }
 
     fn order_field(&self) -> OrderField {
-        if self.place == Place::List(ListId::Today) { OrderField::TodayIndex } else { OrderField::Index }
+        crate::view::order_field(self.place)
     }
 
     fn move_task(&mut self, task: &Task, up: bool) -> Result<()> {

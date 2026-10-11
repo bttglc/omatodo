@@ -8,8 +8,6 @@ use anyhow::Result;
 use chrono::NaiveDateTime;
 
 use crate::config::Config;
-use crate::domain::day;
-use crate::domain::task::{Status, Task};
 use crate::store::Store;
 
 /// The `--icon` value: the installed icon's path when there is one. A long-running notification
@@ -29,72 +27,21 @@ fn data_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
 }
 
-/// One notification to send.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    pub title: String,
-    pub body: String,
-    sent: Sent,
+pub use omagtd_core::notify::{Notice, NoticeSettings, Sent};
+
+/// What the settings in `config.toml` ask to be told.
+pub fn settings(config: &Config) -> NoticeSettings {
+    NoticeSettings { reminders: config.notify_reminders, deadlines: config.notify_deadlines, deadline_time: config.deadline_time }
 }
 
-/// How a sent notice is recorded so it isn't sent again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sent {
-    Reminder(i64),
-    Deadlines,
-}
-
-/// The `setting` key holding the day the deadline notification was last sent.
-const DEADLINES_SENT_ON: &str = crate::store::NOTICE_SENT_KEY;
-
-/// What is due now, as the settings allow: each reminder whose time has come, and once a day
-/// (at or after `deadline_time`) one notice listing open to-dos due today or earlier.
+/// What is due now, as the settings allow (see `omagtd_core::notify::due`).
 pub fn due(store: &Store, config: &Config, now: NaiveDateTime) -> Result<Vec<Notice>> {
-    let today = now.date();
-    let mut notices = Vec::new();
-    if config.notify_reminders {
-        for task in store.due_reminders(now)? {
-            let time = task.reminder.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-            notices.push(Notice { title: task.title, body: format!("Reminder · {time}"), sent: Sent::Reminder(task.id) });
-        }
-    }
-    let sent_today = store.get_setting(DEADLINES_SENT_ON)?.as_deref() == Some(day::to_text(today).as_str());
-    if config.notify_deadlines && now.time() >= config.deadline_time && !sent_today {
-        let mut overdue: Vec<Task> = store
-            .all_tasks()?
-            .into_iter()
-            .filter(|t| t.status == Status::Open && !t.trashed && !t.is_template() && t.deadline.is_some_and(|d| d <= today))
-            .collect();
-        overdue.sort_by_key(|t| (t.deadline, t.id));
-        if !overdue.is_empty() {
-            let n = overdue.len();
-            let mut body = overdue.iter().take(3).map(|t| t.title.as_str()).collect::<Vec<_>>().join(", ");
-            if n > 3 {
-                body.push_str(&format!(" (+{} more)", n - 3));
-            }
-            let title = if n == 1 { "1 deadline due".to_string() } else { format!("{n} deadlines due") };
-            notices.push(Notice { title, body, sent: Sent::Deadlines });
-        }
-    }
-    Ok(notices)
+    omagtd_core::notify::due(store, &settings(config), now)
 }
 
-/// Sends what is due and records each one that went out, so nothing is sent twice.
-/// Returns how many were sent.
-pub fn deliver(store: &Store, config: &Config, now: NaiveDateTime, mut send: impl FnMut(&str, &str) -> bool) -> Result<usize> {
-    let today = now.date();
-    let mut count = 0;
-    for notice in due(store, config, now)? {
-        if !send(&notice.title, &notice.body) {
-            continue;
-        }
-        match notice.sent {
-            Sent::Reminder(id) => store.mark_reminded(id, today)?,
-            Sent::Deadlines => store.set_setting(DEADLINES_SENT_ON, &day::to_text(today))?,
-        }
-        count += 1;
-    }
-    Ok(count)
+/// Sends what is due and records each one that went out; returns how many were sent.
+pub fn deliver(store: &Store, config: &Config, now: NaiveDateTime, send: impl FnMut(&str, &str) -> bool) -> Result<usize> {
+    omagtd_core::notify::deliver(store, &settings(config), now, send)
 }
 
 /// Shows a notification; returns whether a notifier ran successfully.

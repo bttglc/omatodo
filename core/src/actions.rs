@@ -3,7 +3,10 @@
 use anyhow::Result;
 
 use crate::domain::day::Day;
-use crate::domain::task::{Kind, Status, Task};
+use crate::domain::rules::{deadline_due, is_today, Ctx};
+use crate::domain::task::{Kind, Start, Status, Task};
+use crate::domain::title::Schedule;
+use crate::domain::when::{placement, When};
 use crate::domain::world::World;
 use crate::store::Store;
 
@@ -25,6 +28,35 @@ pub fn set_status(store: &Store, world: &World, task: &Task, status: Status, tod
         store.on_completed(task.id, today, now)?;
     }
     Ok(None)
+}
+
+/// Puts a to-do in When's place: Today, a day, Anytime, Someday or the Inbox. Taking a to-do whose
+/// deadline put it in Today out of Today keeps it out until the deadline changes; one already in
+/// Today keeps its place there.
+pub fn apply_when(store: &Store, world: &World, ctx: &Ctx, id: i64, when: When, now: i64) -> Result<()> {
+    let mut place = placement(when, ctx.today);
+    if let Some(task) = world.task(id)
+        && deadline_due(task, ctx)
+        && when != When::Today
+    {
+        store.suppress_deadline(id, now)?;
+    }
+    if let Some(task) = world.task(id)
+        && is_today(task, ctx)
+        && place.start == Start::Anytime
+        && place.start_date.is_some()
+    {
+        place.to_today_top = false;
+    }
+    store.apply_placement(id, &place, now)
+}
+
+/// Everything a schedule says: the When day, then reminder, deadline and repeat.
+pub fn apply_schedule(store: &Store, world: &World, ctx: &Ctx, id: i64, schedule: &Schedule, now: i64) -> Result<()> {
+    if let Some(when) = schedule.when {
+        apply_when(store, world, ctx, id, when, now)?;
+    }
+    crate::capture::apply_schedule_extras(store, id, schedule, ctx.today, now)
 }
 
 #[cfg(test)]
@@ -49,6 +81,22 @@ mod tests {
         assert!(load_world(&store).unwrap().tasks.iter().all(|t| t.status == Status::Open), "nothing changed yet");
         assert_eq!(set_status(&store, &world, &task, Status::Completed, today, 10, true).unwrap(), None);
         assert!(load_world(&store).unwrap().tasks.iter().all(|t| t.status == Status::Completed), "with its to-dos");
+    }
+
+    #[test]
+    fn apply_when_keeps_a_suppressed_deadline_out() {
+        use crate::domain::rules::{list_tasks, Ctx};
+        use crate::domain::task::ListId;
+        let store = Store::in_memory().unwrap();
+        let today = crate::domain::day::from_text("2026-10-12").unwrap();
+        let id = store.insert(NewTask { title: "Pay rent".into(), start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        store.set_deadline(id, Some(today), 2).unwrap();
+        let ctx = Ctx { today, now: 10, log_cutoff: i64::MIN };
+        let world = load_world(&store).unwrap();
+        assert_eq!(list_tasks(&world, ListId::Today, &ctx).len(), 1, "due today: in Today");
+        apply_when(&store, &world, &ctx, id, When::Someday, 11).unwrap();
+        let world = load_world(&store).unwrap();
+        assert!(list_tasks(&world, ListId::Today, &ctx).is_empty(), "moved out, it stays out");
     }
 
     #[test]

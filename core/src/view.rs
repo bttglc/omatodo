@@ -4,8 +4,8 @@ use chrono::FixedOffset;
 
 use anyhow::Result;
 
-use crate::domain::rules::{list_tasks, log_cutoff, parent_active, Ctx, LogbookMode};
-use crate::store::Store;
+use crate::domain::rules::{is_live, list_tasks, log_cutoff, parent_active, Ctx, LogbookMode};
+use crate::store::{OrderField, Store};
 use crate::domain::sections::{
     area_sections, grouped_sections, logbook_sections, project_sections, upcoming_sections, Section,
     SectionKey,
@@ -25,6 +25,37 @@ pub enum Row {
     Empty(String),
     /// A dim line that is not a to-do, such as a holiday in a month section.
     Info(String),
+}
+
+/// What shares a manual order with `like` in `place`, in display order (the day in Upcoming; the
+/// same kind and container in Anytime and Someday; the heading in a project).
+pub fn order_group(world: &World, ctx: &Ctx, place: Place, like: &Task) -> Vec<i64> {
+    let same_container = |t: &Task| t.project == like.project && t.area == like.area;
+    match place {
+        Place::List(list) => list_tasks(world, list, ctx)
+            .into_iter()
+            .filter(|t| match list {
+                ListId::Upcoming => t.start_date == like.start_date,
+                ListId::Anytime | ListId::Someday => t.kind == like.kind && same_container(t),
+                _ => true,
+            })
+            .map(|t| t.id)
+            .collect(),
+        Place::Project(project) => {
+            world.children(project).into_iter().filter(|t| is_live(t, ctx) && t.heading == like.heading).map(|t| t.id).collect()
+        }
+        Place::Area(area) => {
+            let mut members: Vec<&Task> =
+                world.tasks.iter().filter(|t| t.kind == like.kind && !t.is_template() && t.area == Some(area) && is_live(t, ctx)).collect();
+            members.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
+            members.into_iter().map(|t| t.id).collect()
+        }
+    }
+}
+
+/// Today keeps its own order; every other list orders by the to-do's position.
+pub fn order_field(place: Place) -> OrderField {
+    if place == Place::List(ListId::Today) { OrderField::TodayIndex } else { OrderField::Index }
 }
 
 /// Where "log completed now" is remembered (the Logbook's cutoff when it is set by hand).
@@ -162,5 +193,29 @@ fn empty_message(place: Place) -> &'static str {
         Place::List(ListId::Trash) => "Trash is empty",
         Place::Project(_) => "No to-dos yet — press n to add one",
         Place::Area(_) => "Nothing in this area yet — n adds a to-do, P a project",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::task::Start;
+    use crate::store::NewTask;
+
+    #[test]
+    fn order_group_in_upcoming_is_the_day() {
+        let store = Store::in_memory().unwrap();
+        let today = crate::domain::day::from_text("2026-10-12").unwrap();
+        let tomorrow = crate::domain::day::from_text("2026-10-13").unwrap();
+        let later = crate::domain::day::from_text("2026-10-15").unwrap();
+        let mut ids = Vec::new();
+        for (title, day) in [("A", tomorrow), ("B", tomorrow), ("C", later)] {
+            ids.push(store.insert(NewTask { title: title.into(), start: Start::Later, start_date: Some(day), now: 1, ..NewTask::default() }).unwrap());
+        }
+        let world = load_world(&store).unwrap();
+        let ctx = Ctx { today, now: 10, log_cutoff: i64::MIN };
+        let like = world.task(ids[0]).unwrap().clone();
+        assert_eq!(order_group(&world, &ctx, Place::List(ListId::Upcoming), &like), ids[..2].to_vec());
+        assert_eq!(order_field(Place::List(ListId::Today)), OrderField::TodayIndex);
     }
 }
