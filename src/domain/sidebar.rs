@@ -25,7 +25,7 @@ fn sidebar_projects<'a>(world: &'a World, ctx: &Ctx, area: Option<i64>) -> Vec<&
         .iter()
         .filter(|t| t.kind == Kind::Project && t.area == area && is_live(t, ctx) && bucket(t, ctx) != Bucket::Someday)
         .collect();
-    projects.sort_by_key(|p| (p.index, p.id));
+    projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
     projects
 }
 
@@ -49,7 +49,7 @@ pub fn sidebar_entries(world: &World, ctx: &Ctx) -> Vec<SidebarEntry> {
         entries.extend(loose.iter().map(|p| P(Place::Project(p.id), 0)));
     }
     let mut areas: Vec<_> = world.areas.iter().collect();
-    areas.sort_by_key(|a| (a.index, a.id));
+    areas.sort_by_key(|a| (a.index, a.uid.clone()));
     for area in areas {
         entries.push(Spacer);
         entries.push(P(Place::Area(area.id), 0));
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn sidebar_lists_active_projects_under_areas() {
-        let areas = vec![Area { id: 1, title: "Home".into(), index: 0 }, Area { id: 2, title: "Work".into(), index: 10 }];
+        let areas = vec![Area { id: 1, title: "Home".into(), index: 0, uid: "1".into() }, Area { id: 2, title: "Work".into(), index: 10, uid: "2".into() }];
         let mut trashed = project(13, Start::Anytime, None, 3);
         trashed.trashed = true;
         let world = World::new(

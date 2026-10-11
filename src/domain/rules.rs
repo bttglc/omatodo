@@ -141,11 +141,11 @@ pub fn list_tasks(world: &World, list: ListId, ctx: &Ctx) -> Vec<Task> {
     let mut members: Vec<Task> = world.tasks.iter().filter(|t| in_list(t, list, world, ctx)).cloned().collect();
     match list {
         // Timed to-dos are appointments: they come first on their day, by time.
-        ListId::Today => members.sort_by_key(|t| (t.reminder.is_none(), t.reminder, t.today_index, t.id)),
-        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.reminder.is_none(), t.reminder, t.index, t.id)),
-        ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse(t.id))),
-        ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse(t.id))),
-        ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by_key(|t| (t.index, t.id)),
+        ListId::Today => members.sort_by_key(|t| (t.reminder.is_none(), t.reminder, t.today_index, t.created, t.uid.clone())),
+        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.reminder.is_none(), t.reminder, t.index, t.created, t.uid.clone())),
+        ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse((t.created, t.uid.clone())))),
+        ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse((t.created, t.uid.clone())))),
+        ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by_key(|t| (t.index, t.created, t.uid.clone())),
     }
     members
 }

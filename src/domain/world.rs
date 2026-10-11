@@ -37,7 +37,7 @@ impl World {
             self.checklists.entry(item.task_id).or_default().push(item);
         }
         for list in self.checklists.values_mut() {
-            list.sort_by_key(|i| (i.index, i.id));
+            list.sort_by_key(|i| (i.index, i.uid.clone()));
         }
         self
     }
@@ -50,7 +50,7 @@ impl World {
     pub fn tags_of(&self, task: i64) -> Vec<&Tag> {
         let ids = self.task_tags.get(&task).map(Vec::as_slice).unwrap_or(&[]);
         let mut tags: Vec<&Tag> = ids.iter().filter_map(|id| self.tag(*id)).collect();
-        tags.sort_by_key(|t| (t.index, t.id));
+        tags.sort_by_key(|t| (t.index, t.uid.clone()));
         tags
     }
 
@@ -91,7 +91,7 @@ impl World {
             .iter()
             .filter(|t| t.kind == Kind::Todo && !t.is_template() && t.project == Some(project))
             .collect();
-        children.sort_by_key(|t| (t.index, t.id));
+        children.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
         children
     }
 
@@ -99,7 +99,7 @@ impl World {
     pub fn headings(&self, project: i64) -> Vec<&Task> {
         let mut headings: Vec<&Task> =
             self.tasks.iter().filter(|t| t.kind == Kind::Heading && t.project == Some(project)).collect();
-        headings.sort_by_key(|t| (t.index, t.id));
+        headings.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
         headings
     }
 }

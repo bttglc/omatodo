@@ -45,6 +45,11 @@ pub fn tag_uid(name: &str) -> String {
     hashed(&format!("tag:{}", name.to_lowercase()))
 }
 
+/// The id of a checklist item copied from the template's item `item` into the copy `instance`.
+pub fn checklist_copy_uid(instance: &str, item: &str) -> String {
+    hashed(&format!("checklist:{instance}:{item}"))
+}
+
 /// The id of the copy a repeat template makes for `day`.
 pub fn instance_uid(template: &str, day: Day) -> String {
     hashed(&format!("instance:{template}:{}", day::to_text(day)))

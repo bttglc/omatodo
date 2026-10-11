@@ -157,6 +157,8 @@ pub struct Task {
     pub reminder: Option<chrono::NaiveTime>,
     /// The day the reminder was last delivered.
     pub reminded_on: Option<Day>,
+    /// Global id (sync); ties in every list are broken by it, so all devices show the same order.
+    pub uid: String,
 }
 
 impl Task {
@@ -191,6 +193,7 @@ impl Task {
             repeat_template: None,
             reminder: None,
             reminded_on: None,
+            uid: format!("{id:020}"),
         }
     }
 }

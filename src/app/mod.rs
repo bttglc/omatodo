@@ -1808,7 +1808,7 @@ impl App {
         let item =
             |label: String, hint: &str, destination: Destination| PickItem::new(label, hint, PickValue::Destination(destination));
         let mut areas: Vec<_> = self.world.areas.iter().collect();
-        areas.sort_by_key(|a| (a.index, a.id));
+        areas.sort_by_key(|a| (a.index, a.uid.clone()));
         if task.kind == Kind::Project {
             items.push(item("No area".to_string(), "", Destination::NoArea));
             items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
@@ -1818,7 +1818,7 @@ impl App {
         items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
         let mut projects: Vec<&Task> =
             self.world.tasks.iter().filter(|t| t.kind == Kind::Project && is_live(t, &self.ctx)).collect();
-        projects.sort_by_key(|p| (p.index, p.id));
+        projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
         for project in projects {
             let label = match self.world.area_of(project) {
                 Some(area) => format!("{} › {}", area.title, project.title),
@@ -1889,7 +1889,7 @@ impl App {
                     .iter()
                     .filter(|t| t.kind == like.kind && !t.is_template() && t.area == Some(area) && is_live(t, &self.ctx))
                     .collect();
-                members.sort_by_key(|t| (t.index, t.id));
+                members.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
                 ids(members)
             }
         }

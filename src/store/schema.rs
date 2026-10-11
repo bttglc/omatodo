@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use rusqlite::{Connection, TransactionBehavior};
 
-const MIGRATIONS: &[&str] = &[
+pub(super) const MIGRATIONS: &[&str] = &[
     // v1
     "CREATE TABLE task (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,6 +77,41 @@ const MIGRATIONS: &[&str] = &[
     );",
     // v6: no This Evening; its to-dos are plain Today to-dos (the column stays, unused)
     "UPDATE task SET evening = 0;",
+    // v7: sync — global ids (filled in by `Store::init`), field stamps, tombstones, the outbox of
+    // changes to send, changes waiting for something they refer to, and sync settings
+    "ALTER TABLE task ADD COLUMN uid TEXT;
+    ALTER TABLE area ADD COLUMN uid TEXT;
+    ALTER TABLE tag ADD COLUMN uid TEXT;
+    ALTER TABLE checklist_item ADD COLUMN uid TEXT;
+    CREATE TABLE field_stamp (
+        uid   TEXT NOT NULL,
+        field TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        PRIMARY KEY (uid, field)
+    );
+    CREATE TABLE tombstone (
+        uid   TEXT PRIMARY KEY,
+        stamp TEXT NOT NULL
+    );
+    CREATE TABLE outbox (
+        seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity  TEXT NOT NULL,
+        row_id  INTEGER,
+        uid     TEXT,
+        field   TEXT,
+        op      TEXT NOT NULL,
+        old     TEXT,
+        derived INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE pending (
+        seq  INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid  TEXT NOT NULL,
+        line TEXT NOT NULL
+    );
+    CREATE TABLE sync_state (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

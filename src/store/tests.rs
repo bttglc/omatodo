@@ -185,20 +185,14 @@ fn two_processes_upgrading_at_once_take_turns() {
     // After an update the app and the reminder timer can both open the old database together.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("omagtd.db");
-    Store::open(&path)
-        .unwrap()
-        .conn
-        .execute_batch(
-            "DROP TABLE holiday;
-             DROP TABLE holiday_year;
-             DROP INDEX task_template;
-             ALTER TABLE task DROP COLUMN repeat_rule;
-             ALTER TABLE task DROP COLUMN repeat_template_id;
-             ALTER TABLE task DROP COLUMN reminder;
-             ALTER TABLE task DROP COLUMN reminded_on;
-             PRAGMA user_version = 3;",
-        )
-        .unwrap();
+    // A version-3 database, as an older omagtd left it (in WAL mode, as omagtd always opens it).
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.pragma_update(None, "journal_mode", "WAL").unwrap();
+    for sql in &super::schema::MIGRATIONS[..3] {
+        old.execute_batch(sql).unwrap();
+    }
+    old.execute_batch("PRAGMA user_version = 3;").unwrap();
+    drop(old);
     let first = rusqlite::Connection::open(&path).unwrap();
     first.execute_batch("BEGIN IMMEDIATE").unwrap();
     first
@@ -654,11 +648,207 @@ fn evening_marks_are_cleared_on_upgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("omagtd.db");
     {
-        let store = Store::open(&path).unwrap();
-        store.insert(NewTask { title: "Read".into(), start: Start::Anytime, start_date: Some(d("2026-10-09")), now: 1, ..NewTask::default() }).unwrap();
-        store.conn.execute_batch("UPDATE task SET evening = 1; PRAGMA user_version = 5;").unwrap();
+        // A version-5 database with a to-do marked evening.
+        let old = rusqlite::Connection::open(&path).unwrap();
+        for sql in &super::schema::MIGRATIONS[..5] {
+            old.execute_batch(sql).unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO task (title, start, start_date, evening, created, modified) VALUES ('Read', 1, '2026-10-09', 1, 1, 1);
+             PRAGMA user_version = 5;",
+        )
+        .unwrap();
     }
     let store = Store::open(&path).unwrap();
     let marked: i64 = store.conn.query_row("SELECT count(*) FROM task WHERE evening != 0", [], |r| r.get(0)).unwrap();
     assert_eq!(marked, 0, "This Evening is gone: its to-dos are plain Today to-dos");
+}
+
+// ----- sync: ids, capture, undo -----
+
+fn capturing() -> Store {
+    let store = Store::in_memory().unwrap();
+    store.set_sync_state("capture", "1").unwrap();
+    store
+}
+
+fn ops(store: &Store) -> Vec<(String, String, Option<String>)> {
+    store.outbox().unwrap().into_iter().map(|r| (r.entity, r.op, r.field)).collect()
+}
+
+fn op(entity: &str, op: &str, field: Option<&str>) -> (String, String, Option<String>) {
+    (entity.to_string(), op.to_string(), field.map(str::to_string))
+}
+
+#[test]
+fn migration_gives_every_row_a_uid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    {
+        let store = Store::open(&path).unwrap();
+        let task = new(&store, "Call mom");
+        store.insert_area("Home").unwrap();
+        store.set_task_tags(task, &["Errands".to_string()]).unwrap();
+        store.add_checklist_item(task, "Buy card").unwrap();
+        store.conn.execute_batch("UPDATE task SET uid = NULL; UPDATE area SET uid = NULL; UPDATE tag SET uid = NULL; UPDATE checklist_item SET uid = NULL;").unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    for table in ["task", "area", "tag", "checklist_item"] {
+        let missing: i64 = store.conn.query_row(&format!("SELECT count(*) FROM {table} WHERE uid IS NULL"), [], |r| r.get(0)).unwrap();
+        assert_eq!(missing, 0, "{table}");
+    }
+    let tag: String = store.conn.query_row("SELECT uid FROM tag", [], |r| r.get(0)).unwrap();
+    assert_eq!(tag, crate::sync::ids::tag_uid("errands"), "a tag is its name");
+    let task = store.all_tasks().unwrap().pop().unwrap();
+    assert_eq!(store.id_of("task", &task.uid).unwrap(), Some(task.id));
+    assert_eq!(store.uid_of("task", task.id).unwrap(), Some(task.uid));
+}
+
+#[test]
+fn capture_is_off_until_sync_is_on() {
+    let store = Store::in_memory().unwrap();
+    let id = new(&store, "Call mom");
+    store.update_title(id, "Call dad", 200).unwrap();
+    assert!(store.outbox().unwrap().is_empty());
+}
+
+#[test]
+fn capture_records_each_field_change() {
+    let store = capturing();
+    let id = new(&store, "Call mom");
+    assert_eq!(ops(&store), [op("task", "create", None)]);
+    let uid = store.uid_of("task", id).unwrap().unwrap();
+    assert_eq!(store.outbox().unwrap()[0].uid.as_deref(), Some(uid.as_str()));
+    store.clear_outbox(i64::MAX).unwrap();
+    store.update_notes(id, "Ask about Sunday", 200).unwrap();
+    store.update_title(id, "Call dad", 300).unwrap();
+    let rows = store.outbox().unwrap();
+    let fields: Vec<_> = rows.iter().filter_map(|r| r.field.clone()).collect();
+    assert!(fields.contains(&"notes".to_string()) && fields.contains(&"title".to_string()), "{fields:?}");
+    assert_eq!(rows.iter().find(|r| r.field.as_deref() == Some("notes")).unwrap().old.as_deref(), Some(""), "notes keep where they started");
+    assert!(!fields.contains(&"uid".to_string()) && !fields.contains(&"reminded_on".to_string()));
+    store.clear_outbox(i64::MAX).unwrap();
+    store.set_trashed(id, true, 400).unwrap();
+    store.empty_trash().unwrap();
+    let rows = store.outbox().unwrap();
+    let delete = rows.iter().find(|r| r.op == "delete").expect("a delete");
+    assert_eq!((delete.entity.as_str(), delete.uid.as_deref()), ("task", Some(uid.as_str())));
+}
+
+#[test]
+fn tag_links_are_keyed_by_uids() {
+    let store = capturing();
+    let id = new(&store, "Call mom");
+    store.clear_outbox(i64::MAX).unwrap();
+    store.set_task_tags(id, &["Calls".to_string()]).unwrap();
+    let task = store.uid_of("task", id).unwrap().unwrap();
+    let link = store.outbox().unwrap().into_iter().find(|r| r.entity == "link").expect("a link");
+    assert_eq!(link.uid, Some(format!("{task}:{}", crate::sync::ids::tag_uid("calls"))));
+    store.clear_outbox(i64::MAX).unwrap();
+    store.set_task_tags(id, &[]).unwrap();
+    let gone = store.outbox().unwrap().into_iter().find(|r| r.entity == "link").expect("a removed link");
+    assert_eq!((gone.op.as_str(), gone.uid), ("delete", Some(format!("{task}:{}", crate::sync::ids::tag_uid("calls")))));
+}
+
+#[test]
+fn nothing_is_captured_while_applying() {
+    let store = capturing();
+    let id = new(&store, "Call mom");
+    store.clear_outbox(i64::MAX).unwrap();
+    store.without_capture(|| store.update_title(id, "Call dad", 200)).unwrap();
+    assert!(store.outbox().unwrap().is_empty());
+    store.update_title(id, "Call mom", 300).unwrap();
+    assert!(!store.outbox().unwrap().is_empty(), "capture comes back afterwards");
+}
+
+#[test]
+fn automatic_changes_are_marked_derived() {
+    let store = capturing();
+    let today = d("2026-10-11");
+    let id = new(&store, "Dentist");
+    store.apply_placement(id, &placement(When::Date(today), d("2026-10-09")), 100).unwrap();
+    store.clear_outbox(i64::MAX).unwrap();
+    assert_eq!(store.promote_due(today, 200).unwrap(), 1);
+    let rows = store.outbox().unwrap();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r.derived), "{rows:?}");
+    store.update_title(id, "Dentist at 9", 300).unwrap();
+    assert!(store.outbox().unwrap().iter().any(|r| !r.derived), "a person's edit is not derived");
+}
+
+#[test]
+fn repeat_instances_get_stable_uids() {
+    let make = || {
+        // The template reaches every device from the one that made it, with the same ids.
+        let store = capturing();
+        let id = new(&store, "Water plants");
+        let rule = crate::domain::repeat::parse_rule("every day").unwrap().unwrap();
+        store.add_checklist_item(id, "Fern").unwrap();
+        store.set_repeat(id, Some(&rule), d("2026-10-10"), 100).unwrap();
+        store.conn.execute_batch("UPDATE task SET uid = 'T' || id; UPDATE checklist_item SET uid = 'C' || id;").unwrap();
+        store.run_repeats(d("2026-10-11"), 200).unwrap();
+        let mut instances: Vec<String> = store
+            .all_tasks()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.repeat_template.is_some())
+            .map(|t| t.uid)
+            .collect();
+        instances.sort();
+        let mut items: Vec<String> =
+            store.conn.prepare("SELECT uid FROM checklist_item").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        items.sort();
+        (instances, items)
+    };
+    let (a, b) = (make(), make());
+    assert!(!a.0.is_empty());
+    assert_eq!(a, b, "two devices make the same copies, checklists included");
+}
+
+#[test]
+fn undo_sends_only_differences() {
+    let store = capturing();
+    let a = new(&store, "Call mom");
+    let _b = new(&store, "Buy milk");
+    store.set_task_tags(a, &["Calls".to_string()]).unwrap();
+    store.clear_outbox(i64::MAX).unwrap();
+    let before = store.snapshot().unwrap();
+    store.update_title(a, "Call dad", 200).unwrap();
+    store.clear_outbox(i64::MAX).unwrap();
+    store.restore(&before).unwrap();
+    let rows = store.outbox().unwrap();
+    assert!(rows.iter().all(|r| r.op == "update"), "no deletes or creates: {rows:?}");
+    assert!(rows.iter().any(|r| r.field.as_deref() == Some("title")));
+    assert!(rows.len() <= 2, "title (and modified) only: {rows:?}");
+    assert_eq!(get(&store, a).title, "Call mom");
+}
+
+#[test]
+fn undo_of_a_delete_makes_a_new_item() {
+    let store = capturing();
+    let a = new(&store, "Call mom");
+    let old_uid = store.uid_of("task", a).unwrap().unwrap();
+    let before = store.snapshot().unwrap();
+    store.set_trashed(a, true, 200).unwrap();
+    store.empty_trash().unwrap();
+    store.conn.execute("INSERT INTO tombstone (uid, stamp) VALUES (?1, '1.0.X')", [&old_uid]).unwrap();
+    store.clear_outbox(i64::MAX).unwrap();
+    store.restore(&before).unwrap();
+    let back = get(&store, a);
+    assert_ne!(back.uid, old_uid, "a deleted item never comes back under its old id");
+    let rows = store.outbox().unwrap();
+    assert!(rows.iter().any(|r| r.op == "create" && r.uid.as_deref() == Some(back.uid.as_str())), "{rows:?}");
+}
+
+#[test]
+fn ties_sort_by_uid() {
+    use crate::domain::rules::{list_tasks, Ctx};
+    use crate::domain::task::ListId;
+    use crate::domain::world::World;
+    let mut a = Task::new_open(1, "a");
+    let mut b = Task::new_open(2, "b");
+    a.uid = "zzz".into();
+    b.uid = "aaa".into();
+    let ctx = Ctx { today: d("2026-10-11"), now: 0, log_cutoff: i64::MIN };
+    let order: Vec<i64> = list_tasks(&World::new(vec![a, b], vec![]), ListId::Inbox, &ctx).into_iter().map(|t| t.id).collect();
+    assert_eq!(order, [2, 1], "same position: by uid, never by the local id");
 }

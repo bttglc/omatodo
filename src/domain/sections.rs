@@ -156,7 +156,7 @@ pub fn grouped_sections(world: &World, list: ListId, members: Vec<Task>, _ctx: &
             _ => {}
         }
     }
-    section_projects.sort_by_key(|p| (p.index, p.id));
+    section_projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
 
     let in_section = |t: &Task| match t.kind {
         Kind::Project => projects_head,
@@ -174,7 +174,7 @@ pub fn grouped_sections(world: &World, list: ListId, members: Vec<Task>, _ctx: &
     let mut sections = vec![Section::plain("", loose_in(None))];
     sections.extend(section_projects.iter().filter(|p| p.area.is_none()).map(|p| project_section(p)));
     let mut areas: Vec<_> = world.areas.iter().collect();
-    areas.sort_by_key(|a| (a.index, a.id));
+    areas.sort_by_key(|a| (a.index, a.uid.clone()));
     for area in areas {
         let projects: Vec<Section> =
             section_projects.iter().filter(|p| p.area == Some(area.id)).map(|p| project_section(p)).collect();
@@ -211,14 +211,14 @@ pub fn area_sections(world: &World, area: i64, ctx: &Ctx) -> Vec<Section> {
         .filter(|t| t.kind == Kind::Todo && !t.is_template() && t.area == Some(area) && is_live(t, ctx))
         .cloned()
         .collect();
-    todos.sort_by_key(|t| (t.index, t.id));
+    todos.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
     let mut projects: Vec<Task> = world
         .tasks
         .iter()
         .filter(|t| t.kind == Kind::Project && t.area == Some(area) && is_live(t, ctx))
         .cloned()
         .collect();
-    projects.sort_by_key(|p| (super::rules::bucket(p, ctx) == super::rules::Bucket::Someday, p.index, p.id));
+    projects.sort_by_key(|p| (super::rules::bucket(p, ctx) == super::rules::Bucket::Someday, p.index, p.created, p.uid.clone()));
     vec![Section::plain("", todos), Section::plain("", projects)]
 }
 
@@ -354,7 +354,7 @@ mod hierarchy_tests {
                 task(9, Heading, a, Some(2), None, None),
                 task(10, Todo, a, Some(2), None, Some(9)),
             ],
-            vec![Area { id: 100, title: "Home".into(), index: 0 }],
+            vec![Area { id: 100, title: "Home".into(), index: 0, uid: "100".into() }],
         )
     }
 

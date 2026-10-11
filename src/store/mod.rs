@@ -2,9 +2,13 @@
 
 mod schema;
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::domain::area::Area;
@@ -15,10 +19,39 @@ use crate::domain::repeat::{self, RepeatMode, Rule};
 use crate::domain::tag::{ChecklistItem, Tag};
 use crate::domain::task::{Kind, Start, Status, Task};
 use crate::domain::when::{promotion_order, Placement};
+use crate::sync::capture::{self, ITEM_TABLES, LINK};
+use crate::sync::ids;
 
 pub struct Store {
     conn: Connection,
+    flags: Arc<SyncFlags>,
 }
+
+/// What the change-recording triggers ask about the writes being made right now.
+#[derive(Debug, Default)]
+struct SyncFlags {
+    /// Other devices' changes are being applied: they are not recorded again.
+    applying: AtomicBool,
+    /// omagtd is making automatic changes (promotion into Today, repeat copies).
+    derived: AtomicBool,
+}
+
+/// A change waiting to be sent: an item created, deleted, or one field of it updated. `uid` is
+/// `None` when the row is gone again (nothing to send).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxRow {
+    pub seq: i64,
+    pub entity: String,
+    pub uid: Option<String>,
+    pub field: Option<String>,
+    pub op: String,
+    /// Where the notes started, for a notes change.
+    pub old: Option<String>,
+    pub derived: bool,
+}
+
+/// Tables whose rows have a global `uid`.
+const UID_TABLES: [&str; 4] = ["task", "area", "tag", "checklist_item"];
 
 /// Every user table's rows at one moment; `Store::restore` puts them back (undo/redo).
 #[derive(Debug, Clone)]
@@ -80,7 +113,146 @@ impl Store {
     fn init(mut conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
         schema::migrate(&mut conn)?;
-        Ok(Store { conn })
+        let flags = Arc::new(SyncFlags::default());
+        for (name, which) in [(capture::APPLYING_FN, 0), (capture::DERIVED_FN, 1)] {
+            let flags = flags.clone();
+            conn.create_scalar_function(name, 0, FunctionFlags::SQLITE_UTF8, move |_| {
+                let flag = if which == 0 { &flags.applying } else { &flags.derived };
+                Ok(i64::from(flag.load(Ordering::SeqCst)))
+            })?;
+        }
+        let store = Store { conn, flags };
+        store.prepare_sync()?;
+        Ok(store)
+    }
+
+    /// Every row gets a global id (rows just migrated or imported have none yet), and this
+    /// connection records changes while sync is on.
+    fn prepare_sync(&self) -> Result<()> {
+        let missing: i64 = self.conn.query_row(
+            "SELECT (SELECT count(*) FROM task WHERE uid IS NULL) + (SELECT count(*) FROM area WHERE uid IS NULL)
+                  + (SELECT count(*) FROM tag WHERE uid IS NULL) + (SELECT count(*) FROM checklist_item WHERE uid IS NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        if missing > 0 {
+            self.fill_missing_uids()?;
+        }
+        self.conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS task_uid ON task(uid);
+             CREATE UNIQUE INDEX IF NOT EXISTS area_uid ON area(uid);
+             CREATE UNIQUE INDEX IF NOT EXISTS tag_uid ON tag(uid);
+             CREATE UNIQUE INDEX IF NOT EXISTS checklist_item_uid ON checklist_item(uid);",
+        )?;
+        self.conn.execute_batch(&capture::session_sql())?;
+        Ok(())
+    }
+
+    fn fill_missing_uids(&self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for table in ["task", "area", "checklist_item"] {
+            tx.execute(&format!("UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL"), [])?;
+        }
+        let tags: Vec<(i64, String)> = tx
+            .prepare("SELECT id, title FROM tag WHERE uid IS NULL")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, title) in tags {
+            tx.execute("UPDATE tag SET uid = ?2 WHERE id = ?1", params![id, ids::tag_uid(&title)])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ----- sync -----
+
+    pub fn sync_state(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM sync_state WHERE key = ?1", [key], |row| row.get(0)).optional()?)
+    }
+
+    pub fn set_sync_state(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    fn capturing(&self) -> Result<bool> {
+        Ok(self.sync_state("capture")?.as_deref() == Some("1"))
+    }
+
+    pub fn uid_of(&self, table: &str, id: i64) -> Result<Option<String>> {
+        anyhow::ensure!(UID_TABLES.contains(&table), "no ids in {table}");
+        Ok(self.conn.query_row(&format!("SELECT uid FROM {table} WHERE id = ?1"), [id], |row| row.get(0)).optional()?.flatten())
+    }
+
+    pub fn id_of(&self, table: &str, uid: &str) -> Result<Option<i64>> {
+        anyhow::ensure!(UID_TABLES.contains(&table), "no ids in {table}");
+        Ok(self.conn.query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), [uid], |row| row.get(0)).optional()?)
+    }
+
+    /// The changes waiting to be sent, oldest first.
+    pub fn outbox(&self) -> Result<Vec<OutboxRow>> {
+        // Rows recorded on insert carry the row's local id; its uid is looked up now.
+        let rows: Vec<(OutboxRow, Option<i64>)> = self
+            .conn
+            .prepare("SELECT seq, entity, uid, field, op, old, derived, row_id FROM outbox ORDER BY seq")?
+            .query_map([], |r| {
+                let row = OutboxRow {
+                    seq: r.get(0)?,
+                    entity: r.get(1)?,
+                    uid: r.get(2)?,
+                    field: r.get(3)?,
+                    op: r.get(4)?,
+                    old: r.get(5)?,
+                    derived: r.get(6)?,
+                };
+                Ok((row, r.get(7)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.into_iter()
+            .map(|(mut row, row_id)| {
+                if let (None, Some(id)) = (&row.uid, row_id) {
+                    row.uid = self.uid_for_row(&row.entity, id)?;
+                }
+                Ok(row)
+            })
+            .collect()
+    }
+
+    fn uid_for_row(&self, entity: &str, row: i64) -> Result<Option<String>> {
+        let sql = match entity {
+            LINK => "SELECT t.uid || ':' || g.uid FROM task_tag l JOIN task t ON t.id = l.task_id JOIN tag g ON g.id = l.tag_id WHERE l.rowid = ?1",
+            "task" => "SELECT uid FROM task WHERE id = ?1",
+            "area" => "SELECT uid FROM area WHERE id = ?1",
+            "tag" => "SELECT uid FROM tag WHERE id = ?1",
+            "checklist" => "SELECT uid FROM checklist_item WHERE id = ?1",
+            other => anyhow::bail!("unknown outbox entity {other}"),
+        };
+        Ok(self.conn.query_row(sql, [row], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Forgets the outbox up to and including `seq` (they have been written out).
+    pub fn clear_outbox(&self, seq: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM outbox WHERE seq <= ?1", [seq])?;
+        Ok(())
+    }
+
+    /// Runs `f` without recording its changes (other devices' changes being applied).
+    pub fn without_capture<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let before = self.flags.applying.swap(true, Ordering::SeqCst);
+        let result = f();
+        self.flags.applying.store(before, Ordering::SeqCst);
+        result
+    }
+
+    /// Runs `f`, recording its changes as automatic consequences (they never beat a person's edit).
+    fn derived<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let before = self.flags.derived.swap(true, Ordering::SeqCst);
+        let result = f();
+        self.flags.derived.store(before, Ordering::SeqCst);
+        result
     }
 
     /// Rows changed through this connection since it opened; compare before/after an action to see
@@ -111,6 +283,12 @@ impl Store {
     /// Replaces all user data with a snapshot (ids are not reused afterwards). Which reminders were
     /// already sent is kept: a notification can't be taken back, so undo must not send it again.
     pub fn restore(&self, snapshot: &Snapshot) -> Result<()> {
+        // With sync on, only what really differs is sent (the rows are rewritten wholesale below).
+        let before = if self.capturing()? { Some(self.snapshot()?) } else { None };
+        self.without_capture(|| self.restore_rows(snapshot, before.as_ref()))
+    }
+
+    fn restore_rows(&self, snapshot: &Snapshot, before: Option<&Snapshot>) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let sent: Vec<(i64, String)> = tx
             .prepare("SELECT id, reminded_on FROM task WHERE reminded_on IS NOT NULL")?
@@ -136,6 +314,9 @@ impl Store {
                 "INSERT INTO setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![NOTICE_SENT_KEY, day],
             )?;
+        }
+        if let Some(before) = before {
+            record_differences(&tx, before, snapshot)?;
         }
         tx.commit()?;
         Ok(())
@@ -269,7 +450,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, notes, status, start, start_date, idx, today_idx,
                     stop_time, trashed, created, modified, kind, project_id, area_id, heading_id,
-                    deadline, deadline_suppressed, repeat_rule, repeat_template_id, reminder, reminded_on
+                    deadline, deadline_suppressed, repeat_rule, repeat_template_id, reminder, reminded_on, uid
              FROM task ORDER BY id",
         )?;
         let tasks = stmt.query_map([], task_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -428,9 +609,11 @@ impl Store {
     }
 
     pub fn all_tags(&self) -> Result<Vec<Tag>> {
-        let mut stmt = self.conn.prepare("SELECT id, title, idx FROM tag ORDER BY idx, id")?;
+        let mut stmt = self.conn.prepare("SELECT id, title, idx, uid FROM tag ORDER BY idx, uid")?;
         let tags = stmt
-            .query_map([], |row| Ok(Tag { id: row.get(0)?, title: row.get(1)?, index: row.get(2)? }))?
+            .query_map([], |row| {
+                Ok(Tag { id: row.get(0)?, title: row.get(1)?, index: row.get(2)?, uid: row.get::<_, Option<String>>(3)?.unwrap_or_default() })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(tags)
     }
@@ -447,11 +630,7 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [task])?;
         for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-            tx.execute(
-                "INSERT OR IGNORE INTO tag (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag))",
-                params![name, INDEX_STEP],
-            )?;
-            let tag: i64 = tx.query_row("SELECT id FROM tag WHERE title = ?1", [name], |row| row.get(0))?;
+            let tag = ensure_tag(&tx, name)?;
             tx.execute("INSERT OR IGNORE INTO task_tag (task_id, tag_id) VALUES (?1, ?2)", params![task, tag])?;
         }
         tx.commit()?;
@@ -460,7 +639,7 @@ impl Store {
 
     pub fn all_checklist_items(&self) -> Result<Vec<ChecklistItem>> {
         let mut stmt =
-            self.conn.prepare("SELECT id, task_id, title, done, idx FROM checklist_item ORDER BY task_id, idx, id")?;
+            self.conn.prepare("SELECT id, task_id, title, done, idx, uid FROM checklist_item ORDER BY task_id, idx, uid")?;
         let items = stmt
             .query_map([], |row| {
                 Ok(ChecklistItem {
@@ -469,6 +648,7 @@ impl Store {
                     title: row.get(2)?,
                     done: row.get(3)?,
                     index: row.get(4)?,
+                    uid: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -574,7 +754,7 @@ impl Store {
         // IMMEDIATE takes the write lock before reading, so the app and the reminder timer can't
         // both decide an instance is missing and create it twice.
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match self.run_repeats_locked(today, now) {
+        match self.derived(|| self.run_repeats_locked(today, now)) {
             Ok(created) => {
                 self.conn.execute_batch("COMMIT")?;
                 Ok(created)
@@ -641,7 +821,7 @@ impl Store {
         if open {
             return Ok(None);
         }
-        Ok(Some(self.create_instance(template.id, repeat::next_after(&rule, today), now)?))
+        Ok(Some(self.derived(|| self.create_instance(template.id, repeat::next_after(&rule, today), now))?))
     }
 
     fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<i64> {
@@ -682,20 +862,18 @@ impl Store {
     }
 
     pub fn all_areas(&self) -> Result<Vec<Area>> {
-        let mut stmt = self.conn.prepare("SELECT id, title, idx FROM area ORDER BY idx, id")?;
+        let mut stmt = self.conn.prepare("SELECT id, title, idx, uid FROM area ORDER BY idx, uid")?;
         let areas = stmt
-            .query_map([], |row| Ok(Area { id: row.get(0)?, title: row.get(1)?, index: row.get(2)? }))?
+            .query_map([], |row| {
+                Ok(Area { id: row.get(0)?, title: row.get(1)?, index: row.get(2)?, uid: row.get::<_, Option<String>>(3)?.unwrap_or_default() })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(areas)
     }
 
     /// The tag named `title` (any case), created at the end of the tag list when missing.
     pub fn insert_tag(&self, title: &str) -> Result<i64> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO tag (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag))",
-            params![title, INDEX_STEP],
-        )?;
-        Ok(self.conn.query_row("SELECT id FROM tag WHERE title = ?1 COLLATE NOCASE", [title], |row| row.get(0))?)
+        Ok(ensure_tag(&self.conn, title)?)
     }
 
     pub fn insert_area(&self, title: &str) -> Result<i64> {
@@ -738,6 +916,10 @@ impl Store {
 
     /// Moves scheduled tasks whose day has come into Today, on top, oldest date first.
     pub fn promote_due(&self, today: Day, now: i64) -> Result<usize> {
+        self.derived(|| self.promote_due_now(today, now))
+    }
+
+    fn promote_due_now(&self, today: Day, now: i64) -> Result<usize> {
         let order = promotion_order(&self.all_tasks()?, today);
         if order.is_empty() {
             return Ok(0);
@@ -811,21 +993,145 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
             .get::<_, Option<String>>(20)?
             .and_then(|t| NaiveTime::parse_from_str(&t, "%H:%M").ok()),
         reminded_on: row.get::<_, Option<String>>(21)?.as_deref().and_then(day::from_text),
+        uid: row.get::<_, Option<String>>(22)?.unwrap_or_default(),
     })
 }
 
 /// Adds one instance of a repeat template, dated `date`, with the template's tags and checklist.
 fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<i64> {
+    // The copy's id comes from the template's and the day, so devices making it make the same item.
+    let template_uid: String = conn.query_row("SELECT uid FROM task WHERE id = ?1", [template], |row| row.get(0))?;
+    let uid = ids::instance_uid(&template_uid, date);
+    if let Some(existing) = conn.query_row("SELECT id FROM task WHERE uid = ?1", [&uid], |row| row.get(0)).optional()? {
+        return Ok(existing);
+    }
     conn.execute(
         "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
-                           idx, reminder, repeat_template_id, created, modified)
-         SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, id, ?3, ?3
+                           idx, reminder, repeat_template_id, created, modified, uid)
+         SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, id, ?3, ?3, ?4
          FROM task WHERE id = ?1",
-        params![template, day::to_text(date), now],
+        params![template, day::to_text(date), now, uid],
     )?;
     let instance = conn.last_insert_rowid();
     copy_extras(conn, template, instance)?;
     Ok(instance)
+}
+
+fn column_names(conn: &Connection, table: &str) -> Result<Vec<String>> {
+    Ok(conn.prepare(&format!("SELECT * FROM {table} LIMIT 0"))?.column_names().into_iter().map(str::to_string).collect())
+}
+
+/// Puts in the outbox what changed between two snapshots: items created and deleted, fields
+/// updated, tag links added and removed. A row that comes back after its deletion was sent gets a
+/// new id: a deleted item never comes back under its old one.
+fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) -> Result<()> {
+    use rusqlite::types::Value;
+    let send = |entity: &str, uid: &str, field: Option<&str>, op: &str, old: Option<String>| {
+        conn.execute(
+            "INSERT INTO outbox (entity, uid, field, op, old, derived) VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+            params![entity, uid, field, op, old],
+        )
+    };
+    let rows_of = |snapshot: &Snapshot, table: &str| -> Vec<Vec<Value>> {
+        snapshot.tables.iter().find(|(t, _)| *t == table).map(|(_, rows)| rows.clone()).unwrap_or_default()
+    };
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for (table, entity, fields) in ITEM_TABLES {
+        let columns = column_names(conn, table)?;
+        let at = |name: &str| columns.iter().position(|c| c == name);
+        let Some(uid_at) = at("uid") else { continue };
+        let by_uid = |rows: Vec<Vec<Value>>| -> HashMap<String, Vec<Value>> {
+            rows.into_iter()
+                .filter_map(|row| match &row[uid_at] {
+                    Value::Text(uid) => Some((uid.clone(), row)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (old, new) = (by_uid(rows_of(before, table)), by_uid(rows_of(after, table)));
+        for (uid, row) in &new {
+            match old.get(uid) {
+                None => {
+                    let deleted: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tombstone WHERE uid = ?1)", [uid], |r| r.get(0))?;
+                    let uid = if deleted {
+                        let fresh = ids::new_uid();
+                        conn.execute(&format!("UPDATE {table} SET uid = ?2 WHERE uid = ?1"), params![uid, fresh])?;
+                        renamed.insert(uid.clone(), fresh.clone());
+                        fresh
+                    } else {
+                        uid.clone()
+                    };
+                    send(entity, &uid, None, "create", None)?;
+                }
+                Some(was) => {
+                    for field in fields.iter().copied() {
+                        let Some(i) = at(field) else { continue };
+                        if was[i] != row[i] {
+                            let old = match (&was[i], field) {
+                                (Value::Text(text), "notes") => Some(text.clone()),
+                                _ => None,
+                            };
+                            send(entity, uid, Some(field), "update", old)?;
+                        }
+                    }
+                }
+            }
+        }
+        for uid in old.keys().filter(|uid| !new.contains_key(*uid)) {
+            send(entity, uid, None, "delete", None)?;
+        }
+    }
+    let links = |snapshot: &Snapshot, renamed: &HashMap<String, String>| -> Result<HashSet<String>> {
+        let uids = |table: &str| -> Result<HashMap<i64, String>> {
+            let columns = column_names(conn, table)?;
+            let (id_at, uid_at) = (columns.iter().position(|c| c == "id"), columns.iter().position(|c| c == "uid"));
+            let (Some(id_at), Some(uid_at)) = (id_at, uid_at) else { return Ok(HashMap::new()) };
+            Ok(rows_of(snapshot, table)
+                .into_iter()
+                .filter_map(|row| match (&row[id_at], &row[uid_at]) {
+                    (Value::Integer(id), Value::Text(uid)) => Some((*id, renamed.get(uid).cloned().unwrap_or_else(|| uid.clone()))),
+                    _ => None,
+                })
+                .collect())
+        };
+        let (tasks, tags) = (uids("task")?, uids("tag")?);
+        let columns = column_names(conn, "task_tag")?;
+        let (task_at, tag_at) = (columns.iter().position(|c| c == "task_id"), columns.iter().position(|c| c == "tag_id"));
+        let (Some(task_at), Some(tag_at)) = (task_at, tag_at) else { return Ok(HashSet::new()) };
+        Ok(rows_of(snapshot, "task_tag")
+            .into_iter()
+            .filter_map(|row| match (&row[task_at], &row[tag_at]) {
+                (Value::Integer(task), Value::Integer(tag)) => Some(format!("{}:{}", tasks.get(task)?, tags.get(tag)?)),
+                _ => None,
+            })
+            .collect())
+    };
+    let (old, new) = (links(before, &HashMap::new())?, links(after, &renamed)?);
+    for link in new.difference(&old) {
+        send(LINK, link, None, "create", None)?;
+    }
+    for link in old.difference(&new) {
+        send(LINK, link, None, "delete", None)?;
+    }
+    Ok(())
+}
+
+/// The tag named `name` (any case), created at the end of the tag list when missing. Its id is its
+/// name, so a tag made on two devices is one tag.
+fn ensure_tag(conn: &Connection, name: &str) -> rusqlite::Result<i64> {
+    let find = |conn: &Connection| {
+        conn.query_row("SELECT id FROM tag WHERE title = ?1 COLLATE NOCASE", [name], |row| row.get(0)).optional()
+    };
+    if let Some(id) = find(conn)? {
+        return Ok(id);
+    }
+    let uid = ids::tag_uid(name);
+    let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tag WHERE uid = ?1)", [&uid], |row| row.get(0))?;
+    conn.execute(
+        "INSERT INTO tag (title, idx, uid) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag), ?3)",
+        params![name, INDEX_STEP, if taken { ids::new_uid() } else { uid }],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 /// Copies tags and checklist items (unchecked) from one task to another.
@@ -834,10 +1140,17 @@ fn copy_extras(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
         "INSERT OR IGNORE INTO task_tag (task_id, tag_id) SELECT ?2, tag_id FROM task_tag WHERE task_id = ?1",
         params![from, to],
     )?;
-    conn.execute(
-        "INSERT INTO checklist_item (task_id, title, done, idx) SELECT ?2, title, 0, idx FROM checklist_item WHERE task_id = ?1",
-        params![from, to],
-    )?;
+    let to_uid: String = conn.query_row("SELECT uid FROM task WHERE id = ?1", [to], |row| row.get(0))?;
+    let items: Vec<(String, String, i64)> = conn
+        .prepare("SELECT uid, title, idx FROM checklist_item WHERE task_id = ?1 ORDER BY idx, uid")?
+        .query_map([from], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, title, idx) in items {
+        conn.execute(
+            "INSERT OR IGNORE INTO checklist_item (task_id, title, done, idx, uid) VALUES (?1, ?2, 0, ?3, ?4)",
+            params![to, title, idx, ids::checklist_copy_uid(&to_uid, &item)],
+        )?;
+    }
     Ok(())
 }
 

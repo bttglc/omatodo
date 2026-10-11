@@ -70,7 +70,7 @@ impl View {
                                 .cloned()
                                 .collect(),
                         );
-                        templates.sort_by_key(|t| (t.start_date.is_none(), t.start_date, t.id));
+                        templates.sort_by_key(|t| (t.start_date.is_none(), t.start_date, t.created, t.uid.clone()));
                         if !templates.is_empty() {
                             sections.push(Section {
                                 title: "Repeating".to_string(),

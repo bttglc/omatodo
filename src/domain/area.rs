@@ -5,4 +5,6 @@ pub struct Area {
     pub id: i64,
     pub title: String,
     pub index: i64,
+    /// Global id (sync).
+    pub uid: String,
 }

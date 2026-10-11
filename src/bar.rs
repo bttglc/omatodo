@@ -136,8 +136,10 @@ mod tests {
 
     fn today_todo(store: &Store, title: &str, day: u32) -> i64 {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 10, day);
+        // Each one made a second after the previous: lists keep creation order for equal positions.
+        let made = store.all_tasks().unwrap().len() as i64 + 1;
         store
-            .insert(NewTask { title: title.to_string(), start: Start::Anytime, start_date: date, now: 1, ..NewTask::default() })
+            .insert(NewTask { title: title.to_string(), start: Start::Anytime, start_date: date, now: made, ..NewTask::default() })
             .unwrap()
     }
 
@@ -176,7 +178,10 @@ mod tests {
     fn line_caps_the_tooltip_at_eight() {
         let store = Store::in_memory().unwrap();
         for n in 1..=11 {
-            today_todo(&store, &format!("Item {n}"), 10);
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 10, 10);
+            store
+                .insert(NewTask { title: format!("Item {n}"), start: Start::Anytime, start_date: date, today_index: n, now: 1, ..NewTask::default() })
+                .unwrap();
         }
         let line = line(&world(&store), &ctx(at(10, 10)), None, Icons::Nerd);
         let lines = tooltip_lines(&line);

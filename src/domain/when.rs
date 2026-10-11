@@ -41,7 +41,7 @@ pub fn due_for_promotion(task: &Task, today: Day) -> bool {
 /// Ids of tasks due for promotion, in the order they should appear at the top of Today.
 pub fn promotion_order(tasks: &[Task], today: Day) -> Vec<i64> {
     let mut due: Vec<&Task> = tasks.iter().filter(|t| due_for_promotion(t, today)).collect();
-    due.sort_by_key(|t| (t.start_date, t.index, t.id));
+    due.sort_by_key(|t| (t.start_date, t.index, t.created, t.uid.clone()));
     due.into_iter().map(|t| t.id).collect()
 }
 
