@@ -1,0 +1,7 @@
+//! Sync: one list on every device through a folder the user already syncs. Each device writes its
+//! own encrypted change files; every device applies everyone's changes field by field (newer stamp
+//! wins), so the same changes give the same list in any order. No terminal code lives here. The
+//! folder's format: `docs/sync-format.md`.
+
+pub mod clock;
+pub mod ids;
