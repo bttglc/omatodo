@@ -112,10 +112,6 @@ pub(super) const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
-    CREATE TABLE alias (
-        uid    TEXT PRIMARY KEY,
-        target TEXT NOT NULL
-    );
     CREATE TABLE batch (
         number INTEGER PRIMARY KEY,
         body   BLOB NOT NULL

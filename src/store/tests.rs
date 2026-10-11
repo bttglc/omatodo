@@ -852,3 +852,31 @@ fn ties_sort_by_uid() {
     let order: Vec<i64> = list_tasks(&World::new(vec![a, b], vec![]), ListId::Inbox, &ctx).into_iter().map(|t| t.id).collect();
     assert_eq!(order, [2, 1], "same position: by uid, never by the local id");
 }
+
+#[test]
+fn undo_keeps_a_new_tag() {
+    // Tags are names: never deleted by sync, so the same name is always the same tag everywhere.
+    let store = capturing();
+    let id = new(&store, "Call");
+    let before = store.snapshot().unwrap();
+    store.set_task_tags(id, &["Calls".to_string()]).unwrap();
+    store.clear_outbox(i64::MAX).unwrap();
+    store.restore(&before).unwrap();
+    assert_eq!(store.all_tags().unwrap().len(), 1, "the tag stays, unused");
+    assert!(store.task_tag_links().unwrap().is_empty(), "the tag is off the to-do");
+    assert!(!store.outbox().unwrap().iter().any(|r| r.entity == "tag" && r.op == "delete"), "no tag deletion goes out");
+}
+
+#[test]
+fn a_deleted_repeat_copy_is_not_made_again() {
+    let store = capturing();
+    let id = new(&store, "Water plants");
+    let rule = crate::domain::repeat::parse_rule("every day").unwrap().unwrap();
+    store.set_repeat(id, Some(&rule), d("2026-10-10"), 100).unwrap();
+    store.conn.execute_batch("UPDATE task SET uid = 'T' || id;").unwrap();
+    let template: String = store.conn.query_row("SELECT uid FROM task WHERE repeat_rule IS NOT NULL", [], |r| r.get(0)).unwrap();
+    let copy = crate::sync::ids::instance_uid(&template, d("2026-10-11"));
+    store.conn.execute("INSERT INTO tombstone (uid, stamp) VALUES (?1, '1.0.X')", [&copy]).unwrap();
+    store.run_repeats(d("2026-10-11"), 200).unwrap();
+    assert_eq!(store.id_of("task", &copy).unwrap(), None, "deleted means deleted");
+}

@@ -67,7 +67,8 @@ A file whose `history` differs from the folder's `history` file is ignored.
 
 - Items: random 128-bit ids (base58 or 32 hex characters; treat them as opaque text).
 - A tag's id is derived from its name: base58 of the first 16 bytes of SHA-256 of `tag:<name in
-  lowercase>`, so a tag made on two devices is one tag.
+  lowercase>`, so a tag made on two devices is one tag. Tags are never deleted (a delete for a tag
+  is ignored), so a name is always the same tag on every device.
 - A repeat's copy for a day: `instance:<template uid>:<YYYY-MM-DD>`, hashed the same way; a copied
   checklist item: `checklist:<copy uid>:<template item uid>`.
 - A link's id: `<task uid>:<tag uid>`.
@@ -81,8 +82,10 @@ has seen. Stamps compare by ms, counter, device, then automatic after not.
 Applying a change, field by field: the value with the higher stamp wins; equal stamps keep the larger
 value (compared as canonical JSON). A delete is final: later changes to that uid are dropped (links
 are never deleted, only `present: false`). A change that refers to an item not yet seen waits until
-it arrives; one that refers to a deleted item drops the reference (a to-do goes to the Inbox, a to-do
-under a deleted heading stays in its project). When notes were edited on two devices, the lines are
+it arrives; one that refers to a deleted item drops the reference, and only if that reference wins:
+a to-do goes to the Inbox, a heading or checklist item goes, a to-do under a deleted heading stays in
+its project. These consequences are stamped as automatic changes after the later of the reference
+and the deletion, so every device reaches them identically whichever arrived first. When notes were edited on two devices, the lines are
 merged against `base_notes`; lines changed on both sides keep both versions, the older first.
 
 Applying the same changes in any order, any number of times, gives the same list.
@@ -97,8 +100,11 @@ JSON: the whole list as one device has it.
  "tombstones":{"Gone…":"1791676900000.0.3fJ…"}}
 ```
 
-`covers` says which change files of each device the checkpoint already includes. A new device starts
-from the freshest checkpoint, then reads the change files after what it covers.
+`covers` says which change files of each device the checkpoint already includes. Tag links appear
+whether on or off (an "off" link with its stamp carries a removal). A new device applies every
+checkpoint in the folder (applying one is the same as applying its changes, in any order), then reads
+each device's change files after the furthest checkpoint's `covers`. A device that finds files it
+never read already trimmed applies a checkpoint that covers them; only when none does, it asks.
 
 ## Device files
 

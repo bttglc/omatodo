@@ -86,9 +86,13 @@ pub fn items(store: &Store) -> Result<BTreeMap<String, Item>> {
         .prepare("SELECT t.uid || ':' || g.uid FROM task_tag l JOIN task t ON t.id = l.task_id JOIN tag g ON g.id = l.tag_id")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for link in links {
+    // Every tag link with a stamp, on or off: a removal must reach a device that knew it on.
+    let mut known: Vec<String> = stamps.keys().filter(|(uid, field)| field == PRESENT && uid.contains(':')).map(|(uid, _)| uid.clone()).collect();
+    known.sort();
+    for link in known.into_iter().chain(links.iter().cloned()) {
+        let present = links.contains(&link);
         let stamp = stamp_of(&link, PRESENT);
-        out.insert(link, Item { kind: Kind::Link, fields: BTreeMap::from([(PRESENT.to_string(), (json!(true), stamp))]) });
+        out.insert(link, Item { kind: Kind::Link, fields: BTreeMap::from([(PRESENT.to_string(), (json!(present), stamp))]) });
     }
     Ok(out)
 }
@@ -243,18 +247,6 @@ fn uid_of(conn: &Connection, table: &str, id: i64) -> Result<Option<String>> {
     Ok(conn.query_row(&format!("SELECT uid FROM {table} WHERE id = ?1"), [id], |r| r.get(0)).optional()?.flatten())
 }
 
-/// A tag merged into another (two tags with one name) answers to the other's uid.
-fn resolve_alias(conn: &Connection, uid: &str) -> Result<String> {
-    let mut uid = uid.to_string();
-    for _ in 0..8 {
-        match conn.query_row("SELECT target FROM alias WHERE uid = ?1", [&uid], |r| r.get::<_, String>(0)).optional()? {
-            Some(target) => uid = target,
-            None => break,
-        }
-    }
-    Ok(uid)
-}
-
 /// A field's current value as in files (references as the other item's uid).
 fn current(conn: &Connection, table: &str, id: i64, column: &str) -> Result<Value> {
     let value: Sql = conn.query_row(&format!("SELECT {column} FROM {table} WHERE id = ?1"), [id], |r| r.get(0))?;
@@ -264,17 +256,18 @@ fn current(conn: &Connection, table: &str, id: i64, column: &str) -> Result<Valu
     })
 }
 
-/// Sets one field if the change wins over what is there; returns whether it did.
+/// Sets one field if the change wins over what is there: `None` when it lost, else whether the
+/// value changed.
 #[allow(clippy::too_many_arguments)]
-fn set_field(conn: &Connection, table: &str, id: i64, uid: &str, column: &str, value: &Value, sql: &Sql, stamp: &Stamp) -> Result<bool> {
+fn set_field(conn: &Connection, table: &str, id: i64, uid: &str, column: &str, value: &Value, sql: &Sql, stamp: &Stamp) -> Result<Option<bool>> {
     let field = format::field_name(column);
     let local = current(conn, table, id, column)?;
     if !wins(stamp, value, stamp_of(conn, uid, field)?.as_ref(), &local) {
-        return Ok(false);
+        return Ok(None);
     }
     conn.execute(&format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"), params![id, sql])?;
     set_stamp(conn, uid, field, stamp)?;
-    Ok(local != *value)
+    Ok(Some(local != *value))
 }
 
 fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Result<Outcome> {
@@ -282,8 +275,9 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
         return apply_link(conn, change, applied);
     }
     let table = table_of(change.kind);
-    let uid = if change.kind == Kind::Tag { resolve_alias(conn, &change.uid)? } else { change.uid.clone() };
-    if tombstone_of(conn, &uid)?.is_some() {
+    let uid = change.uid.clone();
+    // Tags are names: never deleted (so a name is always the same tag on every device).
+    if tombstone_of(conn, &uid)?.is_some() || (change.kind == Kind::Tag && change.op == Op::Delete) {
         return Ok(Outcome::Done);
     }
     let id = id_of(conn, table, &uid)?;
@@ -311,12 +305,23 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
                 if let Some(other_id) = id_of(conn, target, other)? {
                     values.push((column, value.clone(), Sql::Integer(other_id)));
                 } else if let Some(tomb) = tombstone_of(conn, other)? {
+                    if table == "checklist_item" {
+                        // A checklist item can't be without its to-do: it goes with it.
+                        let cause = derived_from(&change.stamp.clone().max(tomb));
+                        bury(conn, &uid, &cause)?;
+                        if let Some(id) = id {
+                            delete_row(conn, table, id, &cause)?;
+                        }
+                        return Ok(Outcome::Done);
+                    }
                     values.push((column, Value::Null, Sql::Null));
                     gone.push((column, tomb));
                 } else {
                     return Ok(Outcome::Waiting(other.clone()));
                 }
             }
+            // A checklist item always has a to-do: a missing one is not written.
+            (Some(_), _) if table == "checklist_item" => {}
             (Some(_), _) => values.push((column, Value::Null, Sql::Null)),
             (None, value) => values.push((column, value.clone(), to_sql(value))),
         }
@@ -325,14 +330,9 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
         Some(id) => id,
         None if change.op == Op::Update => return Ok(Outcome::Waiting(uid)),
         None => {
-            if table == "tag"
-                && let Some(merged) = merge_tag_by_name(conn, &uid, &values)?
-            {
-                // The same name as a tag here: one tag, under the smaller uid, on every device.
-                let mut as_update = change.clone();
-                as_update.uid = merged;
-                as_update.op = Op::Update;
-                return apply_one(conn, &as_update, applied);
+            if table == "tag" && name_taken(conn, &values)? {
+                // A tag's id is its name, so this can't happen; never break sync over it.
+                return Ok(Outcome::Done);
             }
             insert_row(conn, table, &uid, &values, &change.stamp)?;
             applied.changed += 1;
@@ -342,6 +342,7 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
         }
     };
     let mut changed = false;
+    let mut won: Vec<&str> = Vec::new();
     for (column, value, sql) in &values {
         if *column == "notes"
             && let Some(base) = &change.base_notes
@@ -351,14 +352,22 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
             changed = true;
             continue;
         }
-        if set_field(conn, table, id, &uid, column, value, sql, &change.stamp)? {
-            changed = true;
-            count_removal(table, column, value, applied);
+        match set_field(conn, table, id, &uid, column, value, sql, &change.stamp)? {
+            Some(true) => {
+                won.push(column);
+                changed = true;
+                count_removal(table, column, value, applied);
+            }
+            Some(false) => won.push(column),
+            None => {}
         }
     }
     if changed {
         applied.changed += 1;
     }
+    // Consequences only of references that took effect (an older move into a deleted project
+    // changes nothing).
+    let gone: Vec<(&str, Stamp)> = gone.into_iter().filter(|(column, _)| won.contains(column)).collect();
     repair(conn, table, id, &uid, &gone, &change.stamp, applied)?;
     Ok(Outcome::Done)
 }
@@ -395,30 +404,10 @@ fn insert_row(conn: &Connection, table: &str, uid: &str, values: &[(&str, Value,
     Ok(())
 }
 
-/// For an incoming tag whose name is taken by another tag here: the two become one, under the
-/// smaller uid (the larger answers to it from now on). Returns the uid that stays.
-fn merge_tag_by_name(conn: &Connection, uid: &str, values: &[(&str, Value, Sql)]) -> Result<Option<String>> {
-    let Some(title) = values.iter().find(|(c, _, _)| *c == "title").and_then(|(_, v, _)| v.as_str()) else { return Ok(None) };
-    let Some((other_id, other)) = conn
-        .query_row("SELECT id, uid FROM tag WHERE title = ?1 COLLATE NOCASE AND uid != ?2", params![title, uid], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    if other.as_str() < uid {
-        conn.execute("INSERT OR REPLACE INTO alias (uid, target) VALUES (?1, ?2)", params![uid, other])?;
-        return Ok(Some(other));
-    }
-    conn.execute("UPDATE tag SET uid = ?2 WHERE id = ?1", params![other_id, uid])?;
-    conn.execute("UPDATE field_stamp SET uid = ?2 WHERE uid = ?1", params![other, uid])?;
-    conn.execute(
-        "UPDATE field_stamp SET uid = substr(uid, 1, length(uid) - length(?1)) || ?2 WHERE uid LIKE '%:' || ?1",
-        params![other, uid],
-    )?;
-    conn.execute("INSERT OR REPLACE INTO alias (uid, target) VALUES (?1, ?2)", params![other, uid])?;
-    Ok(Some(uid.to_string()))
+/// Whether a tag with the incoming tag's name (any case) is already here under another id.
+fn name_taken(conn: &Connection, values: &[(&str, Value, Sql)]) -> Result<bool> {
+    let Some(title) = values.iter().find(|(c, _, _)| *c == "title").and_then(|(_, v, _)| v.as_str()) else { return Ok(false) };
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM tag WHERE title = ?1 COLLATE NOCASE)", [title], |r| r.get(0))?)
 }
 
 /// Two edits of the same notes: merged against the text both started from, and the merged text
@@ -520,7 +509,7 @@ fn delete_row(conn: &Connection, table: &str, id: i64, stamp: &Stamp) -> Result<
 /// A tag on a to-do: on or off, newest wins; never deleted for good.
 fn apply_link(conn: &Connection, change: &Change, applied: &mut Applied) -> Result<Outcome> {
     let Some((task, tag)) = change.uid.split_once(':') else { return Ok(Outcome::Done) };
-    let tag = resolve_alias(conn, tag)?;
+    let tag = tag.to_string();
     if tombstone_of(conn, task)?.is_some() || tombstone_of(conn, &tag)?.is_some() {
         return Ok(Outcome::Done);
     }
@@ -684,6 +673,20 @@ mod tests {
     }
 
     #[test]
+    fn an_older_move_into_a_deleted_project_changes_nothing() {
+        let (s, mut clock) = store();
+        let mut q = task("Q", "Garden", 10);
+        q.fields.insert("kind".into(), json!(1));
+        let mut p = task("P", "Kitchen", 10);
+        p.fields.insert("kind".into(), json!(1));
+        apply(&s, &[q, p, task("X", "Buy tiles", 11), set("X", "project", json!("Q"), 30, "R"), set("X", "start", json!(1), 30, "R")], &mut clock).unwrap();
+        apply(&s, &[change("P", Kind::Task, Op::Delete, json!({}), at(40, "R"))], &mut clock).unwrap();
+        apply(&s, &[set("X", "project", json!("P"), 20, "Q")], &mut clock).unwrap();
+        let fields = &values(&s)["X"];
+        assert_eq!((fields["project"].clone(), fields["start"].clone()), (json!("Q"), json!(1)), "the newer move stands; no Inbox");
+    }
+
+    #[test]
     fn heading_gone_keeps_the_project() {
         let (s, mut clock) = store();
         let mut project = task("P", "Kitchen", 10);
@@ -697,6 +700,16 @@ mod tests {
         apply(&s, &[project, heading, todo, change("H", Kind::Task, Op::Delete, json!({}), at(20, "R"))], &mut clock).unwrap();
         let fields = &values(&s)["X"];
         assert_eq!((fields["project"].clone(), fields["heading"].clone()), (json!("P"), Value::Null));
+    }
+
+    #[test]
+    fn checklist_item_of_a_deleted_todo_goes() {
+        let (s, mut clock) = store();
+        apply(&s, &[task("X", "Buy tiles", 10), change("X", Kind::Task, Op::Delete, json!({}), at(20, "R"))], &mut clock).unwrap();
+        let item = change("C", Kind::Checklist, Op::Create, json!({"task": "X", "title": "Grout", "done": 0, "index": 10}), at(15, "P"));
+        let moved = change("C2", Kind::Checklist, Op::Update, json!({"task": "X"}), at(25, "P"));
+        apply(&s, &[item, moved], &mut clock).unwrap();
+        assert!(s.all_checklist_items().unwrap().is_empty());
     }
 
     #[test]
@@ -715,16 +728,35 @@ mod tests {
     }
 
     #[test]
-    fn tag_with_a_taken_name_merges() {
+    fn tags_are_never_deleted() {
         let (s, mut clock) = store();
-        let x = s.insert(crate::store::NewTask { title: "Buy tiles".into(), now: 1, ..Default::default() }).unwrap();
-        s.set_task_tags(x, &["Errands".to_string()]).unwrap();
-        let other = change("Zz9", Kind::Tag, Op::Create, json!({"title": "errands", "index": 20}), at(10, "R"));
-        let x_uid = s.uid_of("task", x).unwrap().unwrap();
-        let link = change(&format!("{x_uid}:Zz9"), Kind::Link, Op::Update, json!({"present": true}), at(11, "R"));
-        apply(&s, &[other, link], &mut clock).unwrap();
-        assert_eq!(s.all_tags().unwrap().len(), 1, "one tag per name");
-        assert_eq!(s.task_tag_links().unwrap().len(), 1, "the link points at the tag that stays");
+        let uid = crate::sync::ids::tag_uid("errands");
+        apply(&s, &[change(&uid, Kind::Tag, Op::Create, json!({"title": "errands", "index": 10}), at(10, "R"))], &mut clock).unwrap();
+        apply(&s, &[change(&uid, Kind::Tag, Op::Delete, json!({}), at(20, "R"))], &mut clock).unwrap();
+        assert_eq!(s.all_tags().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn removed_tags_travel_in_checkpoints() {
+        let uid = crate::sync::ids::tag_uid("calls");
+        let tag = change(&uid, Kind::Tag, Op::Create, json!({"title": "calls", "index": 10}), at(9, "R"));
+        let link = |present: bool, ms: i64| change(&format!("X:{uid}"), Kind::Link, Op::Update, json!({ "present": present }), at(ms, "R"));
+        let (old, mut c1) = store();
+        apply(&old, &[task("X", "Call", 5), tag.clone(), link(true, 10)], &mut c1).unwrap();
+        let (new, mut c2) = store();
+        apply(&new, &[task("X", "Call", 5), tag, link(true, 10), link(false, 20)], &mut c2).unwrap();
+        let checkpoint = |s: &Store| crate::sync::format::Checkpoint {
+            version: 1,
+            history: "H".into(),
+            device: "D".into(),
+            covers: Default::default(),
+            items: items(s).unwrap(),
+            tombstones: Default::default(),
+        };
+        let (late, mut c3) = store();
+        apply_checkpoint(&late, &checkpoint(&old), &mut c3).unwrap();
+        apply_checkpoint(&late, &checkpoint(&new), &mut c3).unwrap();
+        assert!(late.task_tag_links().unwrap().is_empty(), "the removal is in the newer checkpoint");
     }
 
     #[test]

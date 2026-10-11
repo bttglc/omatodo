@@ -136,29 +136,44 @@ impl Engine {
         Ok(doomed.len())
     }
 
-    /// For a new device: starts from the freshest checkpoint in the folder. Returns whether there
-    /// was one.
+    /// For a new device: starts from the checkpoints in the folder. All of them are applied —
+    /// applying a checkpoint is like applying every change in it, in any order — so each device's
+    /// trimmed changes are covered by at least its own. Returns whether there were any.
     pub fn start_from_checkpoint(&mut self, store: &Store) -> Result<bool> {
-        let mut best: Option<Checkpoint> = None;
+        let checkpoints = self.checkpoints()?;
+        let mut hlc = clock(store, &self.device)?;
+        for checkpoint in &checkpoints {
+            self.take_checkpoint(store, checkpoint, &mut hlc)?;
+        }
+        store.set_sync_state("clock", &hlc.last.to_string())?;
+        Ok(!checkpoints.is_empty())
+    }
+
+    /// The readable checkpoints of this history in the folder.
+    fn checkpoints(&self) -> Result<Vec<Checkpoint>> {
+        let mut found = Vec::new();
         for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device) {
             let Ok(bytes) = fs::read(self.layout.checkpoint(&other)) else { continue };
             let Ok(plain) = self.key.decrypt(&bytes) else { continue };
             let Ok(checkpoint) = Checkpoint::from_bytes(&plain) else { continue };
-            let total = |c: &Checkpoint| c.covers.values().sum::<u64>();
-            if checkpoint.history == self.history && best.as_ref().is_none_or(|b| total(&checkpoint) > total(b)) {
-                best = Some(checkpoint);
+            if checkpoint.history == self.history {
+                found.push(checkpoint);
             }
         }
-        let Some(checkpoint) = best else { return Ok(false) };
-        let mut hlc = clock(store, &self.device)?;
-        apply::apply_checkpoint(store, &checkpoint, &mut hlc)?;
+        Ok(found)
+    }
+
+    /// Applies a checkpoint and moves "seen" up to what it covers.
+    fn take_checkpoint(&self, store: &Store, checkpoint: &Checkpoint, hlc: &mut Hlc) -> Result<()> {
+        apply::apply_checkpoint(store, checkpoint, hlc)?;
         for (device, n) in &checkpoint.covers {
-            if *device != self.device {
-                store.set_sync_state(&format!("seen:{device}"), &n.to_string())?;
+            let key = format!("seen:{device}");
+            let seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
+            if *device != self.device && *n > seen {
+                store.set_sync_state(&key, &n.to_string())?;
             }
         }
-        store.set_sync_state("clock", &hlc.last.to_string())?;
-        Ok(true)
+        Ok(())
     }
 
     /// The person agreed to a mass change from `device`: the next sync applies it.
@@ -242,10 +257,22 @@ impl Engine {
             let key = format!("seen:{other}");
             let mut seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
             let numbers = self.layout.change_numbers(&other)?;
-            if numbers.first().is_some_and(|first| *first > seen + 1) {
-                // Files this device never read are gone: never merge silently.
-                report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
-                continue;
+            if let Some(&first) = numbers.first()
+                && first > seen + 1
+            {
+                // Files this device never read were trimmed. A checkpoint that covers them stands in
+                // for them (it is those changes, applied); without one, never merge silently: ask.
+                let covering = self.checkpoints()?.into_iter().filter(|c| c.covers.get(&other).is_some_and(|n| n + 1 >= first));
+                let mut healed = false;
+                for checkpoint in covering {
+                    self.take_checkpoint(store, &checkpoint, hlc)?;
+                    healed = true;
+                }
+                seen = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
+                if !healed || first > seen + 1 {
+                    report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
+                    continue;
+                }
             }
             let approved: u64 = store.sync_state(&format!("brake_ok:{other}"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
             let mut removals = 0;
@@ -673,6 +700,31 @@ mod tests {
         ec.sync_once(&c, T + 5000).unwrap();
         assert_eq!(titles(&c), ["Buy milk", "Call mom"]);
         assert_eq!(c.task_tag_links().unwrap().len(), 1, "tags come along");
+    }
+
+    #[test]
+    fn a_gap_a_checkpoint_covers_heals_itself() {
+        // C starts from B's old checkpoint; A has since trimmed further (C wasn't listed yet).
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        eb.sync_once(&b, T).unwrap();
+        add(&a, "One");
+        ea.sync_once(&a, T + 1000).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        eb.trim(&b, T + 2500).unwrap();
+        add(&b, "From B");
+        eb.sync_once(&b, T + 2600).unwrap();
+        eb.trim(&b, T + 2700).unwrap();
+        add(&a, "Two");
+        ea.sync_once(&a, T + 3000).unwrap();
+        eb.sync_once(&b, T + 4000).unwrap();
+        assert!(ea.trim(&a, T + 5000).unwrap() > 0, "A trimmed what B read");
+        let (c, mut ec) = device(&f, "C");
+        assert!(ec.start_from_checkpoint(&c).unwrap());
+        let report = ec.sync_once(&c, T + 6000).unwrap();
+        assert_eq!(report.paused, None, "no question: the checkpoints cover everything trimmed");
+        assert_eq!(titles(&c), ["From B", "One", "Two"]);
     }
 
     #[test]

@@ -321,6 +321,16 @@ impl Store {
             )?;
         }
         if let Some(before) = before {
+            // Tags are names, never deleted by sync: undoing a new tag keeps it, unused.
+            if let Some((_, tags)) = before.tables.iter().find(|(t, _)| *t == "tag")
+                && let Some(first) = tags.first()
+            {
+                let placeholders = vec!["?"; first.len()].join(", ");
+                let mut insert = tx.prepare(&format!("INSERT OR IGNORE INTO tag VALUES ({placeholders})"))?;
+                for row in tags {
+                    insert.execute(rusqlite::params_from_iter(row.iter()))?;
+                }
+            }
             record_differences(&tx, before, snapshot)?;
         }
         tx.commit()?;
@@ -798,8 +808,7 @@ impl Store {
                 params![template.id, day::to_text(occurrence)],
                 |row| row.get(0),
             )?;
-            if !exists {
-                insert_instance(&self.conn, template.id, occurrence, now)?;
+            if !exists && insert_instance(&self.conn, template.id, occurrence, now)?.is_some() {
                 created += 1;
             }
             self.exec("UPDATE task SET start_date = ?2 WHERE id = ?1", params![template.id, day::to_text(next)])?;
@@ -826,10 +835,10 @@ impl Store {
         if open {
             return Ok(None);
         }
-        Ok(Some(self.derived(|| self.create_instance(template.id, repeat::next_after(&rule, today), now))?))
+        self.derived(|| self.create_instance(template.id, repeat::next_after(&rule, today), now))
     }
 
-    fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<i64> {
+    fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
         let instance = insert_instance(&tx, template, date, now)?;
         tx.commit()?;
@@ -1003,12 +1012,17 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
 }
 
 /// Adds one instance of a repeat template, dated `date`, with the template's tags and checklist.
-fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<i64> {
+/// The template's copy for `date`; `None` when that copy was deleted (it isn't made again).
+fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<Option<i64>> {
     // The copy's id comes from the template's and the day, so devices making it make the same item.
     let template_uid: String = conn.query_row("SELECT uid FROM task WHERE id = ?1", [template], |row| row.get(0))?;
     let uid = ids::instance_uid(&template_uid, date);
     if let Some(existing) = conn.query_row("SELECT id FROM task WHERE uid = ?1", [&uid], |row| row.get(0)).optional()? {
-        return Ok(existing);
+        return Ok(Some(existing));
+    }
+    let deleted: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tombstone WHERE uid = ?1)", [&uid], |row| row.get(0))?;
+    if deleted {
+        return Ok(None);
     }
     conn.execute(
         "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
@@ -1019,7 +1033,7 @@ fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rus
     )?;
     let instance = conn.last_insert_rowid();
     copy_extras(conn, template, instance)?;
-    Ok(instance)
+    Ok(Some(instance))
 }
 
 fn column_names(conn: &Connection, table: &str) -> Result<Vec<String>> {
@@ -1082,7 +1096,7 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
                 }
             }
         }
-        for uid in old.keys().filter(|uid| !new.contains_key(*uid)) {
+        for uid in old.keys().filter(|uid| !new.contains_key(*uid) && table != "tag") {
             send(entity, uid, None, "delete", None)?;
         }
     }
@@ -1130,11 +1144,14 @@ fn ensure_tag(conn: &Connection, name: &str) -> rusqlite::Result<i64> {
     if let Some(id) = find(conn)? {
         return Ok(id);
     }
+    // Tags are never deleted by sync, so a name's id is always free unless this database holds a tag
+    // from before tags were names (then any id will do).
     let uid = ids::tag_uid(name);
     let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tag WHERE uid = ?1)", [&uid], |row| row.get(0))?;
+    let uid = if taken { ids::new_uid() } else { uid };
     conn.execute(
         "INSERT INTO tag (title, idx, uid) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag), ?3)",
-        params![name, INDEX_STEP, if taken { ids::new_uid() } else { uid }],
+        params![name, INDEX_STEP, uid],
     )?;
     Ok(conn.last_insert_rowid())
 }
