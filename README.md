@@ -1,6 +1,6 @@
 # omagtd
 
-A keyboard-only to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
+A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
 
 ## Install on Omarchy
 
