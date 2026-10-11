@@ -1,0 +1,404 @@
+//! Adding a to-do from one line, as every omagtd does it (the terminal's `omagtd add` and quick
+//! entry, the phone's capture bar): markers anywhere, a schedule at the end, a question before
+//! anything new is created.
+
+use anyhow::{anyhow, Result};
+use chrono::{DateTime, Local};
+use crate::domain::day::Day;
+use crate::domain::parse::DateOrder;
+use crate::domain::repeat;
+use crate::domain::task::{Kind, Start};
+use crate::domain::title::{self, NewName, ParsedTitle, Places, Schedule, SpanKind};
+use crate::domain::when::{placement, When};
+use crate::domain::world::World;
+use crate::domain::sidebar::Place;
+use crate::domain::task::ListId;
+use crate::store::{NewTask, Store, INDEX_STEP};
+
+/// A day as omagtd says it everywhere (as Upcoming does): Today, Tomorrow, a weekday within the
+/// next six days, else "Fri, Oct 16".
+pub fn day_words(day: Day, today: Day) -> String {
+    match (day - today).num_days() {
+        0 => "Today".to_string(),
+        1 => "Tomorrow".to_string(),
+        2..=6 => day.format("%A").to_string(),
+        _ => day.format("%a, %b %-d").to_string(),
+    }
+}
+
+/// A schedule in plain words: "Tomorrow at 09:00", "Weekdays at 09:30 from Monday · due Friday".
+/// Empty when the schedule says nothing.
+pub fn describe(schedule: &Schedule, today: Day) -> String {
+    let day = schedule.when.map(|when| match when {
+        When::Today => "Today".to_string(),
+        When::Date(d) => day_words(d, today),
+        When::Anytime => "Anytime".to_string(),
+        When::Someday => "Someday".to_string(),
+        When::Inbox => "Inbox".to_string(),
+    });
+    let time = schedule.time.map(|t| t.format(" at %H:%M").to_string()).unwrap_or_default();
+    let mut parts = Vec::new();
+    match (&schedule.repeat, day) {
+        (Some(rule), Some(day)) => parts.push(format!("{}{time} from {day}", repeat::describe(rule))),
+        (Some(rule), None) => parts.push(format!("{}{time}", repeat::describe(rule))),
+        (None, Some(day)) => parts.push(format!("{day}{time}")),
+        (None, None) => {}
+    }
+    if let Some(deadline) = schedule.deadline {
+        let words = day_words(deadline, today);
+        let words = if (0..=1).contains(&(deadline - today).num_days()) { words.to_lowercase() } else { words };
+        parts.push(format!("due {words}"));
+    }
+    parts.join(" · ")
+}
+
+/// One capture: a title that may carry markers and a schedule, plus what the command line can
+/// give explicitly instead.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Entry<'a> {
+    pub title: &'a str,
+    pub notes: &'a str,
+    /// `--when`: the schedule, instead of one read off the title.
+    pub when: Option<&'a str>,
+    /// `--project` / `--area`: the container, instead of markers in the title.
+    pub project: Option<&'a str>,
+    pub area: Option<&'a str>,
+}
+
+/// What a capture resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub parsed: ParsedTitle,
+    /// The project's or area's name, for messages.
+    pub container: Option<String>,
+    /// Tag names, for messages.
+    pub tags: Vec<String>,
+    /// The day dates are said from ("Tomorrow").
+    pub today: Day,
+}
+
+impl Plan {
+    pub fn title(&self) -> &str {
+        &self.parsed.title
+    }
+
+    /// "Kitchen · Tomorrow · #errands", "Inbox", "Today at 09:00".
+    pub fn destination(&self) -> String {
+        let schedule = describe(&self.parsed.schedule, self.today);
+        let new = |kind: SpanKind| self.parsed.new_names.iter().find(|n| n.kind == kind);
+        let mut parts: Vec<String> = Vec::new();
+        match (new(SpanKind::Project), new(SpanKind::Area), &self.container) {
+            (Some(project), _, _) => parts.push(format!("new project \"{}\"", project.name)),
+            (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
+            (None, None, Some(name)) => parts.push(name.clone()),
+            (None, None, None) if self.parsed.schedule.when.is_none() => parts.push("Inbox".to_string()),
+            (None, None, None) => {}
+        }
+        parts.extend((!schedule.is_empty()).then_some(schedule));
+        parts.extend(self.tags.iter().map(|t| format!("#{t}")));
+        parts.extend(self.parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
+        parts.join(" · ")
+    }
+}
+
+/// Reads the line (or the explicit `--when` / `--project` / `--area`) into a plan; markers naming
+/// nothing are new names to create.
+pub fn plan(entry: &Entry, places: &Places, today: Day, order: DateOrder) -> Result<Plan> {
+    plan_with(entry, places, today, order, true)
+}
+
+/// Like `plan`, with markers naming nothing left as text (when creating was declined).
+pub fn plan_keeping_text(entry: &Entry, places: &Places, today: Day, order: DateOrder) -> Result<Plan> {
+    plan_with(entry, places, today, order, false)
+}
+
+fn plan_with(entry: &Entry, places: &Places, today: Day, order: DateOrder, allow_new: bool) -> Result<Plan> {
+    let mut parsed = match entry.when {
+        Some(text) => {
+            let mut parsed = title::parse_with(entry.title, places, None, allow_new);
+            parsed.schedule = title::schedule(text, today, order).map_err(|e| anyhow!(e))?;
+            parsed
+        }
+        None => title::parse_with(entry.title, places, Some((today, order)), allow_new),
+    };
+    for (name, sigil, noun) in [(entry.area, '%', "area"), (entry.project, '+', "project")] {
+        let Some(name) = name else { continue };
+        let found = title::parse_markers(&format!("{sigil}{name}"), places);
+        match (found.project, found.area) {
+            (Some(project), _) => (parsed.project, parsed.area) = (Some(project), None),
+            (None, Some(area)) => (parsed.project, parsed.area) = (None, Some(area)),
+            (None, None) => return Err(anyhow!("no {noun} named \u{201c}{name}\u{201d}")),
+        }
+    }
+    let container = match (parsed.project, parsed.area) {
+        (Some(id), _) => places.projects.iter().find(|(p, _, _)| *p == id).map(|(_, name, _)| name.clone()),
+        (None, Some(id)) => places.areas.iter().find(|(a, _)| *a == id).map(|(_, name)| name.clone()),
+        (None, None) => None,
+    };
+    let tags = parsed.tags.iter().filter_map(|id| places.tags.iter().find(|(t, _)| t == id)).map(|(_, n)| n.clone()).collect();
+    Ok(Plan { parsed, container, tags, today })
+}
+
+/// The projects, areas and tags markers can name, as the store holds them now.
+pub fn places(store: &Store) -> Result<Places> {
+    let world = World::new(store.all_tasks()?, store.all_areas()?).with_tags(store.all_tags()?, Vec::new());
+    Ok(Places::from_world(&world))
+}
+
+/// "project "Garden work" and tag "outdoor"": the new names, projects first, then areas, then tags.
+fn names_text(names: &[NewName]) -> String {
+    let kinds = [(SpanKind::Project, "project"), (SpanKind::Area, "area"), (SpanKind::Tag, "tag")];
+    let parts: Vec<String> = kinds
+        .iter()
+        .flat_map(|(kind, noun)| names.iter().filter(move |n| n.kind == *kind).map(move |n| format!("{noun} \"{}\"", n.name)))
+        .collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The question asked before a line creates something: `Create project "Garden work"?`.
+pub fn question(names: &[NewName]) -> String {
+    format!("Create {}?", names_text(names))
+}
+
+/// Creates what a line names but doesn't exist yet: areas first, then projects (in the line's
+/// area, or the new one), then tags. Reading the line again then finds them.
+pub fn create_names(store: &Store, parsed: &ParsedTitle, now: i64) -> Result<()> {
+    let mut area = parsed.area;
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Area) {
+        area = Some(store.insert_area(&new.name)?);
+    }
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Project) {
+        let last = store.all_tasks()?.iter().filter(|t| t.kind == Kind::Project && t.area == area).map(|t| t.index).max();
+        let index = last.map_or(0, |i| i + 10);
+        store.insert(NewTask { kind: Kind::Project, title: new.name.clone(), area, start: Start::Anytime, index, now, ..NewTask::default() })?;
+    }
+    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag) {
+        store.insert_tag(&new.name)?;
+    }
+    Ok(())
+}
+
+/// Sets what a schedule says beyond the When day: reminder, deadline and repeat. The repeat is
+/// anchored on the task's start date, so call this after placing the task.
+pub fn apply_schedule_extras(store: &Store, id: i64, schedule: &Schedule, today: Day, now: i64) -> Result<()> {
+    if schedule.time.is_some() {
+        store.set_reminder(id, schedule.time, now)?;
+    }
+    if schedule.deadline.is_some() {
+        store.set_deadline(id, schedule.deadline, now)?;
+    }
+    if let Some(rule) = &schedule.repeat {
+        store.set_repeat(id, Some(rule), today, now)?;
+    }
+    Ok(())
+}
+
+/// Adds a to-do (Inbox unless markers or a schedule say otherwise) and returns what was added.
+/// When the line names something new, `ask` gets the question: yes creates it, no leaves the
+/// markers as text.
+pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder, ask: &mut dyn FnMut(&str) -> bool) -> Result<Plan> {
+    let today = now.date_naive();
+    let mut plan = plan(entry, &places(store)?, today, order)?;
+    if !plan.parsed.new_names.is_empty() {
+        if ask(&question(&plan.parsed.new_names)) {
+            create_names(store, &plan.parsed, now.timestamp())?;
+            plan = self::plan(entry, &places(store)?, today, order)?;
+        } else {
+            plan = plan_keeping_text(entry, &places(store)?, today, order)?;
+        }
+    }
+    if plan.title().is_empty() {
+        return Err(anyhow!("the to-do needs a title"));
+    }
+    let parsed = &plan.parsed;
+    let mut new = NewTask { title: parsed.title.clone(), now: now.timestamp(), ..NewTask::default() };
+    if parsed.project.is_some() || parsed.area.is_some() {
+        (new.project, new.area, new.start) = (parsed.project, parsed.area, Start::Anytime);
+    }
+    let id = store.insert(new)?;
+    if !entry.notes.is_empty() {
+        store.update_notes(id, entry.notes, now.timestamp())?;
+    }
+    if !plan.tags.is_empty() {
+        store.set_task_tags(id, &plan.tags)?;
+    }
+    if let Some(when) = parsed.schedule.when {
+        store.apply_placement(id, &placement(when, today), now.timestamp())?;
+    }
+    apply_schedule_extras(store, id, &parsed.schedule, today, now.timestamp())?;
+    Ok(plan)
+}
+
+/// What a line typed in `place` will do, said under it: "→ Kitchen · Tomorrow at 09:00 · #calls";
+/// `None` until the line says something beyond a title.
+pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day) -> Option<String> {
+    let schedule = describe(&parsed.schedule, today);
+    let marked = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
+    if marked.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
+        return None;
+    }
+    let title = |place| crate::domain::sidebar::place_title(world, place);
+    let new = |kind: SpanKind| parsed.new_names.iter().find(|n| n.kind == kind);
+    // A likely typo comes first: it is what matters before Enter.
+    let mut parts: Vec<String> =
+        parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()).map(|(name, _)| format!("did you mean {name}? Tab")).collect();
+    match (new(SpanKind::Project), new(SpanKind::Area), marked) {
+        (Some(project), area, marked) => {
+            let area = area.map(|a| a.name.clone()).or(marked.map(title));
+            parts.push(match area {
+                Some(area) => format!("new project \"{}\" in {area}", project.name),
+                None => format!("new project \"{}\"", project.name),
+            });
+        }
+        (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
+        (None, None, Some(marked)) => parts.push(title(marked)),
+        (None, None, None) if parsed.schedule.when.is_none() => parts.push(title(place)),
+        (None, None, None) => {}
+    }
+    parts.extend((!schedule.is_empty()).then_some(schedule));
+    parts.extend(parsed.tags.iter().filter_map(|t| world.tag(*t)).map(|t| format!("#{}", t.title)));
+    parts.extend(parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
+    parts.extend(parsed.notes.iter().cloned());
+    Some(format!("→ {}", parts.join(" · ")))
+}
+
+/// What adding a line in a list did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Added {
+    /// The new to-do, and where it went ("Today", "Kitchen · Tomorrow · #calls").
+    Task { id: i64, destination: String },
+    /// The line names something new: this question comes first (then add again, answering).
+    Ask(String),
+    /// Nothing to add: an empty title, or a list nothing is added to (Logbook, Trash).
+    Nothing,
+}
+
+/// Adds the to-do a line describes, typed in `place`: the list decides where it goes (Today:
+/// today; Upcoming: tomorrow; Someday: later; a project or area: inside it) unless the line names
+/// a project or area; it comes last in its list. A line naming something new is asked about first
+/// (`create_new`: `None` asks, `Some(true)` creates it, `Some(false)` keeps the words as text).
+pub fn add_in(store: &Store, place: Place, line: &str, create_new: Option<bool>, today: Day, now: i64, order: DateOrder) -> Result<Added> {
+    if matches!(place, Place::List(ListId::Logbook | ListId::Trash)) {
+        return Ok(Added::Nothing);
+    }
+    let ts = now;
+    let entry = Entry { title: line, ..Entry::default() };
+    let mut plan = self::plan(&entry, &places(store)?, today, order)?;
+    if !plan.parsed.new_names.is_empty() {
+        match create_new {
+            None => return Ok(Added::Ask(question(&plan.parsed.new_names))),
+            Some(true) => {
+                create_names(store, &plan.parsed, ts)?;
+                plan = self::plan(&entry, &places(store)?, today, order)?;
+            }
+            Some(false) => plan = plan_keeping_text(&entry, &places(store)?, today, order)?,
+        }
+    }
+    if plan.title().trim().is_empty() {
+        return Ok(Added::Nothing);
+    }
+    let parsed = &plan.parsed;
+    let mut new = NewTask { title: parsed.title.clone(), now: ts, ..NewTask::default() };
+    match place {
+        Place::List(ListId::Inbox) => new.start = Start::Inbox,
+        Place::List(ListId::Today) => (new.start, new.start_date) = (Start::Anytime, Some(today)),
+        Place::List(ListId::Anytime) => new.start = Start::Anytime,
+        Place::List(ListId::Someday) => new.start = Start::Later,
+        Place::List(ListId::Upcoming) => (new.start, new.start_date) = (Start::Later, Some(today + chrono::Duration::days(1))),
+        Place::List(ListId::Logbook | ListId::Trash) => return Ok(Added::Nothing),
+        Place::Project(project) => (new.start, new.project) = (Start::Anytime, Some(project)),
+        Place::Area(area) => (new.start, new.area) = (Start::Anytime, Some(area)),
+    }
+    // Markers name the container outright; leaving the Inbox makes it Anytime.
+    if parsed.project.is_some() || parsed.area.is_some() {
+        (new.project, new.area, new.heading) = (parsed.project, parsed.area, None);
+        if new.start == Start::Inbox {
+            new.start = Start::Anytime;
+        }
+    }
+    let tasks = store.all_tasks()?;
+    let (project, area) = (new.project, new.area);
+    let last = |of: &dyn Fn(&crate::domain::task::Task) -> Option<i64>| tasks.iter().filter_map(of).max().map_or(0, |m| m + INDEX_STEP);
+    new.index = last(&|t| (t.project == project && t.area == area && t.kind == Kind::Todo).then_some(t.index));
+    new.today_index = last(&|t| Some(t.today_index));
+    let id = store.insert(new)?;
+    if !plan.tags.is_empty() {
+        store.set_task_tags(id, &plan.tags)?;
+    }
+    if let Some(when) = parsed.schedule.when {
+        store.apply_placement(id, &placement(when, today), ts)?;
+    }
+    apply_schedule_extras(store, id, &parsed.schedule, today, ts)?;
+    Ok(Added::Task { id, destination: plan.destination() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::rules::{list_tasks, Ctx};
+    use crate::domain::sidebar::Place;
+    use crate::domain::task::ListId;
+
+    fn now() -> DateTime<Local> {
+        chrono::TimeZone::with_ymd_and_hms(&Local, 2026, 10, 12, 9, 0, 0).unwrap()
+    }
+
+    fn titles(store: &Store, list: ListId) -> Vec<String> {
+        let world = World::new(store.all_tasks().unwrap(), store.all_areas().unwrap()).with_tags(store.all_tags().unwrap(), store.task_tag_links().unwrap());
+        let ctx = Ctx { today: now().date_naive(), now: now().timestamp(), log_cutoff: 0 };
+        list_tasks(&world, list, &ctx).into_iter().map(|t| t.title).collect()
+    }
+
+    fn add(store: &Store, place: Place, line: &str, create_new: Option<bool>) -> Added {
+        add_in(store, place, line, create_new, now().date_naive(), now().timestamp(), DateOrder::YearMonthDay).unwrap()
+    }
+
+    #[test]
+    fn adding_in_today_lands_today_and_last() {
+        let store = Store::in_memory().unwrap();
+        for line in ["Call mom", "Buy milk"] {
+            assert!(matches!(add(&store, Place::List(ListId::Today), line, None), Added::Task { .. }));
+        }
+        assert_eq!(titles(&store, ListId::Today), ["Call mom", "Buy milk"]);
+        assert!(titles(&store, ListId::Inbox).is_empty());
+        assert!(matches!(add(&store, Place::List(ListId::Inbox), "Idea", None), Added::Task { .. }));
+        assert_eq!(titles(&store, ListId::Inbox), ["Idea"]);
+    }
+
+    #[test]
+    fn adding_in_a_project_puts_it_inside_unless_the_line_says() {
+        let store = Store::in_memory().unwrap();
+        let kitchen = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        store.insert(NewTask { title: "Garden".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let Added::Task { id, .. } = add(&store, Place::Project(kitchen), "Buy tiles", None) else { panic!() };
+        assert_eq!(store.all_tasks().unwrap().iter().find(|t| t.id == id).unwrap().project, Some(kitchen));
+        let Added::Task { id, destination } = add(&store, Place::Project(kitchen), "Rake leaves +Garden tomorrow", None) else { panic!() };
+        assert_ne!(store.all_tasks().unwrap().iter().find(|t| t.id == id).unwrap().project, Some(kitchen));
+        assert_eq!(destination, "Garden · Tomorrow");
+    }
+
+    #[test]
+    fn a_new_name_is_asked_first() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(add(&store, Place::List(ListId::Inbox), "Plan trip +Holiday", None), Added::Ask("Create project \"Holiday\"?".into()));
+        assert!(store.all_tasks().unwrap().is_empty(), "nothing added before the answer");
+        let Added::Task { destination, .. } = add(&store, Place::List(ListId::Inbox), "Plan trip +Holiday", Some(true)) else { panic!() };
+        assert_eq!(destination, "Holiday");
+        let Added::Task { id, .. } = add(&store, Place::List(ListId::Inbox), "Visit +Rome", Some(false)) else { panic!() };
+        assert_eq!(store.all_tasks().unwrap().iter().find(|t| t.id == id).unwrap().title, "Visit +Rome", "kept as text");
+    }
+
+    #[test]
+    fn nothing_is_added_to_logbook_or_trash() {
+        let store = Store::in_memory().unwrap();
+        for list in [ListId::Logbook, ListId::Trash] {
+            assert_eq!(add(&store, Place::List(list), "Call mom", None), Added::Nothing);
+        }
+        assert_eq!(add(&store, Place::List(ListId::Inbox), "   ", None), Added::Nothing);
+        assert!(store.all_tasks().unwrap().is_empty());
+    }
+}

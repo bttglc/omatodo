@@ -29,6 +29,15 @@ fn sidebar_projects<'a>(world: &'a World, ctx: &Ctx, area: Option<i64>) -> Vec<&
     projects
 }
 
+/// A place's name: the list's, the project's or the area's.
+pub fn place_title(world: &World, place: Place) -> String {
+    match place {
+        Place::List(list) => list.title().to_string(),
+        Place::Project(id) => world.task(id).map_or_else(String::new, |t| t.title.clone()),
+        Place::Area(id) => world.area(id).map_or_else(String::new, |a| a.title.clone()),
+    }
+}
+
 pub fn sidebar_entries(world: &World, ctx: &Ctx) -> Vec<SidebarEntry> {
     use SidebarEntry::{Place as P, Spacer};
     let list = |l| P(Place::List(l), 0);

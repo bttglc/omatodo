@@ -2,6 +2,7 @@
 //! and sync. No terminal and no phone code: the terminal app and the phone app both build on it.
 
 pub mod backup;
+pub mod capture;
 pub mod clock;
 pub mod domain;
 pub mod export;

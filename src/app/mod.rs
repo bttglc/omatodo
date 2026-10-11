@@ -626,11 +626,7 @@ impl App {
 
     /// Display name of a place.
     pub fn place_title(&self, place: Place) -> String {
-        match place {
-            Place::List(list) => list.title().to_string(),
-            Place::Project(id) => self.world.task(id).map_or_else(String::new, |t| t.title.clone()),
-            Place::Area(id) => self.world.area(id).map_or_else(String::new, |a| a.title.clone()),
-        }
+        crate::domain::sidebar::place_title(&self.world, place)
     }
 
     /// Ids of the marked rows (multi-select), in the order they were marked.
@@ -724,34 +720,7 @@ impl App {
     /// Where the new to-do being typed will go, when markers or a date say something.
     pub fn new_todo_preview(&self) -> Option<String> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        let parsed = self.parse_title(editor.text());
-        let schedule = crate::capture::describe(&parsed.schedule, self.ctx.today);
-        let place = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
-        if place.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
-            return None;
-        }
-        let new = |kind: title::SpanKind| parsed.new_names.iter().find(|n| n.kind == kind);
-        // A likely typo comes first: it is what matters before Enter.
-        let mut parts: Vec<String> =
-            parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()).map(|(name, _)| format!("did you mean {name}? Tab")).collect();
-        match (new(title::SpanKind::Project), new(title::SpanKind::Area), place) {
-            (Some(project), area, place) => {
-                let area = area.map(|a| a.name.clone()).or(place.map(|p| self.place_title(p)));
-                parts.push(match area {
-                    Some(area) => format!("new project \"{}\" in {area}", project.name),
-                    None => format!("new project \"{}\"", project.name),
-                });
-            }
-            (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
-            (None, None, Some(place)) => parts.push(self.place_title(place)),
-            (None, None, None) if parsed.schedule.when.is_none() => parts.push(self.place_title(self.place)),
-            (None, None, None) => {}
-        }
-        parts.extend((!schedule.is_empty()).then_some(schedule));
-        parts.extend(parsed.tags.iter().filter_map(|t| self.world.tag(*t)).map(|t| format!("#{}", t.title)));
-        parts.extend(parsed.new_names.iter().filter(|n| n.kind == title::SpanKind::Tag).map(|n| format!("new tag \"{}\"", n.name)));
-        parts.extend(parsed.notes);
-        Some(format!("→ {}", parts.join(" · ")))
+        crate::capture::meaning(&self.parse_title(editor.text()), self.place, &self.world, self.ctx.today)
     }
 
     /// omagtd was updated on disk: the key bar says to reopen it.

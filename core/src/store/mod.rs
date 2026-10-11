@@ -97,7 +97,7 @@ pub enum OrderField {
 }
 
 /// Gap left between consecutive manual positions.
-const INDEX_STEP: i64 = 10;
+pub const INDEX_STEP: i64 = 10;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
