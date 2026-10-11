@@ -5,16 +5,69 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-/// `<synced folder>/omagtd-sync`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+use super::storage::{FsStorage, Storage};
+
+/// `<synced folder>/omagtd-sync`, and the storage its files are reached through.
+#[derive(Clone)]
 pub struct Layout {
     pub root: PathBuf,
+    pub storage: Arc<dyn Storage>,
 }
 
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layout").field("root", &self.root).finish()
+    }
+}
+
+impl PartialEq for Layout {
+    fn eq(&self, other: &Layout) -> bool {
+        self.root == other.root
+    }
+}
+
+impl Eq for Layout {}
+
 impl Layout {
+    /// A folder of plain files (a computer).
     pub fn new(root: impl Into<PathBuf>) -> Layout {
-        Layout { root: root.into() }
+        Layout::with_storage(root, Arc::new(FsStorage))
+    }
+
+    /// A folder reached through `storage` (a phone: `root` is relative to the picked folder).
+    pub fn with_storage(root: impl Into<PathBuf>, storage: Arc<dyn Storage>) -> Layout {
+        Layout { root: root.into(), storage }
+    }
+
+    pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.storage.read(path)
+    }
+
+    pub fn read_text(&self, path: &Path) -> io::Result<String> {
+        String::from_utf8(self.read(path)?).map_err(io::Error::other)
+    }
+
+    /// Writes a whole file (see `Storage::write`).
+    pub fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.storage.write(path, bytes)
+    }
+
+    pub fn make_dir(&self, dir: &Path) -> io::Result<()> {
+        self.storage.make_dir(dir)
+    }
+
+    pub fn remove(&self, path: &Path) -> io::Result<()> {
+        self.storage.remove(path)
+    }
+
+    pub fn remove_dir(&self, dir: &Path) -> io::Result<()> {
+        self.storage.remove_dir(dir)
+    }
+
+    pub fn is_dir(&self, path: &Path) -> bool {
+        self.storage.is_dir(path)
     }
 
     pub fn key(&self) -> PathBuf {
@@ -55,9 +108,12 @@ impl Layout {
 
     /// The numbers of a device's change files, smallest first.
     pub fn change_numbers(&self, device: &str) -> io::Result<Vec<u64>> {
-        let mut numbers: Vec<u64> = names(&self.device_dir(device))?
+        let mut numbers: Vec<u64> = self
+            .storage
+            .list(&self.device_dir(device))?
             .iter()
-            .filter_map(|name| name.strip_prefix("changes-")?.strip_suffix(".age")?.parse().ok())
+            .filter(|e| !e.is_dir)
+            .filter_map(|e| e.name.strip_prefix("changes-")?.strip_suffix(".age")?.parse().ok())
             .collect();
         numbers.sort_unstable();
         Ok(numbers)
@@ -65,8 +121,13 @@ impl Layout {
 
     /// Every device with a folder here.
     pub fn device_ids(&self) -> io::Result<Vec<String>> {
-        let mut ids: Vec<String> =
-            names(&self.devices())?.into_iter().filter(|name| !name.starts_with('.') && self.device_dir(name).is_dir()).collect();
+        let mut ids: Vec<String> = self
+            .storage
+            .list(&self.devices())?
+            .into_iter()
+            .filter(|e| e.is_dir && !e.name.starts_with('.'))
+            .map(|e| e.name)
+            .collect();
         ids.sort();
         Ok(ids)
     }
@@ -75,22 +136,13 @@ impl Layout {
     pub fn removals(&self) -> io::Result<Vec<(String, String)>> {
         let mut marks = Vec::new();
         for by in self.device_ids()? {
-            for removed in names(&self.removed_dir(&by))? {
-                if !removed.starts_with('.') {
-                    marks.push((by.clone(), removed));
+            for removed in self.storage.list(&self.removed_dir(&by))? {
+                if !removed.is_dir && !removed.name.starts_with('.') {
+                    marks.push((by.clone(), removed.name));
                 }
             }
         }
         Ok(marks)
-    }
-}
-
-/// The names in a folder; none when it doesn't exist.
-fn names(dir: &Path) -> io::Result<Vec<String>> {
-    match fs::read_dir(dir) {
-        Ok(entries) => Ok(entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e),
     }
 }
 

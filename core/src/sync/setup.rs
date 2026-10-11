@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
@@ -13,7 +14,8 @@ use super::apply;
 use super::clock::Hlc;
 use super::crypto::FolderKey;
 use super::engine::Engine;
-use super::folder::{write_atomic, Layout};
+use super::folder::Layout;
+use super::storage::{FileKeySafe, FsStorage, KeySafe, Storage};
 use super::ids;
 use crate::store::Store;
 
@@ -38,6 +40,10 @@ pub struct Here<'a> {
     pub store: &'a Store,
     pub data_dir: PathBuf,
     pub fingerprint: String,
+    /// Where the sync folder's files are reached (plain files on a computer).
+    pub storage: Arc<dyn Storage>,
+    /// Where this device keeps its folder key (`data_dir/sync.key` on a computer).
+    pub key_safe: Arc<dyn KeySafe>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,21 +72,37 @@ pub enum Joined {
 
 impl<'a> Here<'a> {
     pub fn new(store: &'a Store, data_dir: &Path, fingerprint: &str) -> Here<'a> {
-        Here { store, data_dir: data_dir.to_path_buf(), fingerprint: fingerprint.to_string() }
+        Here {
+            store,
+            data_dir: data_dir.to_path_buf(),
+            fingerprint: fingerprint.to_string(),
+            storage: Arc::new(FsStorage),
+            key_safe: Arc::new(FileKeySafe { path: data_dir.join(KEY_FILE) }),
+        }
+    }
+
+    /// The same device reaching its folder and keeping its key elsewhere (a phone).
+    pub fn with_storage(self, storage: Arc<dyn Storage>, key_safe: Arc<dyn KeySafe>) -> Here<'a> {
+        Here { storage, key_safe, ..self }
+    }
+
+    /// `omagtd-sync` inside the folder the person picked.
+    fn layout_in(&self, folder: &Path) -> Layout {
+        Layout::with_storage(folder.join(DIR), self.storage.clone())
     }
 
     /// Starts sync in a folder that has none yet.
     pub fn start(&self, folder: &Path, passphrase: &str, name: &str, now_ms: i64) -> Result<Engine> {
-        let layout = Layout::new(folder.join(DIR));
-        if layout.key().exists() {
+        let layout = self.layout_in(folder);
+        if layout.read(&layout.key()).is_ok() {
             bail!("This folder already has omagtd sync: join it instead");
         }
         let key = FolderKey::generate();
-        write_atomic(&layout.key(), &key.lock(passphrase)?)?;
+        layout.write(&layout.key(), &key.lock(passphrase)?)?;
         let history = ids::new_uid();
-        write_atomic(&layout.history(), history.as_bytes())?;
-        write_atomic(&layout.readme(), README.as_bytes())?;
-        fs::create_dir_all(layout.devices())?;
+        layout.write(&layout.history(), history.as_bytes())?;
+        layout.write(&layout.readme(), README.as_bytes())?;
+        layout.make_dir(&layout.devices())?;
         let mut engine = self.become_device(layout, key, &history, name)?;
         self.send_everything(&engine, now_ms, &HashSet::new())?;
         engine.sync_once(self.store, now_ms)?;
@@ -88,7 +110,7 @@ impl<'a> Here<'a> {
     }
 
     pub fn join(&self, folder: &Path, passphrase: &str, name: &str, now_ms: i64) -> Result<Joined> {
-        let (layout, key, history) = unlock(folder, passphrase)?;
+        let (layout, key, history) = self.unlock(folder, passphrase)?;
         let local = count_todos(self.store)?;
         if local == 0 {
             let mut engine = self.become_device(layout, key, &history, name)?;
@@ -101,7 +123,7 @@ impl<'a> Here<'a> {
     }
 
     pub fn resolve_join(&self, folder: &Path, passphrase: &str, name: &str, choice: JoinChoice, now_ms: i64) -> Result<Engine> {
-        let (layout, key, history) = unlock(folder, passphrase)?;
+        let (layout, key, history) = self.unlock(folder, passphrase)?;
         let mut engine = match choice {
             JoinChoice::UseShared => {
                 self.backup(now_ms)?;
@@ -120,7 +142,7 @@ impl<'a> Here<'a> {
             }
             JoinChoice::KeepMine => {
                 let history = ids::new_uid();
-                write_atomic(&layout.history(), history.as_bytes())?;
+                layout.write(&layout.history(), history.as_bytes())?;
                 let engine = self.become_device(layout, key, &history, name)?;
                 self.send_everything(&engine, now_ms, &HashSet::new())?;
                 engine
@@ -137,10 +159,10 @@ impl<'a> Here<'a> {
         if state("capture")?.as_deref() != Some("1") {
             return Ok(None);
         }
-        let secret = fs::read_to_string(self.data_dir.join(KEY_FILE)).context("this device's sync key is missing")?;
+        let secret = self.key_safe.load().context("this device's sync key is missing")?;
         let key = FolderKey::from_secret(&secret)?;
         let name = state("name")?.unwrap_or_default();
-        Ok(Some(Engine::new(Layout::new(folder), key, &device, &history, &name)))
+        Ok(Some(Engine::new(Layout::with_storage(folder, self.storage.clone()), key, &device, &history, &name)))
     }
 
     /// Whether this database was copied from another device (its fingerprint changed).
@@ -149,7 +171,7 @@ impl<'a> Here<'a> {
     }
 
     pub fn resolve_return(&self, engine: Engine, choice: ReturnChoice, now_ms: i64) -> Result<Engine> {
-        let history = fs::read_to_string(engine.layout.history()).context("The sync folder has no history file")?.trim().to_string();
+        let history = engine.layout.read_text(&engine.layout.history()).context("The sync folder has no history file")?.trim().to_string();
         let (layout, key, name) = (engine.layout, engine.key, engine.name);
         let mut engine = match choice {
             ReturnChoice::CatchUp => {
@@ -174,27 +196,21 @@ impl<'a> Here<'a> {
 
     /// Removes another device (everywhere): its changes stop being waited for.
     pub fn remove(&self, engine: &Engine, device: &str, now_ms: i64) -> Result<()> {
-        write_atomic(&engine.layout.removed_dir(&engine.device).join(device), now_ms.to_string().as_bytes())?;
+        engine.layout.write(&engine.layout.removed_dir(&engine.device).join(device), now_ms.to_string().as_bytes())?;
         Ok(())
     }
 
     /// Stops syncing on this device: its folder is deleted and its key forgotten.
     pub fn leave(&self, engine: Engine) -> Result<()> {
-        let dir = engine.layout.device_dir(&engine.device);
-        if dir.exists() {
-            fs::remove_dir_all(dir)?;
-        }
+        engine.layout.remove_dir(&engine.layout.device_dir(&engine.device))?;
         self.store.conn().execute("DELETE FROM sync_state WHERE key IN ('folder', 'device', 'history', 'name', 'fingerprint')", [])?;
         self.store.set_sync_state("capture", "0")?;
-        let key = self.data_dir.join(KEY_FILE);
-        if key.exists() {
-            fs::remove_file(key)?;
-        }
+        self.key_safe.forget()?;
         Ok(())
     }
 
     pub fn change_passphrase(&self, engine: &Engine, passphrase: &str) -> Result<()> {
-        write_atomic(&engine.layout.key(), &engine.key.lock(passphrase)?)?;
+        engine.layout.write(&engine.layout.key(), &engine.key.lock(passphrase)?)?;
         Ok(())
     }
 
@@ -202,14 +218,7 @@ impl<'a> Here<'a> {
     /// folder, readable only by the user), with nothing yet sent or read.
     fn become_device(&self, layout: Layout, key: FolderKey, history: &str, name: &str) -> Result<Engine> {
         let device = ids::new_uid();
-        fs::create_dir_all(&self.data_dir)?;
-        let key_path = self.data_dir.join(KEY_FILE);
-        write_atomic(&key_path, key.to_secret().as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))?;
-        }
+        self.key_safe.save(&key.to_secret())?;
         let conn = self.store.conn();
         conn.execute_batch(
             "DELETE FROM outbox; DELETE FROM batch; DELETE FROM pending;
@@ -261,12 +270,14 @@ impl<'a> Here<'a> {
     }
 }
 
-fn unlock(folder: &Path, passphrase: &str) -> Result<(Layout, FolderKey, String)> {
-    let layout = Layout::new(folder.join(DIR));
-    let locked = fs::read(layout.key()).context("There is no omagtd sync in that folder")?;
-    let key = FolderKey::unlock(&locked, passphrase)?;
-    let history = fs::read_to_string(layout.history()).context("The sync folder has no history file")?.trim().to_string();
-    Ok((layout, key, history))
+impl Here<'_> {
+    fn unlock(&self, folder: &Path, passphrase: &str) -> Result<(Layout, FolderKey, String)> {
+        let layout = self.layout_in(folder);
+        let locked = layout.read(&layout.key()).context("There is no omagtd sync in that folder")?;
+        let key = FolderKey::unlock(&locked, passphrase)?;
+        let history = layout.read_text(&layout.history()).context("The sync folder has no history file")?.trim().to_string();
+        Ok((layout, key, history))
+    }
 }
 
 /// The shared list, applied to a scratch database.

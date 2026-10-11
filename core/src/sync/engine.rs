@@ -6,7 +6,6 @@
 //! trims its own change files that every listed device has read, after writing a checkpoint.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -15,7 +14,7 @@ use serde_json::{json, Map, Value};
 use super::apply;
 use super::clock::{derived_from, is_far_ahead, Hlc, Stamp};
 use super::crypto::FolderKey;
-use super::folder::{write_atomic, Layout};
+use super::folder::Layout;
 use super::format::{Change, ChangeFile, Checkpoint, DeviceFile, FormatError, Kind, Op, PRESENT, VERSION};
 use crate::store::{OutboxRow, Store};
 
@@ -100,7 +99,7 @@ impl Engine {
         if self.fail_after == Some(1) {
             bail!("stopped after step 1 (test)");
         }
-        if !self.layout.root.is_dir() {
+        if !self.layout.is_dir(&self.layout.root) {
             report.paused = Some(Pause::FolderMissing);
             return Ok(report);
         }
@@ -142,7 +141,7 @@ impl Engine {
         }
         self.write_checkpoint(store)?;
         for n in &doomed {
-            fs::remove_file(self.layout.change_file(&self.device, *n))?;
+            self.layout.remove(&self.layout.change_file(&self.device, *n))?;
         }
         Ok(doomed.len())
     }
@@ -164,7 +163,7 @@ impl Engine {
     fn checkpoints(&self) -> Result<Vec<Checkpoint>> {
         let mut found = Vec::new();
         for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device) {
-            let Ok(bytes) = fs::read(self.layout.checkpoint(&other)) else { continue };
+            let Ok(bytes) = self.layout.read(&self.layout.checkpoint(&other)) else { continue };
             let Ok(plain) = self.key.decrypt(&bytes) else { continue };
             let Ok(checkpoint) = Checkpoint::from_bytes(&plain) else { continue };
             if checkpoint.history == self.history {
@@ -276,7 +275,7 @@ impl Engine {
             .collect::<rusqlite::Result<_>>()?;
         let mut sent = 0;
         for (number, body) in batches {
-            write_atomic(&self.layout.change_file(&self.device, number as u64), &self.key.encrypt(&body)?)?;
+            self.layout.write(&self.layout.change_file(&self.device, number as u64), &self.key.encrypt(&body)?)?;
             if self.fail_after == Some(2) {
                 bail!("stopped after step 2 (test)");
             }
@@ -297,11 +296,11 @@ impl Engine {
         for (by, removed) in self.layout.removals()? {
             if removed == self.device {
                 let mark = self.layout.removed_dir(&by).join(&removed);
-                let at_ms = fs::read_to_string(mark).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+                let at_ms = self.layout.read_text(&mark).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
                 return Ok(Some(ReturnReason::Removed { by, at_ms }));
             }
         }
-        let history = fs::read_to_string(self.layout.history()).unwrap_or_default();
+        let history = self.layout.read_text(&self.layout.history()).unwrap_or_default();
         if !history.trim().is_empty() && history.trim() != self.history {
             return Ok(Some(ReturnReason::NewHistory));
         }
@@ -339,7 +338,7 @@ impl Engine {
             let mut removals = 0;
             while numbers.binary_search(&(seen + 1)).is_ok() {
                 let n = seen + 1;
-                let Ok(bytes) = fs::read(self.layout.change_file(&other, n)) else { break };
+                let Ok(bytes) = self.layout.read(&self.layout.change_file(&other, n)) else { break };
                 let Ok(plain) = self.key.decrypt(&bytes) else {
                     report.unreadable.push((other.clone(), n));
                     break;
@@ -381,15 +380,15 @@ impl Engine {
     fn forget_removed(&self) -> Result<()> {
         for removed in self.removed_devices()? {
             let dir = self.layout.device_dir(&removed);
-            if removed != self.device && dir.exists() {
-                fs::remove_dir_all(dir)?;
+            if removed != self.device && self.layout.is_dir(&dir) {
+                self.layout.remove_dir(&dir)?;
             }
         }
         Ok(())
     }
 
     fn device_file(&self, device: &str) -> Option<DeviceFile> {
-        let bytes = fs::read(self.layout.device_file(device)).ok()?;
+        let bytes = self.layout.read(&self.layout.device_file(device)).ok()?;
         DeviceFile::from_bytes(&self.key.decrypt(&bytes).ok()?).ok()
     }
 
@@ -399,11 +398,11 @@ impl Engine {
         let seen_text = serde_json::to_string(&seen)?;
         let last_ms: i64 = store.sync_state("device_file_ms")?.and_then(|s| s.parse().ok()).unwrap_or(0);
         let fresh = store.sync_state("device_file_seen")?.as_deref() == Some(seen_text.as_str()) && now_ms - last_ms < HOURLY_MS;
-        if fresh && self.layout.device_file(&self.device).exists() {
+        if fresh && self.layout.read(&self.layout.device_file(&self.device)).is_ok() {
             return Ok(());
         }
         let file = DeviceFile { version: VERSION, name: self.name.clone(), active_ms: now_ms, seen };
-        write_atomic(&self.layout.device_file(&self.device), &self.key.encrypt(&file.to_bytes())?)?;
+        self.layout.write(&self.layout.device_file(&self.device), &self.key.encrypt(&file.to_bytes())?)?;
         store.set_sync_state("device_file_ms", &now_ms.to_string())?;
         store.set_sync_state("device_file_seen", &seen_text)?;
         Ok(())
@@ -433,7 +432,7 @@ impl Engine {
             tombstones,
             pending,
         };
-        write_atomic(&self.layout.checkpoint(&self.device), &self.key.encrypt(&checkpoint.to_bytes())?)?;
+        self.layout.write(&self.layout.checkpoint(&self.device), &self.key.encrypt(&checkpoint.to_bytes())?)?;
         Ok(())
     }
 }
@@ -600,6 +599,7 @@ fn remember_own(conn: &Connection, change: &Change) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::store::NewTask;
     use crate::sync::folder::write_atomic;
     use tempfile::TempDir;
