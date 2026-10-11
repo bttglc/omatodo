@@ -198,7 +198,8 @@ folder and type the same passphrase.
   yours), a device you removed coming back (catch up, or merge — nothing is lost), or another device
   removing a lot at once.
 - **Settings › Sync** lists your devices, when each last synced and what waits for it; `d` removes
-  one (or stops syncing on this one); you can change the passphrase there.
+  one (or stops syncing on this one); you can change the passphrase there. It also says when sync
+  failed or waits for an answer you put off (`r` asks again).
 - Old changes are trimmed once every device has them, so the folder stays small. A copied database
   doesn't sync until you set it up again as a new device.
 

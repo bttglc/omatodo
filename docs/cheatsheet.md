@@ -189,6 +189,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `k` | When joining: keep this computer's list as the shared one |
 | `u` | When coming back: get up to date with the shared list |
 | `a` | When many items would go at once: apply them |
+| `r` | Answer a question put off with Esc (sync waits for it) |
 
 ## Dates (`w`, `!`)
 
