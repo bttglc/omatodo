@@ -673,3 +673,29 @@ fn pickers_keep_emoji_and_accents_whole() {
     keys(&mut app, "ren");
     assert!(symbols(&app).iter().any(|s| s == "e\u{301}"), "and with its letter lit");
 }
+
+#[test]
+fn a_cut_label_never_lights_its_ellipsis() {
+    let mut app = project_world();
+    let long = "a".repeat(80);
+    keys(&mut app, &format!("1n{long}\n2F{long}"));
+    let buffer = render_buffer(&app, 70, 20);
+    let ellipses: Vec<_> = buffer.content.iter().filter(|c| c.symbol() == "…").collect();
+    assert!(!ellipses.is_empty(), "the label is cut");
+    assert!(ellipses.iter().all(|c| !c.modifier.contains(ratatui::style::Modifier::BOLD)), "… is not a matched letter");
+}
+
+#[test]
+fn a_hint_that_fills_the_row_never_panics() {
+    let mut app = project_world();
+    let long = "Renovation of the whole house before the family arrives for the holidays";
+    keys(&mut app, &format!("P{long}\n"));
+    keys(&mut app, "nTiles\n2F");
+    for width in [24, 30, 40, 50] {
+        render(&app, width, 12);
+    }
+    keys(&mut app, "tiles");
+    for width in [24, 30, 40, 50] {
+        render(&app, width, 12);
+    }
+}

@@ -909,7 +909,15 @@ impl App {
                     return Ok(());
                 }
                 match picker.handle(key) {
-                    PickOutcome::Chosen(PickValue::Action(Some(action))) => self.perform(action, now),
+                    // A dim key says why it does nothing here, and the list stays open.
+                    PickOutcome::Chosen(PickValue::Action(Some(action))) => match self.unavailable(action) {
+                        Some(why) => {
+                            self.status = Some(why.to_string());
+                            self.mode = Mode::Keys(picker);
+                            Ok(())
+                        }
+                        None => self.perform(action, now),
+                    },
                     PickOutcome::Cancel => Ok(()),
                     _ => {
                         self.mode = Mode::Keys(picker);
@@ -1287,7 +1295,7 @@ impl App {
             .iter()
             .map(|row| {
                 let mut item = PickItem::new(format!("{:<12}{}", row.keys, row.what), "", PickValue::Action(row.action));
-                item.muted = row.action.is_some_and(|action| !self.applies(action));
+                item.muted = row.action.is_some_and(|action| self.unavailable(action).is_some());
                 item
             })
             .collect();
@@ -1295,11 +1303,16 @@ impl App {
         Picker::new("Keys", rows)
     }
 
-    /// Whether an action does something where you are (the keys list dims the others).
-    fn applies(&self, action: Action) -> bool {
+    /// Why an action does nothing where you are, if it doesn't (the keys list dims it and says so).
+    fn unavailable(&self, action: Action) -> Option<&'static str> {
+        const SELECT: &str = "Select a to-do first";
+        const NOT_HERE: &str = "Not in the Logbook or Trash";
         let selected = self.selected_task();
         let (in_logbook, in_trash) = (self.place == Place::List(ListId::Logbook), self.place == Place::List(ListId::Trash));
+        // From the sidebar, i and d rename and delete the project or area you're on.
+        let sidebar_item = self.focus == Focus::Sidebar && matches!(self.place, Place::Area(_) | Place::Project(_));
         match action {
+            Action::EditTitle | Action::Trash if sidebar_item => None,
             Action::Complete
             | Action::Cancel
             | Action::When(_)
@@ -1314,14 +1327,23 @@ impl App {
             | Action::Mark
             | Action::ExtendDown
             | Action::ExtendUp
-            | Action::Trash => selected.is_some() && !in_trash,
-            Action::MoveUp | Action::MoveDown => selected.is_some() && !in_trash && !in_logbook,
-            Action::OpenLinks => selected.is_some_and(|t| !crate::links::find(&t.notes).is_empty()),
-            Action::Restore => selected.is_some() && in_trash,
-            Action::EmptyTrash => in_trash,
-            Action::NewBelow | Action::NewAbove => !in_trash && !in_logbook,
-            Action::NewHeading => matches!(self.place, Place::Project(_)),
-            _ => true,
+            | Action::Trash => match () {
+                _ if in_trash => Some("In the Trash: restore it first (r)"),
+                _ if selected.is_none() => Some(SELECT),
+                _ => None,
+            },
+            Action::MoveUp | Action::MoveDown if in_trash || in_logbook => Some(NOT_HERE),
+            Action::MoveUp | Action::MoveDown => selected.is_none().then_some(SELECT),
+            Action::OpenLinks => match selected {
+                None => Some(SELECT),
+                Some(task) if crate::links::find(&task.notes).is_empty() => Some("No links in its notes"),
+                Some(_) => None,
+            },
+            Action::Restore | Action::EmptyTrash if !in_trash => Some("Only in the Trash"),
+            Action::Restore => selected.is_none().then_some(SELECT),
+            Action::NewBelow | Action::NewAbove => (in_trash || in_logbook).then_some(NOT_HERE),
+            Action::NewHeading => (!matches!(self.place, Place::Project(_))).then_some("Only in a project"),
+            _ => None,
         }
     }
 

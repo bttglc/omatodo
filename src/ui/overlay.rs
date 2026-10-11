@@ -157,9 +157,11 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
         let mut spans = vec![Span::raw(" ")];
         let mut run = (String::new(), base);
         let mut n = 0;
+        // A cut label ends in "…", which stands for what's missing, never a matched letter.
+        let kept = if label == item.label { usize::MAX } else { label.chars().count().saturating_sub(1) };
         for g in label.graphemes(true) {
             let chars = g.chars().count();
-            let style = if (n..n + chars).any(|i| found.highlights.contains(&i)) { lit } else { base };
+            let style = if (n..n + chars).any(|i| i < kept && found.highlights.contains(&i)) { lit } else { base };
             n += chars;
             if style != run.1 && !run.0.is_empty() {
                 spans.push(Span::styled(std::mem::take(&mut run.0), run.1));

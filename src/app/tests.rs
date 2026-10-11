@@ -1460,3 +1460,44 @@ fn new_change_clears_redo() {
     assert_eq!(app.status(), Some("Nothing to redo"));
     assert_eq!(find(&app, "Buy milk").status, Status::Open);
 }
+
+#[test]
+fn dim_keys_say_why() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "2?x complete\n", now);
+    assert!(matches!(app.mode(), Mode::Keys(_)), "the list stays open");
+    assert_eq!(app.status(), Some("Select a to-do first"));
+    keys(&mut app, "\x1b?restore\n", now);
+    assert_eq!(app.status(), Some("Only in the Trash"));
+    keys(&mut app, "\x1b?heading\n", now);
+    assert_eq!(app.status(), Some("Only in a project"));
+    keys(&mut app, "\x1b1nNo links\n?links\n", now);
+    assert_eq!(app.status(), Some("No links in its notes"));
+    keys(&mut app, "\x1b6?new to-do below\n", now);
+    assert_eq!(app.status(), Some("Not in the Logbook or Trash"));
+}
+
+#[test]
+fn sidebar_keys_are_not_dim() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "AHome\nh?", now);
+    let rows = key_rows(&app);
+    for label in ["Edit the title", "Move to the Trash"] {
+        let row = rows.iter().find(|(l, _)| l.ends_with(label)).unwrap();
+        assert!(!row.1, "{label} renames or deletes the area from the sidebar");
+    }
+    keys(&mut app, "edit the title\n", now);
+    assert!(matches!(app.mode(), Mode::Prompt(PromptKind::RenameArea(_), _)), "{:?}", app.mode());
+}
+
+#[test]
+fn typed_case_breaks_ties() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "?X", now);
+    assert!(key_rows(&app)[0].0.starts_with("X "), "X: Cancel first, {:?}", &key_rows(&app)[..2]);
+    keys(&mut app, "\x1b?x", now);
+    assert!(key_rows(&app)[0].0.starts_with("x "), "x: Complete first");
+}

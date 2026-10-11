@@ -1,6 +1,6 @@
 //! Fuzzy matching for every picker, fzf-style: the letters typed must appear in order, apart or
-//! together; case and accents don't matter; matches at word starts and letters that run together
-//! score higher.
+//! together; case and accents don't matter (a capital you type only breaks ties); matches
+//! at word starts and letters that run together score higher.
 
 /// How `query` matches `text`: a score (higher is better) and the character positions matched, for
 /// highlighting. Each word of the query must match on its own; nothing typed matches everything.
@@ -10,8 +10,8 @@ pub fn find(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
     let mut total = 0;
     let mut highlights = Vec::new();
     for word in query.split_whitespace() {
-        let word: Vec<char> = word.chars().map(fold_char).collect();
-        let (score, positions) = find_word(&word, &original, &folded)?;
+        let typed: Vec<char> = word.chars().collect();
+        let (score, positions) = find_word(&typed, &original, &folded)?;
         total += score;
         highlights.extend(positions);
     }
@@ -20,11 +20,7 @@ pub fn find(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
     Some((total, highlights))
 }
 
-/// `text` as matching sees it: lowercase, without accents (one character for one character).
-pub fn fold(text: &str) -> String {
-    text.chars().map(fold_char).collect()
-}
-
+/// A character as matching sees it: lowercase, without accents (one for one, so positions hold).
 fn fold_char(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ą' => 'a',
@@ -47,7 +43,8 @@ fn fold_char(c: char) -> char {
 }
 
 /// One word: the earliest place it fits, tightened backwards to the shortest window, then scored.
-fn find_word(word: &[char], original: &[char], folded: &[char]) -> Option<(i32, Vec<usize>)> {
+fn find_word(typed: &[char], original: &[char], folded: &[char]) -> Option<(i32, Vec<usize>)> {
+    let word: Vec<char> = typed.iter().map(|&c| fold_char(c)).collect();
     if word.is_empty() {
         return Some((0, Vec::new()));
     }
@@ -79,15 +76,16 @@ fn find_word(word: &[char], original: &[char], folded: &[char]) -> Option<(i32, 
             positions.push(i);
         }
     }
-    Some((score(&positions, original), positions))
+    Some((score(&positions, original, typed), positions))
 }
 
 /// Each letter counts; a letter at a word start (the first one most) or right after the previous one
-/// counts more; gaps cost a little; the very start of the text counts most.
-fn score(positions: &[usize], text: &[char]) -> i32 {
+/// counts more; gaps cost a little; the very start of the text counts most; a capital typed and
+/// found as a capital counts one more, so `X` finds "X" before "x" (lowercase means any case).
+fn score(positions: &[usize], text: &[char], typed: &[char]) -> i32 {
     let mut total = 0;
     for (j, &p) in positions.iter().enumerate() {
-        total += 16;
+        total += 16 + i32::from(typed[j].is_uppercase() && typed[j] == text[p]);
         let word_start = p == 0 || !text[p - 1].is_alphanumeric() || (text[p - 1].is_lowercase() && text[p].is_uppercase());
         if word_start {
             // The first letter at a word start counts double: "Kids…" for "kit" over "Pick it".
@@ -131,6 +129,14 @@ mod tests {
         assert!(score("Kitchen") > score("Kids party tickets"), "a run beats letters apart");
         assert!(score("Buy kitchen tiles") > score("Pick it up"), "a word start beats the middle of a word");
         assert!(score("Kitchen") > score("Buy kitchen tiles"), "the very start is best");
+    }
+
+    #[test]
+    fn exact_case_breaks_ties() {
+        let score = |query: &str, text: &str| find(query, text).unwrap().0;
+        assert!(score("X", "X  Cancel") > score("X", "x  Complete"));
+        assert_eq!(score("x", "x  Complete"), score("x", "X  Cancel"), "lowercase means any case");
+        assert!(score("kit", "Kids party tickets") > score("kit", "Pick it up"), "case never outweighs a word start");
     }
 
     #[test]
