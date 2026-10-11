@@ -57,7 +57,7 @@ class ScreensTest {
     fun captureShowsMeaningAndAdds() {
         val w = worker()
         show(w)
-        type("Call mom tomorrow #calls")
+        type("Call mom tomorrow")
         rule.onNodeWithTag("meaning").assertIsDisplayed()
         rule.onNode(hasText("→", substring = true)).assertExists()
         rule.onNode(hasSetTextAction()).performImeAction()
