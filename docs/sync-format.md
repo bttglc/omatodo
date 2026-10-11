@@ -1,0 +1,113 @@
+# omagtd sync folder format (version 1)
+
+omagtd syncs through a folder that another program (Syncthing, Nextcloud, Dropbox…) keeps the same on
+every device. This document describes everything in it, so other programs (or a person with the
+passphrase) can read and write it. Code: `src/sync/format.rs`, `src/sync/crypto.rs`.
+
+## Layout
+
+```
+omagtd-sync/
+  README.txt                    a short note on what this folder is
+  key.age                       the folder key, encrypted with the passphrase
+  history                       the id of the shared history (plain text, one line)
+  devices/<device-id>/          written only by that device
+    device.age                  its device file
+    changes-000124.age          change files, numbered from 1 without gaps; never edited
+    checkpoint.age              its checkpoint
+    removed/<device-id>         empty files: devices this device removed
+```
+
+A file is written under a temporary name (`.tmp-…`) and renamed when complete; readers ignore names
+they don't know. Only the device a folder belongs to writes in it (a remover also deletes the removed
+device's folder).
+
+## Encryption
+
+Every `.age` file is in the [age format](https://age-encryption.org/v1) (`age-encryption.org/v1`).
+
+- `key.age` holds an age X25519 identity (`AGE-SECRET-KEY-1…`), encrypted with the passphrase (age's
+  scrypt recipient).
+- Every other `.age` file is encrypted to that identity's public key.
+
+With the `age` tool and the passphrase:
+
+```bash
+age -d key.age > key.txt
+age -d -i key.txt devices/<device-id>/changes-000124.age
+```
+
+Because age authenticates every byte, a damaged or partly synced file fails to decrypt; readers retry
+later and never use part of a file.
+
+## Change files
+
+UTF-8 text: a header line, then one change per line, each a JSON object.
+
+```json
+{"version":1,"history":"8Kq…","device":"3fJ…","number":124}
+{"stamp":"1791676800000.0.3fJ…","uid":"9hX…","kind":"task","op":"create","fields":{"title":"Call mom","notes":"","status":0,"start":0,…}}
+{"stamp":"1791676801000.0.3fJ…","uid":"9hX…","kind":"task","op":"update","fields":{"notes":"Ask about Sunday"},"base_notes":""}
+{"stamp":"1791676802000.0.3fJ…","uid":"9hX…:Ty5…","kind":"link","op":"update","fields":{"present":true}}
+```
+
+- `kind`: `task` (to-dos, projects and headings), `area`, `tag`, `link` (a tag on a to-do), `checklist`.
+- `op`: `create` (all fields), `update` (the changed fields), `delete`.
+- `fields`: the item's columns, with these names: `index` (`idx`), `today_index` (`today_idx`) and the
+  references `project`, `area`, `heading`, `template` (a repeat's template), `task` (a checklist
+  item's to-do), which hold the other item's uid. Values are as stored: numbers, text, `null`; days are
+  `YYYY-MM-DD`, times `HH:MM`, moments Unix seconds.
+- `base_notes`: on a notes change, the notes it started from.
+- Never synced: `reminded_on` (each device shows its own reminders), settings.
+
+A file whose header `version` is higher than the reader's is not applied ("update omagtd").
+A file whose `history` differs from the folder's `history` file is ignored.
+
+## Ids
+
+- Items: random 128-bit ids (base58 or 32 hex characters; treat them as opaque text).
+- A tag's id is derived from its name: base58 of the first 16 bytes of SHA-256 of `tag:<name in
+  lowercase>`, so a tag made on two devices is one tag.
+- A repeat's copy for a day: `instance:<template uid>:<YYYY-MM-DD>`, hashed the same way; a copied
+  checklist item: `checklist:<copy uid>:<template item uid>`.
+- A link's id: `<task uid>:<tag uid>`.
+
+## Stamps and merging
+
+A stamp is `ms.counter.device` (`.d` appended for automatic changes): wall-clock milliseconds, a
+counter, and the device id: a hybrid logical clock. A device never stamps lower than any stamp it
+has seen. Stamps compare by ms, counter, device, then automatic after not.
+
+Applying a change, field by field: the value with the higher stamp wins; equal stamps keep the larger
+value (compared as canonical JSON). A delete is final: later changes to that uid are dropped (links
+are never deleted, only `present: false`). A change that refers to an item not yet seen waits until
+it arrives; one that refers to a deleted item drops the reference (a to-do goes to the Inbox, a to-do
+under a deleted heading stays in its project). When notes were edited on two devices, the lines are
+merged against `base_notes`; lines changed on both sides keep both versions, the older first.
+
+Applying the same changes in any order, any number of times, gives the same list.
+
+## Checkpoints
+
+JSON: the whole list as one device has it.
+
+```json
+{"version":1,"history":"8Kq…","device":"3fJ…","covers":{"Phone…":7},
+ "items":{"9hX…":{"kind":"task","fields":{"title":["Call mom","1791676800000.0.3fJ…"],…}}},
+ "tombstones":{"Gone…":"1791676900000.0.3fJ…"}}
+```
+
+`covers` says which change files of each device the checkpoint already includes. A new device starts
+from the freshest checkpoint, then reads the change files after what it covers.
+
+## Device files
+
+JSON: `{"version":1,"name":"laptop","active_ms":1791676800000,"seen":{"Phone…":7}}` — the device's
+name, when it was last active (its own clock), and the highest change file it has read from each
+device without a gap.
+
+## Trimming
+
+A device deletes one of its own change files once every device in the folder (minus removed ones)
+has read it, after writing a checkpoint that covers it. A device that finds another device's oldest
+remaining file newer than what it has read never merges silently: it asks.
