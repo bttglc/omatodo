@@ -4,7 +4,7 @@ use chrono::FixedOffset;
 
 use crate::domain::rules::{list_tasks, parent_active, Ctx};
 use crate::domain::sections::{
-    area_sections, grouped_sections, logbook_sections, project_sections, today_sections, upcoming_sections, Section,
+    area_sections, grouped_sections, logbook_sections, project_sections, upcoming_sections, Section,
     SectionKey,
 };
 use crate::domain::day::Day;
@@ -59,7 +59,7 @@ impl View {
             Place::List(list) => {
                 let members = keep(list_tasks(world, list, ctx));
                 match list {
-                    ListId::Today => today_sections(members, ctx),
+                    ListId::Today => vec![Section::plain("", members)],
                     ListId::Upcoming => {
                         let mut sections = upcoming_sections(members, ctx.today, holidays);
                         let mut templates: Vec<Task> = keep(

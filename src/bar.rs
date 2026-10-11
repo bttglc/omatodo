@@ -6,7 +6,6 @@ use chrono::{DateTime, Local};
 
 use crate::config::{Config, Icons};
 use crate::domain::rules::{list_tasks, open_count, Ctx};
-use crate::domain::sections::today_sections;
 use crate::domain::task::{ListId, Status};
 use crate::domain::world::World;
 use crate::store::Store;
@@ -40,21 +39,12 @@ pub fn line(world: &World, ctx: &Ctx, holiday: Option<&str>, icon_set: Icons) ->
         tooltip[0].push_str(&format!(" · {holiday}"));
     }
     let open: Vec<_> = list_tasks(world, ListId::Today, ctx).into_iter().filter(|t| t.status == Status::Open).collect();
-    let mut shown = 0;
-    for section in today_sections(open, ctx) {
-        if shown == MAX_ROWS {
-            break;
-        }
-        if !section.title.is_empty() {
-            tooltip.push(section.title.clone());
-        }
-        for task in section.tasks.iter().take(MAX_ROWS - shown) {
-            tooltip.push(match task.reminder {
-                Some(time) => format!("{}  {}", time.format("%H:%M"), task.title),
-                None => task.title.clone(),
-            });
-            shown += 1;
-        }
+    let shown = open.len().min(MAX_ROWS);
+    for task in &open[..shown] {
+        tooltip.push(match task.reminder {
+            Some(time) => format!("{}  {}", time.format("%H:%M"), task.title),
+            None => task.title.clone(),
+        });
     }
     if count > shown {
         tooltip.push(format!("…and {} more", count - shown));
@@ -144,10 +134,10 @@ mod tests {
         Local.with_ymd_and_hms(2026, 10, day, hour, 0, 0).single().unwrap()
     }
 
-    fn today_todo(store: &Store, title: &str, day: u32, evening: bool) -> i64 {
+    fn today_todo(store: &Store, title: &str, day: u32) -> i64 {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 10, day);
         store
-            .insert(NewTask { title: title.to_string(), start: Start::Anytime, start_date: date, evening, now: 1, ..NewTask::default() })
+            .insert(NewTask { title: title.to_string(), start: Start::Anytime, start_date: date, now: 1, ..NewTask::default() })
             .unwrap()
     }
 
@@ -170,23 +160,23 @@ mod tests {
         assert_eq!((empty.text.as_str(), empty.class), ("\u{f005}", "empty"));
         assert_eq!(empty.tooltip, "Today · Sat, Oct 10\nNothing planned for today");
 
-        today_todo(&store, "Call mom", 10, false);
-        let dentist = today_todo(&store, "Dentist", 10, false);
+        today_todo(&store, "Call mom", 10);
+        let dentist = today_todo(&store, "Dentist", 10);
         store.set_reminder(dentist, NaiveTime::from_hms_opt(15, 0, 0), 1).unwrap();
-        today_todo(&store, "Read", 10, true);
-        let done = today_todo(&store, "Done already", 10, false);
+        today_todo(&store, "Read", 10);
+        let done = today_todo(&store, "Done already", 10);
         store.set_status(done, Status::Completed, 2).unwrap();
-        today_todo(&store, "Tomorrow's", 11, false);
+        today_todo(&store, "Tomorrow's", 11);
         let some = line(&world(&store), &ctx(at(10, 10)), None, Icons::Nerd);
         assert_eq!((some.text.as_str(), some.class), ("\u{f005} 3", "todo"));
-        assert_eq!(tooltip_lines(&some), ["Today · Sat, Oct 10", "15:00  Dentist", "Call mom", "This Evening", "Read"]);
+        assert_eq!(tooltip_lines(&some), ["Today · Sat, Oct 10", "15:00  Dentist", "Call mom", "Read"]);
     }
 
     #[test]
     fn line_caps_the_tooltip_at_eight() {
         let store = Store::in_memory().unwrap();
         for n in 1..=11 {
-            today_todo(&store, &format!("Item {n}"), 10, false);
+            today_todo(&store, &format!("Item {n}"), 10);
         }
         let line = line(&world(&store), &ctx(at(10, 10)), None, Icons::Nerd);
         let lines = tooltip_lines(&line);
@@ -198,7 +188,7 @@ mod tests {
     #[test]
     fn line_shows_the_holiday_and_ascii_icons() {
         let store = Store::in_memory().unwrap();
-        today_todo(&store, "Call mom", 10, false);
+        today_todo(&store, "Call mom", 10);
         let line = line(&world(&store), &ctx(at(10, 10)), Some("Columbus Day"), Icons::Ascii);
         assert_eq!(line.text, "* 1");
         assert_eq!(tooltip_lines(&line)[0], "Today · Sat, Oct 10 · Columbus Day");
@@ -208,7 +198,7 @@ mod tests {
     fn line_is_valid_json_for_any_title() {
         let store = Store::in_memory().unwrap();
         for title in ["He said \"hi\" \\ ok", "🎉 party", "two\nlines"] {
-            today_todo(&store, title, 10, false);
+            today_todo(&store, title, 10);
         }
         let line = line(&world(&store), &ctx(at(10, 10)), None, Icons::Nerd);
         let json = line.to_json();
@@ -229,8 +219,8 @@ mod tests {
         assert_eq!(watcher.poll(at(10, 10)), None, "nothing changed");
 
         let other = Store::open(&path).unwrap();
-        today_todo(&other, "Call mom", 10, false);
-        today_todo(&other, "Tomorrow's", 11, false);
+        today_todo(&other, "Call mom", 10);
+        today_todo(&other, "Tomorrow's", 11);
         let added = watcher.poll(at(10, 10)).expect("another window added a to-do");
         assert!(added.contains("\u{f005} 1"), "{added}");
         assert_eq!(watcher.poll(at(10, 10) + chrono::Duration::minutes(1)), None, "a new minute, same line");

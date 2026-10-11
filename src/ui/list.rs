@@ -215,7 +215,6 @@ fn header_line(app: &App, theme: &Theme, icon_set: Icons, title: &str, key: &Sec
     let mut used = INDENT;
     let mut title_style = Style::new().fg(theme.bright).add_modifier(Modifier::BOLD);
     let glyph = match key {
-        SectionKey::Evening => Some((icons::evening(icon_set), theme.evening())),
         SectionKey::Project(id) => {
             let (done, total) = progress(app.world(), *id);
             Some((icons::progress(icon_set, done, total), theme.accent))
@@ -267,13 +266,9 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
     let mut spans = vec![gutter, Span::styled(checkbox, Style::new().fg(checkbox_color)), Span::raw(" ")];
     let mut used = INDENT + text::width(checkbox) + 1;
 
-    // Today items carry a star (or a moon for This Evening) outside the Today list.
+    // Today items carry a star outside the Today list.
     if app.place() != Place::List(ListId::Today) && is_today(task, app.ctx()) {
-        let (glyph, color) = if task.evening {
-            (icons::evening(icon_set), theme.evening())
-        } else {
-            (icons::list(icon_set, ListId::Today), theme.yellow)
-        };
+        let (glyph, color) = (icons::list(icon_set, ListId::Today), theme.yellow);
         spans.push(Span::styled(glyph, Style::new().fg(color)));
         spans.push(Span::raw(" "));
         used += text::width(glyph) + 1;

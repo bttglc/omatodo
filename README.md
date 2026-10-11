@@ -54,7 +54,6 @@ Every list follows simple rules:
 |---|---|
 | **Inbox** | New, unsorted to-dos |
 | **Today** | To-dos (and projects) for today or earlier; unfinished ones stay until done; items whose deadline has come |
-| **This Evening** | The part of Today you set aside for later |
 | **Upcoming** | Scheduled to-dos and projects by day, then month, then Later; deadlines; repeating to-dos. On their day they move to Today |
 | **Anytime** | Everything you could do now, grouped by area and project (Today items starred) |
 | **Someday** | Ideas you're not committing to; someday projects |
@@ -78,7 +77,7 @@ until they're logged (at midnight by default).
 | `U` | open the links in a to-do's notes |
 | `v` / `Shift ↓ ↑` | mark several (then `x` `t` `w` `!` `d` `m` `T`… act on all of them); `Esc` clears |
 | `x` / `X` | complete / cancel (again to reopen) |
-| `t` `e` `a` `s` `I` | Today, This Evening, Anytime, Someday, Inbox |
+| `t` `a` `s` `I` | Today, Anytime, Someday, Inbox |
 | `w` | When: `tomorrow`, `fri 9am`, `9am friday`, `next week`, `+3d`, `oct 20`, `every monday 7am`, `by fri` (see `date_format`) |
 | `!` | deadline |
 | `R` | repeat: `daily`, `every 2 weeks`, `every mon,thu`, `weekdays`, `after 3 days`, `none` |

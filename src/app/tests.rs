@@ -133,9 +133,9 @@ fn someday_and_anytime_keys() {
     keys(&mut app, "a", now);
     keys(&mut app, "4", now);
     assert_eq!(task_titles(&app), ["Idea"]);
-    keys(&mut app, "e", now);
+    keys(&mut app, "t", now);
     keys(&mut app, "2", now);
-    assert_eq!(titles(&app), ["# This Evening", "Idea"]);
+    assert_eq!(titles(&app), ["Idea"]);
     keys(&mut app, "I", now);
     keys(&mut app, "1", now);
     assert_eq!(task_titles(&app), ["Idea"]);
@@ -1095,7 +1095,7 @@ fn timed_todos_sort_first_by_time() {
     let now = at(10, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "2nUntimed\nnLate 5pm\nnEarly 9am\nnRead tonight\nnDinner tonight 8pm\n", now);
-    assert_eq!(task_titles(&app), ["Early", "Late", "Untimed", "Dinner", "Read"], "by time, ahead of untimed, in Today and This Evening");
+    assert_eq!(task_titles(&app), ["Early", "Late", "Dinner", "Read", "Untimed"], "by time, ahead of untimed (each new one below the cursor); tonight is Today");
     keys(&mut app, "3nBuy bread tomorrow\nnDentist tomorrow 2pm\nnGym tomorrow 7am\n", now);
     let titles = task_titles(&app);
     let at = |t: &str| titles.iter().position(|x| x == t).unwrap();

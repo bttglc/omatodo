@@ -75,6 +75,8 @@ const MIGRATIONS: &[&str] = &[
         year    INTEGER NOT NULL,
         PRIMARY KEY (country, year)
     );",
+    // v6: no This Evening; its to-dos are plain Today to-dos (the column stays, unused)
+    "UPDATE task SET evening = 0;",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;

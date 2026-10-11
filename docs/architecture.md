@@ -85,7 +85,7 @@ what is still safe to undo is kept. Fetched data (holidays) and "reminder alread
 - `title.rs`: **the one parser** for a typed line (`+project`, `%area`, `#tag`, then a schedule
   in any order). The new-row line, quick entry, `omagtd add` and the When prompt all use it.
 - `parse.rs` (dates and times), `repeat.rs` (repeat rules and next dates), `when.rs` (When actions,
-  promotion into Today), `sections.rs` (Upcoming/Logbook/Evening headers), `sidebar.rs` (places).
+  promotion into Today), `sections.rs` (Upcoming, Logbook, area and project headers), `sidebar.rs` (places).
 - `world.rs`: everything loaded at once, with lookups for projects, areas, headings and tags.
 
 ## 6. Storage (`store/`)

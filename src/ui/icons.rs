@@ -22,12 +22,6 @@ pub fn list(icons: Icons, list: ListId) -> &'static str {
     }
 }
 
-pub fn evening(icons: Icons) -> &'static str {
-    match icons {
-        Icons::Nerd => "\u{f186}",
-        Icons::Ascii => ")",
-    }
-}
 
 pub fn checkbox(icons: Icons, status: Status) -> &'static str {
     match (icons, status) {

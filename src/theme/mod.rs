@@ -113,9 +113,6 @@ impl Theme {
         }
     }
 
-    pub fn evening(&self) -> Color {
-        self.bright_blue
-    }
 }
 
 fn display(path: &Path) -> String {
@@ -280,7 +277,6 @@ mod tests {
         assert_eq!(list_color(&theme, ListId::Someday), theme.brown);
         assert_eq!(list_color(&theme, ListId::Logbook), theme.green);
         assert_eq!(list_color(&theme, ListId::Trash), theme.dim);
-        assert_eq!(theme.evening(), theme.bright_blue);
     }
 
     #[test]

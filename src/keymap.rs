@@ -96,7 +96,6 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
             'x' => Action::Complete,
             'X' => Action::Cancel,
             't' => Action::When(When::Today),
-            'e' => Action::When(When::Evening),
             'a' => Action::When(When::Anytime),
             's' => Action::When(When::Someday),
             'I' => Action::When(When::Inbox),
@@ -157,7 +156,6 @@ pub const KEYS: &[KeyRow] = &[
     row("x", "Complete (again to reopen)", Action::Complete),
     row("X", "Cancel (again to reopen)", Action::Cancel),
     row("t", "Today", Action::When(When::Today)),
-    row("e", "This Evening", Action::When(When::Evening)),
     row("a", "Anytime", Action::When(When::Anytime)),
     row("s", "Someday", Action::When(When::Someday)),
     row("I", "Back to the Inbox", Action::When(When::Inbox)),
@@ -256,12 +254,18 @@ mod tests {
     }
 
     #[test]
+    fn e_is_free() {
+        assert_eq!(action_for(key('e')), None, "there is no This Evening");
+        assert!(KEYS.iter().all(|r| !r.what.contains("Evening")));
+    }
+
+    #[test]
     fn keymap_covers_spec_keys() {
         let chars: &[(char, Action)] = &[
             ('j', Action::Down), ('k', Action::Up), ('g', Action::Top), ('G', Action::Bottom),
             ('h', Action::FocusSidebar), ('l', Action::FocusList), ('/', Action::Filter),
             ('x', Action::Complete), ('X', Action::Cancel),
-            ('t', Action::When(When::Today)), ('e', Action::When(When::Evening)),
+            ('t', Action::When(When::Today)),
             ('a', Action::When(When::Anytime)), ('s', Action::When(When::Someday)),
             ('I', Action::When(When::Inbox)), ('w', Action::WhenPrompt),
             ('i', Action::EditTitle), ('N', Action::EditNotes), ('d', Action::Trash), ('r', Action::Restore),

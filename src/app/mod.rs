@@ -1084,7 +1084,7 @@ impl App {
                     }
                     let day = match parse_when(&text, self.ctx.today, self.config.date_order) {
                         Ok(When::Date(d)) => Ok(d),
-                        Ok(When::Today | When::Evening) => Ok(self.ctx.today),
+                        Ok(When::Today) => Ok(self.ctx.today),
                         Ok(_) => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
                         Err(e) => Err(e),
                     };
@@ -1795,7 +1795,7 @@ impl App {
         let in_today = home == Place::List(ListId::Today);
         let when = task.start_date.and_then(|day| match (day <= today && task.start == Start::Anytime, in_today) {
             (true, true) => None,
-            (true, false) => Some(if task.evening { When::Evening } else { When::Today }),
+            (true, false) => Some(When::Today),
             (false, _) => Some(When::Date(day)),
         });
         let schedule = title::Schedule { when, time: when.and(task.reminder), deadline: task.deadline, repeat: None };
@@ -1839,7 +1839,7 @@ impl App {
         // Taking a deadline-due task out of Today keeps it out until the deadline changes.
         if let Some(task) = self.world.task(id)
             && crate::domain::rules::deadline_due(task, &self.ctx)
-            && !matches!(when, When::Today | When::Evening)
+            && when != When::Today
         {
             self.store.suppress_deadline(id, now.timestamp())?;
         }
@@ -1847,7 +1847,6 @@ impl App {
             && is_today(task, &self.ctx)
             && place.start == Start::Anytime
             && place.start_date.is_some()
-            && task.evening == place.evening
         {
             place.to_today_top = false;
         }
@@ -1870,7 +1869,6 @@ impl App {
             Place::List(list) => list_tasks(&self.world, list, &self.ctx)
                 .into_iter()
                 .filter(|t| match list {
-                    ListId::Today => t.evening == like.evening,
                     ListId::Upcoming => t.start_date == like.start_date,
                     ListId::Anytime | ListId::Someday => t.kind == like.kind && same_container(t),
                     _ => true,
@@ -2033,7 +2031,6 @@ impl App {
             Place::List(ListId::Today) => {
                 new.start = Start::Anytime;
                 new.start_date = Some(today);
-                new.evening = key == Some(&SectionKey::Evening);
             }
             Place::List(ListId::Anytime) => {
                 new.start = Start::Anytime;
@@ -2146,8 +2143,8 @@ fn describe_change(from: &[Task], to: &[Task]) -> Option<String> {
             }
             (Some(old), Some(new)) if old.title != new.title => "renamed",
             (Some(old), Some(new))
-                if (old.start, old.start_date, old.evening, old.reminder, old.deadline)
-                    != (new.start, new.start_date, new.evening, new.reminder, new.deadline) =>
+                if (old.start, old.start_date, old.reminder, old.deadline)
+                    != (new.start, new.start_date, new.reminder, new.deadline) =>
             {
                 "scheduled"
             }

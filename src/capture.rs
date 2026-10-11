@@ -32,7 +32,6 @@ pub fn day_words(day: Day, today: Day) -> String {
 pub fn describe(schedule: &Schedule, today: Day) -> String {
     let day = schedule.when.map(|when| match when {
         When::Today => "Today".to_string(),
-        When::Evening => "This Evening".to_string(),
         When::Date(d) => day_words(d, today),
         When::Anytime => "Anytime".to_string(),
         When::Someday => "Someday".to_string(),
@@ -348,7 +347,6 @@ mod tests {
         let at = |when: Option<When>, h| describe(&Schedule { when, time: chrono::NaiveTime::from_hms_opt(h, 0, 0), ..Schedule::default() }, today);
         let when = |when: Option<When>| describe(&Schedule { when, ..Schedule::default() }, today);
         assert_eq!(when(Some(When::Today)), "Today");
-        assert_eq!(when(Some(When::Evening)), "This Evening");
         assert_eq!(when(on(1)), "Tomorrow");
         assert_eq!(at(on(1), 9), "Tomorrow at 09:00");
         assert_eq!(when(on(2)), "Monday");
@@ -366,7 +364,7 @@ mod tests {
         let store = Store::in_memory().unwrap();
         assert_eq!(add(&store, &Entry { title: "Buy milk", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Inbox");
         assert_eq!(add(&store, &Entry { title: "Pay rent tomorrow", ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Tomorrow");
-        assert_eq!(add(&store, &Entry { title: "Read", when: Some("tonight 9pm"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "This Evening at 21:00");
+        assert_eq!(add(&store, &Entry { title: "Read", when: Some("tonight 9pm"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).unwrap().destination(), "Today at 21:00");
         let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
         assert_eq!(titles, ["Buy milk", "Pay rent", "Read"]);
         assert!(add(&store, &Entry { title: "x", when: Some("blurp"), ..Entry::default() }, now(), DateOrder::default(), &mut |_| true).is_err());

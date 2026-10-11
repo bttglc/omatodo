@@ -11,7 +11,6 @@ and neither reads the clock or the database: everything comes in through `Ctx` a
 | `status` | open, completed, canceled |
 | `start` | **Inbox** (not decided yet), **Anytime** (can be done now), **Later** (Someday, or scheduled for a date) |
 | `start_date` | a calendar day, or none |
-| `evening` | part of Today set aside for the evening |
 | `stop_time` | when it was completed or canceled |
 | `trashed` | in the Trash |
 | `deadline`, `deadline_suppressed` | due day; the deadline for which it was taken out of Today |
@@ -40,7 +39,6 @@ while that project is live: completing, canceling or trashing a project takes it
 |---|---|
 | **Inbox** | to-dos with start Inbox |
 | **Today** | start Anytime with a start date today or earlier; plus undated tasks whose deadline is today or earlier (§5) |
-| **This Evening** | the Today items marked evening |
 | **Upcoming** | start Later with a start date after today; plus undated tasks whose deadline is after today, on their deadline day |
 | **Anytime** | to-dos with start Anytime (Today's included, starred) outside projects or inside Anytime projects; projects that are Anytime |
 | **Someday** | to-dos with start Later and no date, outside projects or inside Anytime projects; projects that are Someday |
@@ -73,7 +71,7 @@ until you activate it. A project's When does not hide its scheduled or Today to-
 
 | List | Order |
 |---|---|
-| Today | day part (evening last), then timed to-dos by time, then manual Today order |
+| Today | timed to-dos by time, then manual Today order |
 | Upcoming | by day, then timed to-dos by time, then manual order |
 | Inbox, Anytime, Someday, projects | manual order |
 | Logbook | most recently completed first |

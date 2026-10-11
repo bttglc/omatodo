@@ -30,7 +30,6 @@ fn round_trips_all_fields() {
             title: "Write spec".into(),
             start: Start::Later,
             start_date: Some(d("2026-10-12")),
-            evening: true,
             index: 7,
             today_index: -3,
             now: 100,
@@ -44,7 +43,6 @@ fn round_trips_all_fields() {
     assert_eq!(t.notes, "line 1\nline 2 🙂");
     assert_eq!(t.start, Start::Later);
     assert_eq!(t.start_date, Some(d("2026-10-12")));
-    assert!(t.evening);
     assert_eq!((t.index, t.today_index), (7, -3));
     assert_eq!((t.created, t.modified), (100, 300));
     assert_eq!(t.status, Status::Open);
@@ -70,14 +68,14 @@ fn today_top_placement() {
     let a = new(&store, "a");
     let b = new(&store, "b");
     store.apply_placement(a, &placement(When::Today, today), 10).unwrap();
-    store.apply_placement(b, &placement(When::Evening, today), 20).unwrap();
+    store.apply_placement(b, &placement(When::Today, today), 20).unwrap();
     let (ta, tb) = (get(&store, a), get(&store, b));
-    assert_eq!((ta.start, ta.start_date, ta.evening), (Start::Anytime, Some(today), false));
-    assert_eq!((tb.start, tb.start_date, tb.evening), (Start::Anytime, Some(today), true));
+    assert_eq!((ta.start, ta.start_date), (Start::Anytime, Some(today)));
+    assert_eq!((tb.start, tb.start_date), (Start::Anytime, Some(today)));
     assert!(tb.today_index < ta.today_index, "later placement goes on top");
     store.apply_placement(a, &placement(When::Someday, today), 30).unwrap();
     let ta = get(&store, a);
-    assert_eq!((ta.start, ta.start_date, ta.evening), (Start::Later, None, false));
+    assert_eq!((ta.start, ta.start_date), (Start::Later, None));
 }
 
 #[test]
@@ -649,4 +647,18 @@ fn concurrent_writer_waits_instead_of_failing() {
     store.set_setting("mine", "2").expect("waits for the lock");
     locker.join().unwrap();
     assert_eq!(store.get_setting("lock").unwrap().as_deref(), Some("1"));
+}
+
+#[test]
+fn evening_marks_are_cleared_on_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store.insert(NewTask { title: "Read".into(), start: Start::Anytime, start_date: Some(d("2026-10-09")), now: 1, ..NewTask::default() }).unwrap();
+        store.conn.execute_batch("UPDATE task SET evening = 1; PRAGMA user_version = 5;").unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let marked: i64 = store.conn.query_row("SELECT count(*) FROM task WHERE evening != 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(marked, 0, "This Evening is gone: its to-dos are plain Today to-dos");
 }

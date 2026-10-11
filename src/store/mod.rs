@@ -42,7 +42,6 @@ pub struct NewTask {
     pub title: String,
     pub start: Start,
     pub start_date: Option<Day>,
-    pub evening: bool,
     pub index: i64,
     pub today_index: i64,
     pub now: i64,
@@ -268,7 +267,7 @@ impl Store {
 
     pub fn all_tasks(&self) -> Result<Vec<Task>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, notes, status, start, start_date, evening, idx, today_idx,
+            "SELECT id, title, notes, status, start, start_date, idx, today_idx,
                     stop_time, trashed, created, modified, kind, project_id, area_id, heading_id,
                     deadline, deadline_suppressed, repeat_rule, repeat_template_id, reminder, reminded_on
              FROM task ORDER BY id",
@@ -279,14 +278,13 @@ impl Store {
 
     pub fn insert(&self, new: NewTask) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO task (title, start, start_date, evening, idx, today_idx, created, modified,
+            "INSERT INTO task (title, start, start_date, idx, today_idx, created, modified,
                                kind, project_id, area_id, heading_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
             params![
                 new.title,
                 new.start.code(),
                 new.start_date.map(day::to_text),
-                new.evening,
                 new.index,
                 new.today_index,
                 new.now,
@@ -320,16 +318,10 @@ impl Store {
     pub fn apply_placement(&self, id: i64, placement: &Placement, now: i64) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "UPDATE task SET start = ?2, start_date = ?3, evening = ?4, modified = ?5,
+            "UPDATE task SET start = ?2, start_date = ?3, modified = ?4,
                              reminder = CASE WHEN ?3 IS NULL THEN NULL ELSE reminder END
              WHERE id = ?1",
-            params![
-                id,
-                placement.start.code(),
-                placement.start_date.map(day::to_text),
-                placement.evening,
-                now
-            ],
+            params![id, placement.start.code(), placement.start_date.map(day::to_text), now],
         )?;
         if placement.to_today_top {
             let top = self.today_top(&tx)?;
@@ -391,7 +383,7 @@ impl Store {
             Destination::Inbox => {
                 tx.execute(
                     "UPDATE task SET project_id = NULL, area_id = NULL, heading_id = NULL,
-                            start = 0, start_date = NULL, evening = 0, reminder = NULL, modified = ?2 WHERE id = ?1",
+                            start = 0, start_date = NULL, reminder = NULL, modified = ?2 WHERE id = ?1",
                     params![id, now],
                 )?;
             }
@@ -561,9 +553,9 @@ impl Store {
             None => {
                 let tx = self.conn.unchecked_transaction()?;
                 tx.execute(
-                    "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
+                    "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
                                        idx, reminder, repeat_rule, created, modified)
-                     SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, reminder, ?3, ?4, ?4
+                     SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, ?3, ?4, ?4
                      FROM task WHERE id = ?1",
                     params![id, next_text, text, now],
                 )?;
@@ -801,34 +793,33 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         status: Status::from_code(row.get(3)?).unwrap_or(Status::Open),
         start: Start::from_code(row.get(4)?).unwrap_or(Start::Inbox),
         start_date: start_date.as_deref().and_then(day::from_text),
-        evening: row.get(6)?,
-        index: row.get(7)?,
-        today_index: row.get(8)?,
-        stop_time: row.get(9)?,
-        trashed: row.get(10)?,
-        created: row.get(11)?,
-        modified: row.get(12)?,
-        kind: Kind::from_code(row.get(13)?).unwrap_or(Kind::Todo),
-        project: row.get(14)?,
-        area: row.get(15)?,
-        heading: row.get(16)?,
-        deadline: row.get::<_, Option<String>>(17)?.as_deref().and_then(day::from_text),
-        deadline_suppressed: row.get::<_, Option<String>>(18)?.as_deref().and_then(day::from_text),
-        repeat_rule: row.get(19)?,
-        repeat_template: row.get(20)?,
+        index: row.get(6)?,
+        today_index: row.get(7)?,
+        stop_time: row.get(8)?,
+        trashed: row.get(9)?,
+        created: row.get(10)?,
+        modified: row.get(11)?,
+        kind: Kind::from_code(row.get(12)?).unwrap_or(Kind::Todo),
+        project: row.get(13)?,
+        area: row.get(14)?,
+        heading: row.get(15)?,
+        deadline: row.get::<_, Option<String>>(16)?.as_deref().and_then(day::from_text),
+        deadline_suppressed: row.get::<_, Option<String>>(17)?.as_deref().and_then(day::from_text),
+        repeat_rule: row.get(18)?,
+        repeat_template: row.get(19)?,
         reminder: row
-            .get::<_, Option<String>>(21)?
+            .get::<_, Option<String>>(20)?
             .and_then(|t| NaiveTime::parse_from_str(&t, "%H:%M").ok()),
-        reminded_on: row.get::<_, Option<String>>(22)?.as_deref().and_then(day::from_text),
+        reminded_on: row.get::<_, Option<String>>(21)?.as_deref().and_then(day::from_text),
     })
 }
 
 /// Adds one instance of a repeat template, dated `date`, with the template's tags and checklist.
 fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO task (title, notes, kind, start, start_date, evening, project_id, area_id, heading_id,
+        "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
                            idx, reminder, repeat_template_id, created, modified)
-         SELECT title, notes, 0, 2, ?2, evening, project_id, area_id, heading_id, idx, reminder, id, ?3, ?3
+         SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, id, ?3, ?3
          FROM task WHERE id = ?1",
         params![template, day::to_text(date), now],
     )?;

@@ -150,7 +150,7 @@ fn normal_keys(app: &App) -> &'static str {
         Place::List(ListId::Inbox) => "n new · m move · t today · w when · x done · ? help",
         Place::List(ListId::Logbook) => "x reopen · d trash · L log now · ? help",
         Place::List(ListId::Trash) => "r restore · E empty · ? help",
-        Place::List(_) => "n new · x done · t today · e evening · w when · ? help",
+        Place::List(_) => "n new · x done · t today · w when · ? help",
         Place::Project(_) => "n new · H heading · x done · w when · m move · ? help",
         Place::Area(_) => "n new · P project · x done · m move · ? help",
     }
@@ -174,9 +174,7 @@ fn current_when(app: &App, id: i64) -> Option<String> {
         (Start::Inbox, _) => When::Inbox,
         (Start::Later, None) => When::Someday,
         (Start::Anytime, None) => When::Anytime,
-        (_, Some(day)) if day <= today && task.start == Start::Anytime => {
-            if task.evening { When::Evening } else { When::Today }
-        }
+        (_, Some(day)) if day <= today && task.start == Start::Anytime => When::Today,
         (_, Some(day)) => When::Date(day),
     };
     let repeat = current_rule(app, id);

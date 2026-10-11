@@ -40,7 +40,7 @@ pub fn is_live(task: &Task, ctx: &Ctx) -> bool {
     !task.trashed && !is_logged(task, ctx)
 }
 
-/// Today's date rule alone (start Anytime, dated today or earlier), including This Evening.
+/// Today's date rule alone (start Anytime, dated today or earlier).
 /// Containers are not considered; use `in_list` for list membership.
 pub fn is_today(task: &Task, ctx: &Ctx) -> bool {
     is_live(task, ctx)
@@ -61,10 +61,6 @@ pub fn deadline_due(task: &Task, ctx: &Ctx) -> bool {
 /// The day a task shows up in Upcoming: its start date, or for undated tasks its deadline.
 pub fn upcoming_day(task: &Task) -> Option<Day> {
     task.start_date.or(task.deadline)
-}
-
-pub fn is_evening(task: &Task, ctx: &Ctx) -> bool {
-    is_today(task, ctx) && task.evening
 }
 
 /// Where a project (or any task) sits by its own When, ignoring containers.
@@ -145,7 +141,7 @@ pub fn list_tasks(world: &World, list: ListId, ctx: &Ctx) -> Vec<Task> {
     let mut members: Vec<Task> = world.tasks.iter().filter(|t| in_list(t, list, world, ctx)).cloned().collect();
     match list {
         // Timed to-dos are appointments: they come first on their day, by time.
-        ListId::Today => members.sort_by_key(|t| (t.evening, t.reminder.is_none(), t.reminder, t.today_index, t.id)),
+        ListId::Today => members.sort_by_key(|t| (t.reminder.is_none(), t.reminder, t.today_index, t.id)),
         ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.reminder.is_none(), t.reminder, t.index, t.id)),
         ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse(t.id))),
         ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse(t.id))),
@@ -194,7 +190,6 @@ mod tests {
     struct Row {
         start: Start,
         date: Option<Day>,
-        evening: bool,
         status: Status,
         stop: Option<i64>,
         trashed: bool,
@@ -205,7 +200,6 @@ mod tests {
         let mut t = Task::new_open(1, "t");
         t.start = row.start;
         t.start_date = row.date;
-        t.evening = row.evening;
         t.status = row.status;
         t.stop_time = row.stop;
         t.trashed = row.trashed;
@@ -217,17 +211,17 @@ mod tests {
         use ListId::*;
         let open = Status::Open;
         let rows = [
-            Row { start: Start::Inbox, date: None, evening: false, status: open, stop: None, trashed: false, lists: &[Inbox] },
-            Row { start: Start::Anytime, date: None, evening: false, status: open, stop: None, trashed: false, lists: &[Anytime] },
-            Row { start: Start::Anytime, date: day(-1), evening: false, status: open, stop: None, trashed: false, lists: &[Today, Anytime] },
-            Row { start: Start::Anytime, date: day(0), evening: true, status: open, stop: None, trashed: false, lists: &[Today, Anytime] },
-            Row { start: Start::Later, date: day(1), evening: false, status: open, stop: None, trashed: false, lists: &[Upcoming] },
-            Row { start: Start::Later, date: None, evening: false, status: open, stop: None, trashed: false, lists: &[Someday] },
-            Row { start: Start::Anytime, date: day(0), evening: false, status: Status::Completed, stop: Some(CUTOFF + 1), trashed: false, lists: &[Today, Anytime] },
-            Row { start: Start::Anytime, date: day(0), evening: false, status: Status::Completed, stop: Some(CUTOFF - 1), trashed: false, lists: &[Logbook] },
-            Row { start: Start::Inbox, date: None, evening: false, status: Status::Canceled, stop: Some(CUTOFF), trashed: false, lists: &[Logbook] },
-            Row { start: Start::Inbox, date: None, evening: false, status: open, stop: None, trashed: true, lists: &[Trash] },
-            Row { start: Start::Anytime, date: day(0), evening: false, status: Status::Completed, stop: Some(CUTOFF - 1), trashed: true, lists: &[Trash] },
+            Row { start: Start::Inbox, date: None, status: open, stop: None, trashed: false, lists: &[Inbox] },
+            Row { start: Start::Anytime, date: None, status: open, stop: None, trashed: false, lists: &[Anytime] },
+            Row { start: Start::Anytime, date: day(-1), status: open, stop: None, trashed: false, lists: &[Today, Anytime] },
+            Row { start: Start::Anytime, date: day(0), status: open, stop: None, trashed: false, lists: &[Today, Anytime] },
+            Row { start: Start::Later, date: day(1), status: open, stop: None, trashed: false, lists: &[Upcoming] },
+            Row { start: Start::Later, date: None, status: open, stop: None, trashed: false, lists: &[Someday] },
+            Row { start: Start::Anytime, date: day(0), status: Status::Completed, stop: Some(CUTOFF + 1), trashed: false, lists: &[Today, Anytime] },
+            Row { start: Start::Anytime, date: day(0), status: Status::Completed, stop: Some(CUTOFF - 1), trashed: false, lists: &[Logbook] },
+            Row { start: Start::Inbox, date: None, status: Status::Canceled, stop: Some(CUTOFF), trashed: false, lists: &[Logbook] },
+            Row { start: Start::Inbox, date: None, status: open, stop: None, trashed: true, lists: &[Trash] },
+            Row { start: Start::Anytime, date: day(0), status: Status::Completed, stop: Some(CUTOFF - 1), trashed: true, lists: &[Trash] },
         ];
         for (i, row) in rows.iter().enumerate() {
             let t = task_from(row);
@@ -235,18 +229,6 @@ mod tests {
             let actual: Vec<ListId> = ListId::ALL.into_iter().filter(|l| in_list(&t, *l, &world, &ctx())).collect();
             assert_eq!(actual, row.lists, "row {i}");
         }
-    }
-
-    #[test]
-    fn evening_is_a_today_subset() {
-        let mut t = Task::new_open(1, "read");
-        t.start = Start::Anytime;
-        t.start_date = day(-2);
-        t.evening = true;
-        assert!(is_today(&t, &ctx()));
-        assert!(is_evening(&t, &ctx()));
-        t.evening = false;
-        assert!(!is_evening(&t, &ctx()));
     }
 
     #[test]
@@ -258,12 +240,11 @@ mod tests {
         assert_eq!(LogbookMode::default(), LogbookMode::Daily);
     }
 
-    fn today_task(id: i64, today_index: i64, evening: bool) -> Task {
+    fn today_task(id: i64, today_index: i64) -> Task {
         let mut t = Task::new_open(id, "t");
         t.start = Start::Anytime;
         t.start_date = day(0);
         t.today_index = today_index;
-        t.evening = evening;
         t
     }
 
@@ -272,9 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn today_orders_evening_last() {
-        let tasks = vec![today_task(1, 5, false), today_task(2, 0, true), today_task(3, 1, false)];
-        assert_eq!(ids(&list_tasks(&World::new(tasks, vec![]), ListId::Today, &ctx())), vec![3, 1, 2]);
+    fn today_follows_manual_order() {
+        let tasks = vec![today_task(1, 5), today_task(2, 0), today_task(3, 1)];
+        assert_eq!(ids(&list_tasks(&World::new(tasks, vec![]), ListId::Today, &ctx())), vec![2, 3, 1]);
     }
 
     #[test]
@@ -304,10 +285,10 @@ mod tests {
 
     #[test]
     fn open_count_ignores_completed() {
-        let mut done = today_task(2, 0, false);
+        let mut done = today_task(2, 0);
         done.status = Status::Completed;
         done.stop_time = Some(CUTOFF + 10);
-        let tasks = vec![today_task(1, 0, false), done, today_task(3, 0, true)];
+        let tasks = vec![today_task(1, 0), done, today_task(3, 0)];
         assert_eq!(open_count(&World::new(tasks, vec![]), ListId::Today, &ctx()), 2);
     }
 

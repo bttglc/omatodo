@@ -724,7 +724,7 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
     };
     if let Some(second) = words.get(1).map(String::as_str) {
         match (first, second) {
-            ("this", "evening") => return Some((When::Evening, 2, false)),
+            ("this", "evening") => return Some((When::Today, 2, false)),
             ("next", "week") => return Some((date(next_weekday(today, Weekday::Mon)), 2, false)),
             ("next", "month") => return Some((date(first_of_next_month(today)), 2, false)),
             ("next", day) if weekday(day).is_some() => {
@@ -749,7 +749,7 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
     match first {
         "today" => return Some((When::Today, 1, false)),
         "tod" => return Some((When::Today, 1, true)),
-        "tonight" | "evening" => return Some((When::Evening, 1, false)),
+        "tonight" | "evening" => return Some((When::Today, 1, false)),
         "tomorrow" => return Some((date(today + Duration::days(1)), 1, false)),
         "tom" | "tmr" => return Some((date(today + Duration::days(1)), 1, true)),
         "someday" => return Some((When::Someday, 1, false)),
@@ -773,7 +773,7 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
 fn day_of(when: When, today: Day) -> Option<Day> {
     match when {
         When::Date(d) => Some(d),
-        When::Today | When::Evening => Some(today),
+        When::Today => Some(today),
         _ => None,
     }
 }
@@ -868,7 +868,7 @@ mod tests {
             ("Dentist on friday", YMD, "Dentist | - | - | 2026-10-16 | - | - | -"),
             ("Meeting next monday", YMD, "Meeting | - | - | 2026-10-12 | - | - | -"),
             ("Meeting next week", YMD, "Meeting | - | - | 2026-10-12 | - | - | -"),
-            ("Meeting this evening", YMD, "Meeting | - | - | Evening | - | - | -"),
+            ("Meeting this evening", YMD, "Meeting | - | - | Today | - | - | -"),
             ("Meet at 3pm", YMD, "Meet | - | - | Today | 15:00 | - | -"),
             ("Gate 9:30", YMD, "Gate | - | - | Today | 09:30 | - | -"),
             ("Train at 7", YMD, "Train | - | - | Today | 07:00 | - | -"),
@@ -1053,7 +1053,7 @@ mod tests {
             ("tomorrow 9:00", date("2026-10-11"), t(9, 0)),
             ("fri at 18:30", date("2026-10-16"), t(18, 30)),
             ("today 8am", Some(When::Today), t(8, 0)),
-            ("tonight 9pm", Some(When::Evening), t(21, 0)),
+            ("tonight 9pm", Some(When::Today), t(21, 0)),
             ("2026-10-20@07:15", date("2026-10-20"), t(7, 15)),
             ("oct 20 at 12pm", date("2026-10-20"), t(12, 0)),
             ("12am", Some(When::Today), t(0, 0)),
@@ -1073,7 +1073,7 @@ mod tests {
             ("Learn guitar someday", "Learn guitar", Some(When::Someday), None),
             ("Review PR in 3 days", "Review PR", date("2026-10-13"), None),
             ("Dentist oct 20 at 9:00", "Dentist", date("2026-10-20"), t(9, 0)),
-            ("Read tonight", "Read", Some(When::Evening), None),
+            ("Read tonight", "Read", Some(When::Today), None),
             ("Plan trip next week", "Plan trip", date("2026-10-12"), None),
             ("Call Tom", "Call Tom", None, None),
             ("Check inbox", "Check inbox", None, None),
@@ -1135,7 +1135,6 @@ mod tests {
         match when {
             Some(When::Date(d)) => d.to_string(),
             Some(When::Today) => "Today".to_string(),
-            Some(When::Evening) => "Evening".to_string(),
             Some(other) => format!("{other:?}"),
             None => "-".to_string(),
         }
@@ -1183,7 +1182,7 @@ mod tests {
             ("Fix fence +Garden work, tomorrow", "Fix fence | +Garden work | - | 2026-10-11"),
             ("Call +Mom, then shop", "Call then shop | +Mom | - | -"),
             ("Fix fence +Garden \"work\" tomorrow", "Fix fence \"work\" | +Garden | - | 2026-10-11"),
-            ("Read \"+Garden\" tonight", "Read \"+Garden\" | - | - | Evening"),
+            ("Read \"+Garden\" tonight", "Read \"+Garden\" | - | - | Today"),
             // markers end a name; areas; several new names
             ("Fix fence +Garden work %Home tomorrow", "Fix fence | +Garden work | %Home | 2026-10-11"),
             ("Fix fence %Home +Garden work", "Fix fence | +Garden work | %Home | -"),

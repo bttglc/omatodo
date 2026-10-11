@@ -1,4 +1,4 @@
-//! "When" actions (Today, This Evening, a date, Anytime, Someday, Inbox) and the daily
+//! "When" actions (Today, a date, Anytime, Someday, Inbox) and the daily
 //! promotion of scheduled tasks into Today.
 
 use super::day::Day;
@@ -7,7 +7,6 @@ use super::task::{Start, Task};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     Today,
-    Evening,
     Date(Day),
     Anytime,
     Someday,
@@ -19,20 +18,18 @@ pub enum When {
 pub struct Placement {
     pub start: Start,
     pub start_date: Option<Day>,
-    pub evening: bool,
     pub to_today_top: bool,
 }
 
 pub fn placement(when: When, today: Day) -> Placement {
-    let place = |start, start_date, evening, to_today_top| Placement { start, start_date, evening, to_today_top };
+    let place = |start, start_date, to_today_top| Placement { start, start_date, to_today_top };
     match when {
-        When::Today => place(Start::Anytime, Some(today), false, true),
-        When::Evening => place(Start::Anytime, Some(today), true, true),
-        When::Date(d) if d <= today => place(Start::Anytime, Some(d), false, true),
-        When::Date(d) => place(Start::Later, Some(d), false, false),
-        When::Anytime => place(Start::Anytime, None, false, false),
-        When::Someday => place(Start::Later, None, false, false),
-        When::Inbox => place(Start::Inbox, None, false, false),
+        When::Today => place(Start::Anytime, Some(today), true),
+        When::Date(d) if d <= today => place(Start::Anytime, Some(d), true),
+        When::Date(d) => place(Start::Later, Some(d), false),
+        When::Anytime => place(Start::Anytime, None, false),
+        When::Someday => place(Start::Later, None, false),
+        When::Inbox => place(Start::Inbox, None, false),
     }
 }
 
@@ -62,29 +59,28 @@ mod tests {
         today() + chrono::Duration::days(offset)
     }
 
-    fn p(start: Start, start_date: Option<Day>, evening: bool, to_today_top: bool) -> Placement {
-        Placement { start, start_date, evening, to_today_top }
+    fn p(start: Start, start_date: Option<Day>, to_today_top: bool) -> Placement {
+        Placement { start, start_date, to_today_top }
     }
 
     #[test]
     fn placement_table() {
         let t = today();
-        assert_eq!(placement(When::Today, t), p(Start::Anytime, Some(t), false, true));
-        assert_eq!(placement(When::Evening, t), p(Start::Anytime, Some(t), true, true));
-        assert_eq!(placement(When::Anytime, t), p(Start::Anytime, None, false, false));
-        assert_eq!(placement(When::Someday, t), p(Start::Later, None, false, false));
-        assert_eq!(placement(When::Inbox, t), p(Start::Inbox, None, false, false));
+        assert_eq!(placement(When::Today, t), p(Start::Anytime, Some(t), true));
+        assert_eq!(placement(When::Anytime, t), p(Start::Anytime, None, false));
+        assert_eq!(placement(When::Someday, t), p(Start::Later, None, false));
+        assert_eq!(placement(When::Inbox, t), p(Start::Inbox, None, false));
     }
 
     #[test]
     fn past_date_goes_to_today() {
-        assert_eq!(placement(When::Date(day(-3)), today()), p(Start::Anytime, Some(day(-3)), false, true));
-        assert_eq!(placement(When::Date(day(0)), today()), p(Start::Anytime, Some(day(0)), false, true));
+        assert_eq!(placement(When::Date(day(-3)), today()), p(Start::Anytime, Some(day(-3)), true));
+        assert_eq!(placement(When::Date(day(0)), today()), p(Start::Anytime, Some(day(0)), true));
     }
 
     #[test]
     fn future_date_goes_upcoming() {
-        assert_eq!(placement(When::Date(day(2)), today()), p(Start::Later, Some(day(2)), false, false));
+        assert_eq!(placement(When::Date(day(2)), today()), p(Start::Later, Some(day(2)), false));
     }
 
     fn later(id: i64, date: Option<Day>, index: i64) -> Task {

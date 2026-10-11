@@ -89,7 +89,7 @@ fn parse_normalized(text: &str, today: Day, order: DateOrder) -> Option<When> {
     let date = |d: Day| Some(When::Date(d));
     match text {
         "today" | "tod" => return Some(When::Today),
-        "evening" | "tonight" | "this evening" => return Some(When::Evening),
+        "evening" | "tonight" | "this evening" => return Some(When::Today),
         "tomorrow" | "tom" | "tmr" => return date(today + Duration::days(1)),
         "anytime" => return Some(When::Anytime),
         "someday" => return Some(When::Someday),
@@ -197,9 +197,9 @@ mod tests {
         let cases: &[(&str, When)] = &[
             ("today", When::Today),
             ("TOD", When::Today),
-            ("evening", When::Evening),
-            ("tonight", When::Evening),
-            ("this evening", When::Evening),
+            ("evening", When::Today),
+            ("tonight", When::Today),
+            ("this evening", When::Today),
             ("tomorrow", When::Date(d("2026-10-10"))),
             ("tom", When::Date(d("2026-10-10"))),
             ("tmr", When::Date(d("2026-10-10"))),

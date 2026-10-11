@@ -21,7 +21,7 @@ fn keys(app: &mut App, text: &str) {
 
 fn seeded() -> App {
     let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
-    keys(&mut app, "1nBuy milk\n2nWrite spec\nnRead\ne");
+    keys(&mut app, "1nBuy milk\n2nWrite spec\nnRead\n");
     app
 }
 
@@ -51,7 +51,7 @@ fn render(app: &App, width: u16, height: u16) -> String {
 fn renders_main_screen() {
     let app = seeded();
     let screen = render(&app, 80, 20);
-    for expected in ["Inbox", "Today", "Upcoming", "Anytime", "Someday", "Logbook", "Trash", "Write spec", "This Evening", "Read", "help"] {
+    for expected in ["Inbox", "Today", "Upcoming", "Anytime", "Someday", "Logbook", "Trash", "Write spec", "Read", "help"] {
         assert!(screen.contains(expected), "missing {expected:?} in\n{screen}");
     }
     assert!(!screen.contains("Buy milk"), "Inbox task not shown in Today");
@@ -512,7 +512,7 @@ fn key_bar_follows_place_and_focus() {
     keys(&mut app, "1");
     assert!(key_bar(&app).contains("n new · m move · t today · w when · x done · ? help"), "Inbox: {}", key_bar(&app));
     keys(&mut app, "2");
-    assert!(key_bar(&app).contains("n new · x done · t today · e evening · w when · ? help"), "Today: {}", key_bar(&app));
+    assert!(key_bar(&app).contains("n new · x done · t today · w when · ? help"), "Today: {}", key_bar(&app));
     keys(&mut app, "6");
     assert!(key_bar(&app).contains("x reopen · d trash · L log now · ? help"), "Logbook: {}", key_bar(&app));
     keys(&mut app, "7");
@@ -718,4 +718,13 @@ fn key_hints_drop_whole_parts_when_narrow() {
         let shown = bar(&app, width);
         assert!(shown.ends_with("Enter save") || shown.ends_with("Esc cancel"), "{width} columns: {shown:?}");
     }
+}
+
+#[test]
+fn today_is_one_list() {
+    let mut app = project_world();
+    keys(&mut app, "2nRead tonight\nnCall mom\nkkeje");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("Read") && screen.contains("Call mom"), "{screen}");
+    assert!(!screen.contains("Evening"), "no This Evening section, and e does nothing: {screen}");
 }

@@ -13,7 +13,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | Key | List | Shows |
 |---|---|---|
 | `1` | Inbox | New, unsorted to-dos |
-| `2` | Today | Today's to-dos; This Evening below |
+| `2` | Today | Today's to-dos |
 | `3` | Upcoming | Scheduled, by day, then month |
 | `4` | Anytime | Everything you could do now |
 | `5` | Someday | Ideas, not commitments |
@@ -40,7 +40,6 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | Keys | Does |
 |---|---|
 | `t` | Today |
-| `e` | This Evening |
 | `a` | Anytime (no date) |
 | `s` | Someday |
 | `I` | Back to the Inbox |
@@ -182,8 +181,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 
 | Type | Means |
 |---|---|
-| `today, tod` | Today |
-| `evening, tonight` | This Evening |
+| `today, tod, tonight` | Today |
 | `tomorrow, tom, tmr` | Tomorrow |
 | `friday, next friday, mon … sun` | The next one (never today) |
 | `next week` | Next Monday |

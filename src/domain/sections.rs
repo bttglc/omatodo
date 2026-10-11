@@ -1,9 +1,9 @@
-//! Grouping of list rows under headers: Upcoming days/months, Logbook days/months, This Evening.
+//! Grouping of list rows under headers: Upcoming days/months, Logbook days/months, areas and projects.
 
 use chrono::{Datelike, Duration, FixedOffset, NaiveDate, TimeZone};
 
 use super::day::Day;
-use super::rules::{is_evening, is_live, Ctx};
+use super::rules::{is_live, Ctx};
 use super::task::{Kind, ListId, Task};
 use super::world::World;
 
@@ -12,7 +12,6 @@ pub enum SectionKey {
     Day(Day),
     Range(Day, Day),
     Later,
-    Evening,
     Plain,
     /// Header standing for a project (opens it).
     Project(i64),
@@ -130,16 +129,6 @@ pub fn logbook_sections(tasks: Vec<Task>, today: Day, offset: FixedOffset) -> Ve
     sections
 }
 
-/// `tasks` must already be the Today list (day items first, then evening items).
-pub fn today_sections(tasks: Vec<Task>, ctx: &Ctx) -> Vec<Section> {
-    let (evening, day): (Vec<Task>, Vec<Task>) = tasks.into_iter().partition(|t| is_evening(t, ctx));
-    let mut sections = vec![Section::plain("", day)];
-    if !evening.is_empty() {
-        sections.push(Section { title: "This Evening".to_string(), key: SectionKey::Evening, tasks: evening });
-    }
-    sections
-}
-
 /// Anytime and Someday: loose to-dos, then projects without an area, then each area with its loose
 /// to-dos followed by its projects. In Anytime, member projects head their own section; in Someday
 /// they are rows of their container, and to-dos of active projects are grouped under them.
@@ -237,7 +226,6 @@ pub fn area_sections(world: &World, area: i64, ctx: &Ctx) -> Vec<Section> {
 mod tests {
     use super::*;
     use crate::domain::day::{from_text, Day};
-    use crate::domain::rules::Ctx;
     use crate::domain::task::{Start, Status, Task};
     use chrono::{FixedOffset, TimeZone};
 
@@ -319,23 +307,6 @@ mod tests {
         let sections = logbook_sections(tasks, d("2026-10-09"), tz);
         assert_eq!(titles(&sections), ["Today", "Yesterday", "October 2026", "September 2026", "December 2025"]);
         assert_eq!(ids(&sections[2]), [3]);
-    }
-
-    #[test]
-    fn today_sections_split_evening() {
-        let ctx = Ctx { today: d("2026-10-09"), now: 0, log_cutoff: i64::MIN };
-        let mut a = Task::new_open(1, "a");
-        a.start = Start::Anytime;
-        a.start_date = Some(d("2026-10-09"));
-        let mut b = a.clone();
-        b.id = 2;
-        b.evening = true;
-        let sections = today_sections(vec![a.clone(), b], &ctx);
-        assert_eq!(titles(&sections), ["", "This Evening"]);
-        assert_eq!(sections[1].key, SectionKey::Evening);
-        assert_eq!(ids(&sections[1]), [2]);
-        let only_day = today_sections(vec![a], &ctx);
-        assert_eq!(titles(&only_day), [""]);
     }
 }
 

@@ -133,7 +133,6 @@ pub struct Task {
     pub status: Status,
     pub start: Start,
     pub start_date: Option<Day>,
-    pub evening: bool,
     pub index: i64,
     pub today_index: i64,
     /// Unix seconds when the task was completed or canceled.
@@ -177,7 +176,6 @@ impl Task {
             status: Status::Open,
             start: Start::Inbox,
             start_date: None,
-            evening: false,
             index: 0,
             today_index: 0,
             stop_time: None,
@@ -236,6 +234,6 @@ mod tests {
         assert_eq!(t.status, Status::Open);
         assert_eq!(t.start, Start::Inbox);
         assert_eq!(t.start_date, None);
-        assert!(!t.evening && !t.trashed);
+        assert!(!t.trashed);
     }
 }
