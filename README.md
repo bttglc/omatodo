@@ -186,5 +186,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
+- Start here: `docs/README.md` (every document and what it is for)
+- How the code fits together: `docs/architecture.md`; how to build, test on Omarchy and ship:
+  `docs/development.md`
 - How each list decides what it shows: `docs/list-rules.md`
 - App icon: pixel art on Omarchy's 15×15 grid in `packaging/omagtd.txt`; `python3 tools/pixel_icon.py` redraws the SVG and PNGs

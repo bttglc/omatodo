@@ -55,9 +55,10 @@ until you activate it. A project's When does not hide its scheduled or Today to-
 
 - Scheduling a day stores start Later and the date. **When that day comes** the task becomes start
   Anytime (date unchanged) and so moves from Upcoming into Today, at the top, in date then list order.
-  This promotion runs at start and when the day changes.
+  The window applies this whenever it reloads: at start, after each change, and when the day changes.
 - To-dos left undone in Today **stay in Today** on later days; their date is not moved.
-- Repeating to-dos are templates: on each repeat day a new to-do is created from the template.
+- Repeating to-dos are templates: on each repeat day a new to-do is created from the template (by the
+  window when it reloads, and by `omagtd notify` every minute).
 
 ## 5. Projects, areas, headings and deadlines
 

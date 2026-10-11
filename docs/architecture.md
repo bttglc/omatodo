@@ -1,0 +1,146 @@
+# omagtd architecture
+
+How the code fits together: what runs, where state lives, how a key press becomes a change, and
+the rules every change must keep. Read this before changing code; update it in the same commit as
+any change that moves a boundary described here.
+
+## 1. One binary, several processes
+
+omagtd is a single Rust binary (`src/main.rs` parses the command line). The same SQLite database
+(`~/.local/share/omagtd/omagtd.db`, WAL mode) is shared by every process that runs at the same time:
+
+| Command | What it is | Writes? |
+|---|---|---|
+| `omagtd` | the window: sidebar, list, prompts, pop-ups | yes |
+| `omagtd quick` | the quick-entry window (Super+Alt+T, menu Trigger › To-do) | yes |
+| `omagtd add …` | one to-do from the shell | yes |
+| `omagtd notify` | due reminders and the daily deadline notice; run every minute by the systemd timer `omagtd-notify.timer` | yes (marks reminders sent) |
+| `omagtd bar [--once]` | Today as JSON lines for the Omarchy bar widget (or Waybar) | no |
+| `omagtd export` / `import` | everything as JSON or Markdown / into an empty database | import only |
+
+Because several processes write, nothing may assume it is the only writer: the window reloads when
+SQLite's `data_version` changes, and undo history is dropped when another process wrote (§4).
+
+## 2. Layers
+
+```
+main.rs            command line, threads, the event loop, terminal setup
+  app/             state and behavior: modes, keys → actions → store calls
+    mod.rs           App: place, focus, cursor, Mode, undo/redo, reload
+    view.rs          the rows of the list for the current place, filter and day
+    picker.rs        every filterable list (find, move, tags, keys, countries, links)
+    editor.rs        single-line and multi-line text editing (grapheme-aware)
+    settings.rs      the settings pop-up's rows
+  ui/              drawing only: reads App, never changes it
+  domain/          pure rules: no clock, no database, no I/O
+  store/           SQLite: schema migrations and every query
+  theme/           Omarchy colors and watching for theme changes
+  config.rs        config.toml (lossless save)
+  keymap.rs        every key, once (KEYS), and key → Action
+  fuzzy.rs         the matcher behind every picker
+  capture.rs       one typed line → a to-do (quick entry, `omagtd add`)
+  bar.rs notify.rs backup.rs export.rs holidays.rs links.rs update.rs clock.rs
+```
+
+Dependencies point down: `ui` → `app` → `domain`/`store`; `domain` depends on nothing but `chrono`.
+
+## 3. The window's event loop (`main.rs::run`)
+
+Threads feed one channel of `AppEvent`s:
+
+- **input**: terminal keys, paste and resize (paused while `$EDITOR` owns the terminal);
+- **ticker**: `Tick` every second (day change, other processes' writes);
+- **theme watcher** (`theme/watch.rs`): `ThemeChanged` when Omarchy switches theme;
+- **jobs**: network work (holiday lists via `curl`) comes back as events.
+
+The loop blocks on the channel, hands every queued event to `App::handle(event, now)`, and draws only
+when one of them returned `true`. An idle window writes nothing to the terminal (checked by
+`tools/e2e/redraws.py`). Once a minute it also checks whether its own binary was replaced
+(`update.rs`), to say "omagtd was updated".
+
+## 4. State and changes (`app/`)
+
+`App` holds the place shown (a list, project or area), the focus (sidebar or list), the cursor, the
+marked rows, a status message and the current `Mode`:
+
+`Normal`, `EditTitle`, `EditNotes`, `When`, `Deadline`, `Repeat`, `Filter`, `Prompt`, `Move`, `TagPick`,
+`Search` (F, "Find"), `Checklist`, `Confirm`, `Keys` (?), `Settings`, `HolidayPrompt`, `Countries`, `Links`.
+
+**A key press** in Normal mode: `keymap::action_for(key)` → `Action` → `App::perform(action, now)` →
+a `Store` call → `reload` rebuilds the cached `World` → the screen is redrawn. Other modes route keys
+to their editor or picker first. The `?` list runs the same `perform`, so a key and its row in `?`
+can never behave differently.
+
+**Undo/redo** (`App::recording`): before each action the whole user data is snapshotted
+(`Store::snapshot`); if the action changed anything, the snapshot is pushed (50 levels). Undo
+restores it. If another process wrote since (`data_version` moved), older steps are dropped: only
+what is still safe to undo is kept. Fetched data (holidays) and "reminder already sent" survive undo.
+
+**Time** is always passed in (`now`), never read inside `app` or `domain`; `clock.rs` honours
+`OMAGTD_NOW` for trying out day changes.
+
+## 5. Rules (`domain/`)
+
+- `rules.rs`: which list a task is in and in what order; written down in `docs/list-rules.md`.
+- `title.rs`: **the one parser** for a typed line (`+project`, `%area`, `#tag`, then a schedule
+  in any order). The new-row line, quick entry, `omagtd add` and the When prompt all use it.
+- `parse.rs` (dates and times), `repeat.rs` (repeat rules and next dates), `when.rs` (When actions,
+  promotion into Today), `sections.rs` (Upcoming/Logbook/Evening headers), `sidebar.rs` (places).
+- `world.rs`: everything loaded at once, with lookups for projects, areas, headings and tags.
+
+## 6. Storage (`store/`)
+
+- `schema.rs`: migrations, append only, tracked with `PRAGMA user_version`. Never edit an existing
+  migration; add one.
+- Tables: `task` (to-dos, projects and headings), `area`, `tag`, `task_tag`, `checklist_item`,
+  `setting` (small app state), `holiday`, `holiday_year` (fetched data, not user data).
+- `store/mod.rs` holds data only; which list something belongs to is decided in `domain`.
+- A backup is written once a day (`backup.rs`, `VACUUM INTO`, newest seven kept).
+
+## 7. Drawing (`ui/`)
+
+`ui::draw(frame, &app, &mut ui_state)` paints the sidebar, the list, any pop-up and the bottom line
+from the state alone (`UiState` holds scroll positions only).
+
+- `list.rs`, `sidebar.rs`: the two panes. `overlay.rs`: pop-ups, centered over the list, never over
+  the sidebar. `mod.rs::status_bar`: prompts, messages, and the key hints that follow the place
+  (they drop whole hints when narrow, and can be turned off).
+- `text.rs`: display-width helpers. Widths are columns, cut points are graphemes: emoji, flags and
+  accents are never split.
+- `icons.rs`: Nerd Font glyphs or ASCII.
+
+## 8. Theme (`theme/`)
+
+Colors come from the active Omarchy theme's `colors.toml` (ANSI fallbacks elsewhere). **The palette
+is used exactly as the theme defines it**: omagtd never lightens, darkens or substitutes a theme
+color, and never paints the background. Emphasis that must not rely on color uses bold.
+
+## 9. Omarchy integration (`install.sh`, `packaging/`)
+
+`install.sh` builds and installs the binary, the desktop entry and icons, Hyprland key bindings
+(managed blocks written by `packaging/blocks.sh`, tested in `tests/install_blocks.rs`), the
+notification timer, the bar widget (an Omarchy shell plugin, `packaging/omarchy/omagtd.today/`,
+fed by `omagtd bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
+
+## 10. Rules every change keeps
+
+1. Keyboard only; the mouse stays the terminal's (no mouse capture).
+2. Draw only when something changed.
+3. The theme palette exactly as designed (§8).
+4. One title parser (`domain/title.rs`); one key table (`keymap::KEYS`), tested against dispatch.
+5. Rules live in `domain`, data in `store`; `domain` reads no clock and no database.
+6. Migrations are append only.
+7. Nothing shipped by default (no bundled data); the network only on an explicit request.
+8. Show, don't make people remember: prompts show examples and current values, the bottom line shows
+   the keys for where you are.
+
+## 11. Tests
+
+| Where | What |
+|---|---|
+| unit tests in each module | parsers, rules, fuzzy matching, config, store queries |
+| `src/app/tests.rs` | behavior through key presses (`keys(&mut app, "1nBuy milk\n")`) |
+| `src/ui/tests.rs` | rendered screens in a test terminal (text, colors, cursor) |
+| `src/store/tests.rs` | persistence, undo snapshots, migrations |
+| `tests/cli.rs`, `tests/install_blocks.rs` | the command line; installer blocks |
+| `tools/e2e/` | the real binary in a pseudo-terminal (see `docs/development.md`) |
