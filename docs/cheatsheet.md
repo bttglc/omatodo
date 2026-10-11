@@ -177,6 +177,19 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `n` | Not now (asked again next start) |
 | `d` | Don't ask again (change it in , settings) |
 
+## Sync (Settings › Sync)
+
+| Keys | Does |
+|---|---|
+| `Enter` | Turn sync on: the folder your sync tool keeps, a passphrase, this device's name |
+| `Tab` | Complete the folder's name |
+| `d` | Remove a device (everywhere), or stop syncing on this one |
+| `m` | When asked: merge both lists (nothing is lost) |
+| `s` | When joining: use the shared list (yours is backed up) |
+| `k` | When joining: keep this computer's list as the shared one |
+| `u` | When coming back: get up to date with the shared list |
+| `a` | When many items would go at once: apply them |
+
 ## Dates (`w`, `!`)
 
 | Type | Means |

@@ -19,7 +19,16 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Both must be clean before every commit. Rust 2024 edition; dependencies are in `Cargo.toml`; add one
+Both must be clean before every commit. Before merging anything that touches sync, run the
+convergence simulation thoroughly (about seven minutes):
+
+```bash
+OMAGTD_SIM_SEEDS=200 cargo test random_histories
+OMAGTD_SIM_SEEDS=60 cargo test converges_with_trimming
+```
+
+A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns it, `OMAGTD_SIM_DEBUG=1` prints the stamps of
+what differs). Rust 2024 edition; dependencies are in `Cargo.toml`; add one
 only when it earns its weight (the project stays light).
 
 ## How a change is made

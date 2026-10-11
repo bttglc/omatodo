@@ -14,12 +14,15 @@ omagtd is a single Rust binary (`src/main.rs` parses the command line). The same
 | `omagtd` | the window: sidebar, list, prompts, pop-ups | yes |
 | `omagtd quick` | the quick-entry window (Super+Alt+T, menu Trigger › To-do) | yes |
 | `omagtd add …` | one to-do from the shell | yes |
-| `omagtd notify` | due reminders and the daily deadline notice; run every minute by the systemd timer `omagtd-notify.timer` | yes (marks reminders sent) |
+| `omagtd notify` | syncs, then due reminders and the daily deadline notice; run every minute by the systemd timer `omagtd-notify.timer` | yes |
+| `omagtd sync` | one sync round, and how it went | yes |
 | `omagtd bar [--once]` | Today as JSON lines for the Omarchy bar widget (or Waybar) | no |
 | `omagtd export` / `import` | everything as JSON or Markdown / into an empty database | import only |
 
 Because several processes write, nothing may assume it is the only writer: the window reloads when
 SQLite's `data_version` changes, and undo history is dropped when another process wrote (§4).
+With sync on, every one of them also syncs: the window live, `add` and quick entry before they exit,
+the timer every minute (§11).
 
 ## 2. Layers
 
@@ -38,6 +41,7 @@ main.rs            command line, threads, the event loop, terminal setup
   config.rs        config.toml (lossless save)
   keymap.rs        every key, once (KEYS), and key → Action
   fuzzy.rs         the matcher behind every picker
+  sync/            sync through a shared folder (no terminal code)
   capture.rs       one typed line → a to-do (quick entry, `omagtd add`)
   bar.rs notify.rs backup.rs export.rs holidays.rs links.rs update.rs clock.rs
 ```
@@ -134,7 +138,29 @@ fed by `omagtd bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
 8. Show, don't make people remember: prompts show examples and current values, the bottom line shows
    the keys for where you are.
 
-## 11. Tests
+## 11. Sync (`sync/`)
+
+The folder's files: `docs/sync-format.md`.
+
+- `ids` (global ids: random, or derived from a tag's name / a repeat's template and day), `clock`
+  (hybrid logical clock stamps), `capture` (the change-recording triggers), `format` (files),
+  `crypto` (age), `apply` (newest-wins merging, references, notes), `merge3` (line merge),
+  `folder` (layout, whole-file writes), `engine` (one sync round, trimming, checkpoints), `setup`
+  (start, join, return, remove, leave), `watch` (the folder watcher).
+- **Capture:** TEMP triggers, created by every connection on open, record each created, changed and
+  deleted field in `outbox` while `sync_state.capture = '1'`; whether a write is another device's
+  (not recorded) or automatic (recorded as derived) is asked through SQL functions reading in-memory
+  flags, so toggling them writes nothing. Undo's restore records only real differences.
+- **A round:** stamp the outbox into the next `batch` (in the database, before anything is applied),
+  write it whole to the folder, forget it; apply other devices' files in number order; write the
+  device file; trim hourly after a checkpoint.
+- **Tables:** `uid` on `task`, `area`, `tag`, `checklist_item`; `field_stamp`, `tombstone`,
+  `outbox`, `batch`, `pending`, `sync_state`.
+- **Guarantees:** the same changes give the same list in any order; a file applies whole
+  or not at all; each device's files apply in order; a crash loses nothing; nothing deleted comes
+  back; a mass removal waits for the person.
+
+## 12. Tests
 
 | Where | What |
 |---|---|
@@ -143,4 +169,5 @@ fed by `omagtd bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
 | `src/ui/tests.rs` | rendered screens in a test terminal (text, colors, cursor) |
 | `src/store/tests.rs` | persistence, undo snapshots, migrations |
 | `tests/cli.rs`, `tests/install_blocks.rs` | the command line; installer blocks |
+| `src/sync/sim_tests.rs` | convergence simulation: devices with random edits, skewed clocks, crashes, files delivered late and out of order |
 | `tools/e2e/` | the real binary in a pseudo-terminal (see `docs/development.md`) |

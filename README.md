@@ -90,7 +90,7 @@ until they're logged (at midnight by default).
 | `/` `F` `Esc` | filter this list / find anything: to-dos, projects, areas, lists, tags / clear |
 | `u` / `Ctrl-r` | undo / redo |
 | `L` | log completed now |
-| `,` | settings |
+| `,` | settings (and Sync) |
 | `?` `q` | every key, the ones for here first (type to find one, `Enter` does it) / quit |
 
 omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual). The bottom
@@ -146,6 +146,7 @@ omagtd add --project Kitchen Buy brushes  # the same, no marker needed
 omagtd quick                              # the quick-entry window
 omagtd bar                                # Today as JSON lines for a bar (--once: just one)
 omagtd notify                             # send due notifications (the systemd timer runs this)
+omagtd sync                               # sync now and say how it went (see Sync)
 omagtd export backup.json                 # everything, as JSON (--markdown for a readable outline)
 omagtd --db new.db import backup.json     # into an empty database
 ```
@@ -172,6 +173,34 @@ deadline_time = "09:00"
 **Holidays** are never shipped: when you pick a country, omagtd fetches that year's and next year's
 public holidays once (from Nager.Date, with `curl`), keeps them in its database, and shows them in
 Upcoming and Today. Nothing is fetched until you choose.
+
+## Sync
+
+One list on every device, through a folder you already sync with Syncthing, Nextcloud, Dropbox or
+anything else that keeps a folder the same on each machine. There is no server and no account, and
+omagtd never talks to a cloud: it reads and writes files in that folder.
+
+Turn it on in Settings (`,`) › Sync: pick the folder (Tab completes; `~/Sync` and friends are
+offered when they exist), choose a passphrase, name the device. On the next device, pick the same
+folder and type the same passphrase.
+
+- **Everything is encrypted** with [age](https://age-encryption.org): the folder holds a key locked
+  with your passphrase, and each device keeps its own copy of the key. With the passphrase, anyone
+  can read the files with the `age` tool; the format is open (`docs/sync-format.md`).
+- **What syncs:** to-dos, projects, headings, areas, tags, checklists and their order. Settings stay
+  per device, and each device shows its own reminders.
+- **Edits merge:** each change to each field carries a time; the newer one wins, so editing a
+  to-do's title on the phone and its date on the laptop keeps both. Notes edited on two devices
+  merge line by line. Emptying the Trash is final everywhere.
+- **It just works offline:** changes wait and go out when the folder syncs; quick entry, `omagtd add`
+  and the reminder timer sync too, so the bar follows edits from the phone.
+- **It asks when it must:** joining with a list of your own (merge both, use the shared list, or keep
+  yours), a device you removed coming back (catch up, or merge — nothing is lost), or another device
+  removing a lot at once.
+- **Settings › Sync** lists your devices, when each last synced and what waits for it; `d` removes
+  one (or stops syncing on this one); you can change the passphrase there.
+- Old changes are trimmed once every device has them, so the folder stays small. A copied database
+  doesn't sync until you set it up again as a new device.
 
 Data lives in `~/.local/share/omagtd/omagtd.db` (SQLite); `--db PATH` uses another file. A backup is
 written once a day to `backups/` next to it (the newest seven are kept); to restore, quit omagtd and
