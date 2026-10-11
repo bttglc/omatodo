@@ -1,0 +1,762 @@
+//! One round of sync, the same for the window, quick entry, `omagtd add`, the timer and `omagtd
+//! sync`: (1) this device's new changes are stamped and stored in the database as the next numbered
+//! batch, (2) written to the folder, (3) marked written — a crash repeats from the last finished
+//! step, rewriting the same file; then every other device's files are applied in number order,
+//! waiting at a gap; then this device's device file says how far it has read; and at most hourly it
+//! trims its own change files that every listed device has read, after writing a checkpoint.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use super::apply;
+use super::clock::{derived_from, is_far_ahead, Hlc, Stamp};
+use super::crypto::FolderKey;
+use super::folder::{write_atomic, Layout};
+use super::format::{Change, ChangeFile, Checkpoint, DeviceFile, FormatError, Kind, Op, PRESENT, VERSION};
+use crate::store::{OutboxRow, Store};
+
+/// How often own change files are trimmed, and the device file is refreshed when nothing changed.
+const HOURLY_MS: i64 = 3_600_000;
+
+/// Removals in one sync that pause it until the person agrees: more than this many…
+pub const BRAKE_ITEMS: usize = 50;
+/// …or more than a quarter of the list, from this many on (small lists never pause).
+pub const BRAKE_MIN_SHARE: usize = 10;
+
+pub struct Engine {
+    pub layout: Layout,
+    pub key: FolderKey,
+    pub device: String,
+    pub history: String,
+    pub name: String,
+    /// Test hook: stop a run right after write step 1 or 2, as a crash would.
+    #[doc(hidden)]
+    pub fail_after: Option<u8>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Changes sent (written to the folder) in this run.
+    pub sent: usize,
+    /// Changes applied from other devices.
+    pub applied: usize,
+    pub paused: Option<Pause>,
+    /// Files that didn't decrypt or parse (still syncing, or damaged): `(device, number)`.
+    pub unreadable: Vec<(String, u64)>,
+    /// Devices whose clock is far ahead of this one's.
+    pub clock_ahead: Vec<String>,
+    /// Own change files deleted by trimming.
+    pub trimmed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pause {
+    /// Another device's changes would remove a lot at once; waits for the person.
+    MassChange { device: String, removed: usize },
+    /// The folder isn't there (unmounted, renamed): changes wait in the database.
+    FolderMissing,
+    /// A device writes a newer format: update omagtd here.
+    NewerFormat { device: String },
+    /// This device can't just catch up: ask (get up to date / merge).
+    Returning(ReturnReason),
+    /// This database was copied from another device.
+    CopiedDatabase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReturnReason {
+    Removed { by: String, at_ms: i64 },
+    NewHistory,
+    Gap { device: String },
+}
+
+impl Engine {
+    pub fn new(layout: Layout, key: FolderKey, device: &str, history: &str, name: &str) -> Engine {
+        Engine { layout, key, device: device.into(), history: history.into(), name: name.into(), fail_after: None }
+    }
+
+    pub fn sync_once(&mut self, store: &Store, now_ms: i64) -> Result<Report> {
+        let mut report = Report::default();
+        let mut hlc = clock(store, &self.device)?;
+        // 1. This device's changes are stamped before anything else is applied: an edit made just
+        // before another device's change arrives keeps its place in time.
+        self.stamp_outbox(store, &mut hlc, now_ms)?;
+        store.set_sync_state("clock", &hlc.last.to_string())?;
+        if self.fail_after == Some(1) {
+            bail!("stopped after step 1 (test)");
+        }
+        if !self.layout.root.is_dir() {
+            report.paused = Some(Pause::FolderMissing);
+            return Ok(report);
+        }
+        // 2 and 3.
+        report.sent = self.write_batches(store)?;
+        if let Some(reason) = self.returning()? {
+            report.paused = Some(Pause::Returning(reason));
+            return Ok(report);
+        }
+        self.read_others(store, &mut hlc, now_ms, &mut report)?;
+        store.set_sync_state("clock", &hlc.last.to_string())?;
+        self.forget_removed()?;
+        self.write_device_file(store, now_ms)?;
+        // Hourly, starting an hour after sync began on this device.
+        match store.sync_state("last_trim")?.and_then(|s| s.parse::<i64>().ok()) {
+            None => store.set_sync_state("last_trim", &now_ms.to_string())?,
+            Some(last) if now_ms - last >= HOURLY_MS => report.trimmed = self.trim(store, now_ms)?,
+            Some(_) => {}
+        }
+        Ok(report)
+    }
+
+    /// Writes a checkpoint and deletes own change files every listed device has read.
+    pub fn trim(&mut self, store: &Store, now_ms: i64) -> Result<usize> {
+        store.set_sync_state("last_trim", &now_ms.to_string())?;
+        let mine = self.layout.change_numbers(&self.device)?;
+        if mine.is_empty() {
+            return Ok(0);
+        }
+        let removed = self.removed_devices()?;
+        let mut read_by_all = written(store)?;
+        for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device && !removed.contains(d)) {
+            let seen = self.device_file(&other).and_then(|f| f.seen.get(&self.device).copied()).unwrap_or(0);
+            read_by_all = read_by_all.min(seen);
+        }
+        let doomed: Vec<u64> = mine.into_iter().filter(|n| *n <= read_by_all).collect();
+        if doomed.is_empty() {
+            return Ok(0);
+        }
+        self.write_checkpoint(store)?;
+        for n in &doomed {
+            fs::remove_file(self.layout.change_file(&self.device, *n))?;
+        }
+        Ok(doomed.len())
+    }
+
+    /// For a new device: starts from the freshest checkpoint in the folder. Returns whether there
+    /// was one.
+    pub fn start_from_checkpoint(&mut self, store: &Store) -> Result<bool> {
+        let mut best: Option<Checkpoint> = None;
+        for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device) {
+            let Ok(bytes) = fs::read(self.layout.checkpoint(&other)) else { continue };
+            let Ok(plain) = self.key.decrypt(&bytes) else { continue };
+            let Ok(checkpoint) = Checkpoint::from_bytes(&plain) else { continue };
+            let total = |c: &Checkpoint| c.covers.values().sum::<u64>();
+            if checkpoint.history == self.history && best.as_ref().is_none_or(|b| total(&checkpoint) > total(b)) {
+                best = Some(checkpoint);
+            }
+        }
+        let Some(checkpoint) = best else { return Ok(false) };
+        let mut hlc = clock(store, &self.device)?;
+        apply::apply_checkpoint(store, &checkpoint, &mut hlc)?;
+        for (device, n) in &checkpoint.covers {
+            if *device != self.device {
+                store.set_sync_state(&format!("seen:{device}"), &n.to_string())?;
+            }
+        }
+        store.set_sync_state("clock", &hlc.last.to_string())?;
+        Ok(true)
+    }
+
+    /// The person agreed to a mass change from `device`: the next sync applies it.
+    pub fn approve_mass_change(&self, store: &Store, device: &str) -> Result<()> {
+        let last = self.layout.change_numbers(device)?.last().copied().unwrap_or(0);
+        store.set_sync_state(&format!("brake_ok:{device}"), &last.to_string())
+    }
+
+    /// Step 1: the outbox becomes the next numbered batch, stamped, in the database.
+    fn stamp_outbox(&self, store: &Store, hlc: &mut Hlc, now_ms: i64) -> Result<()> {
+        let rows = store.outbox()?;
+        let Some(last) = rows.last().map(|r| r.seq) else { return Ok(()) };
+        let conn = store.conn();
+        let tx = conn.unchecked_transaction()?;
+        let changes = compose(&tx, &rows, hlc, now_ms)?;
+        if !changes.is_empty() {
+            let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
+            for change in &changes {
+                remember_own(&tx, change)?;
+            }
+            let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
+            tx.execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
+            tx.execute(
+                "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [(number + 1).to_string()],
+            )?;
+        }
+        tx.execute("DELETE FROM outbox WHERE seq <= ?1", [last])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Steps 2 and 3: each stored batch is written to the folder, then forgotten.
+    fn write_batches(&self, store: &Store) -> Result<usize> {
+        let conn = store.conn();
+        let batches: Vec<(i64, Vec<u8>)> = conn
+            .prepare("SELECT number, body FROM batch ORDER BY number")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut sent = 0;
+        for (number, body) in batches {
+            write_atomic(&self.layout.change_file(&self.device, number as u64), &self.key.encrypt(&body)?)?;
+            if self.fail_after == Some(2) {
+                bail!("stopped after step 2 (test)");
+            }
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM batch WHERE number = ?1", [number])?;
+            tx.execute(
+                "INSERT INTO sync_state (key, value) VALUES ('written', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [number.to_string()],
+            )?;
+            tx.commit()?;
+            sent += ChangeFile::from_bytes(&body).map(|f| f.changes.len()).unwrap_or(0);
+        }
+        Ok(sent)
+    }
+
+    /// Why this device can't simply catch up, if it can't.
+    fn returning(&self) -> Result<Option<ReturnReason>> {
+        for (by, removed) in self.layout.removals()? {
+            if removed == self.device {
+                let mark = self.layout.removed_dir(&by).join(&removed);
+                let at_ms = fs::read_to_string(mark).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+                return Ok(Some(ReturnReason::Removed { by, at_ms }));
+            }
+        }
+        let history = fs::read_to_string(self.layout.history()).unwrap_or_default();
+        if !history.trim().is_empty() && history.trim() != self.history {
+            return Ok(Some(ReturnReason::NewHistory));
+        }
+        Ok(None)
+    }
+
+    fn read_others(&self, store: &Store, hlc: &mut Hlc, now_ms: i64, report: &mut Report) -> Result<()> {
+        let removed = self.removed_devices()?;
+        let items: usize = store.conn().query_row("SELECT count(*) FROM task", [], |r| r.get::<_, i64>(0))? as usize;
+        for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device && !removed.contains(d)) {
+            if self.device_file(&other).is_some_and(|f| is_far_ahead(f.active_ms, now_ms)) {
+                report.clock_ahead.push(other.clone());
+            }
+            let key = format!("seen:{other}");
+            let mut seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
+            let numbers = self.layout.change_numbers(&other)?;
+            if numbers.first().is_some_and(|first| *first > seen + 1) {
+                // Files this device never read are gone: never merge silently.
+                report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
+                continue;
+            }
+            let approved: u64 = store.sync_state(&format!("brake_ok:{other}"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
+            let mut removals = 0;
+            while numbers.binary_search(&(seen + 1)).is_ok() {
+                let n = seen + 1;
+                let Ok(bytes) = fs::read(self.layout.change_file(&other, n)) else { break };
+                let Ok(plain) = self.key.decrypt(&bytes) else {
+                    report.unreadable.push((other.clone(), n));
+                    break;
+                };
+                let file = match ChangeFile::from_bytes(&plain) {
+                    Ok(file) => file,
+                    Err(FormatError::NewerVersion(_)) => {
+                        report.paused.get_or_insert(Pause::NewerFormat { device: other.clone() });
+                        break;
+                    }
+                    Err(FormatError::Invalid(_)) => {
+                        report.unreadable.push((other.clone(), n));
+                        break;
+                    }
+                };
+                if file.history != self.history {
+                    break;
+                }
+                removals += count_removals(&file.changes);
+                let too_many = removals > BRAKE_ITEMS || (removals >= BRAKE_MIN_SHARE && removals * 4 > items);
+                if too_many && approved < n {
+                    report.paused.get_or_insert(Pause::MassChange { device: other.clone(), removed: removals });
+                    break;
+                }
+                apply::apply(store, &file.changes, hlc)?;
+                report.applied += file.changes.len();
+                seen = n;
+                store.set_sync_state(&key, &seen.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn removed_devices(&self) -> Result<HashSet<String>> {
+        Ok(self.layout.removals()?.into_iter().map(|(_, removed)| removed).collect())
+    }
+
+    /// The first device to see a removal mark deletes the removed device's folder.
+    fn forget_removed(&self) -> Result<()> {
+        for removed in self.removed_devices()? {
+            let dir = self.layout.device_dir(&removed);
+            if removed != self.device && dir.exists() {
+                fs::remove_dir_all(dir)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn device_file(&self, device: &str) -> Option<DeviceFile> {
+        let bytes = fs::read(self.layout.device_file(device)).ok()?;
+        DeviceFile::from_bytes(&self.key.decrypt(&bytes).ok()?).ok()
+    }
+
+    /// Says how far this device has read; written when that changed, or hourly.
+    fn write_device_file(&self, store: &Store, now_ms: i64) -> Result<()> {
+        let seen = seen_map(store.conn())?;
+        let seen_text = serde_json::to_string(&seen)?;
+        let last_ms: i64 = store.sync_state("device_file_ms")?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        let fresh = store.sync_state("device_file_seen")?.as_deref() == Some(seen_text.as_str()) && now_ms - last_ms < HOURLY_MS;
+        if fresh && self.layout.device_file(&self.device).exists() {
+            return Ok(());
+        }
+        let file = DeviceFile { version: VERSION, name: self.name.clone(), active_ms: now_ms, seen };
+        write_atomic(&self.layout.device_file(&self.device), &self.key.encrypt(&file.to_bytes())?)?;
+        store.set_sync_state("device_file_ms", &now_ms.to_string())?;
+        store.set_sync_state("device_file_seen", &seen_text)?;
+        Ok(())
+    }
+
+    fn write_checkpoint(&self, store: &Store) -> Result<()> {
+        let conn = store.conn();
+        let tombstones: BTreeMap<String, Stamp> = conn
+            .prepare("SELECT uid, stamp FROM tombstone")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .filter_map(|row| row.ok())
+            .filter_map(|(uid, stamp)| Some((uid, stamp.parse().ok()?)))
+            .collect();
+        let mut covers = seen_map(conn)?;
+        covers.insert(self.device.clone(), written(store)?);
+        let checkpoint = Checkpoint {
+            version: VERSION,
+            history: self.history.clone(),
+            device: self.device.clone(),
+            covers,
+            items: apply::items(store)?,
+            tombstones,
+        };
+        write_atomic(&self.layout.checkpoint(&self.device), &self.key.encrypt(&checkpoint.to_bytes())?)?;
+        Ok(())
+    }
+}
+
+/// This device's clock, continuing from the last stamp it saved.
+fn clock(store: &Store, device: &str) -> Result<Hlc> {
+    let saved: Option<Stamp> = store.sync_state("clock")?.and_then(|s| s.parse().ok());
+    Ok(Hlc::new(device, saved))
+}
+
+/// The last of this device's batches written to the folder.
+fn written(store: &Store) -> Result<u64> {
+    Ok(store.sync_state("written")?.and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+
+fn seen_map(conn: &Connection) -> Result<BTreeMap<String, u64>> {
+    Ok(conn
+        .prepare("SELECT substr(key, 6), value FROM sync_state WHERE key LIKE 'seen:%'")?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(|row| row.ok())
+        .filter_map(|(device, n)| Some((device, n.parse().ok()?)))
+        .collect())
+}
+
+/// Deletions, and to-dos moved to the Trash, completed or canceled.
+fn count_removals(changes: &[Change]) -> usize {
+    changes
+        .iter()
+        .filter(|c| c.kind == Kind::Task)
+        .filter(|c| {
+            c.op == Op::Delete
+                || c.fields.get("trashed").and_then(Value::as_i64) == Some(1)
+                || c.fields.get("status").and_then(Value::as_i64).is_some_and(|s| s != 0)
+        })
+        .count()
+}
+
+fn entity_kind(entity: &str) -> Option<Kind> {
+    Some(match entity {
+        "task" => Kind::Task,
+        "area" => Kind::Area,
+        "tag" => Kind::Tag,
+        "checklist" => Kind::Checklist,
+        "link" => Kind::Link,
+        _ => return None,
+    })
+}
+
+/// The outbox as changes, one item at a time: what exists now is sent (a create with every field,
+/// or the fields that changed); what is gone, as a delete. omagtd's automatic changes are stamped
+/// from what caused them, so a person's edit elsewhere always wins.
+fn compose(conn: &Connection, rows: &[OutboxRow], hlc: &mut Hlc, now_ms: i64) -> Result<Vec<Change>> {
+    let mut order: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        if let Some(uid) = &row.uid {
+            let key = (row.entity.clone(), uid.clone());
+            if !order.contains(&key) {
+                order.push(key);
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    for (entity, uid) in order {
+        let Some(kind) = entity_kind(&entity) else { continue };
+        let group: Vec<&OutboxRow> = rows.iter().filter(|r| r.entity == entity && r.uid.as_deref() == Some(uid.as_str())).collect();
+        let derived = group.iter().all(|r| r.derived);
+        let stamp = |hlc: &mut Hlc, conn: &Connection| -> Result<Stamp> {
+            if derived { Ok(derived_from(&cause(conn, kind, &uid)?)) } else { Ok(hlc.next(now_ms)) }
+        };
+        if kind == Kind::Link {
+            let present = link_present(conn, &uid)?;
+            let fields = Map::from_iter([(PRESENT.to_string(), json!(present))]);
+            changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Update, fields, base_notes: None });
+            continue;
+        }
+        let table = apply::table_of(kind);
+        let Some(id) = apply::id_of(conn, table, &uid)? else {
+            if group.iter().any(|r| r.op == "delete") {
+                changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Delete, fields: Map::new(), base_notes: None });
+            }
+            continue;
+        };
+        let now = apply::fields_now(conn, table, id)?;
+        if group.iter().any(|r| r.op == "create") {
+            changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Create, fields: now, base_notes: None });
+            continue;
+        }
+        // Fields a person changed go out now; fields only omagtd changed go out as consequences.
+        for automatic in [false, true] {
+            let mut fields = Map::new();
+            for row in &group {
+                let Some(field) = row.field.as_deref() else { continue };
+                let field = super::format::field_name(field);
+                let by_person = group.iter().any(|r| r.field.as_deref().map(super::format::field_name) == Some(field) && !r.derived);
+                if by_person != automatic && let Some(value) = now.get(field) {
+                    fields.insert(field.to_string(), value.clone());
+                }
+            }
+            if fields.is_empty() {
+                continue;
+            }
+            let base_notes = if fields.contains_key("notes") {
+                group.iter().find(|r| r.field.as_deref() == Some("notes")).and_then(|r| r.old.clone())
+            } else {
+                None
+            };
+            let stamp = if automatic { derived_from(&cause(conn, kind, &uid)?) } else { hlc.next(now_ms) };
+            changes.push(Change { stamp, uid: uid.clone(), kind, op: Op::Update, fields, base_notes });
+        }
+    }
+    Ok(changes)
+}
+
+/// What an automatic change follows from: for a repeat's copy, its template's latest change; for
+/// anything else, the item's latest change before this one.
+fn cause(conn: &Connection, kind: Kind, uid: &str) -> Result<Stamp> {
+    let latest = |uid: &str| -> Result<Option<Stamp>> {
+        let stamps: Vec<String> = conn
+            .prepare("SELECT stamp FROM field_stamp WHERE uid = ?1")?
+            .query_map([uid], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(stamps.iter().filter_map(|s| s.parse::<Stamp>().ok()).max())
+    };
+    let owner = match kind {
+        Kind::Link => uid.split_once(':').map(|(task, _)| task.to_string()),
+        Kind::Checklist => conn
+            .query_row("SELECT t.uid FROM checklist_item c JOIN task t ON t.id = c.task_id WHERE c.uid = ?1", [uid], |r| r.get(0))
+            .optional()?,
+        _ => Some(uid.to_string()),
+    };
+    let Some(owner) = owner else { return Ok(Stamp { ms: 0, counter: 0, device: String::new(), derived: false }) };
+    let template: Option<String> = conn
+        .query_row("SELECT t.uid FROM task c JOIN task t ON t.id = c.repeat_template_id WHERE c.uid = ?1", [&owner], |r| r.get(0))
+        .optional()?;
+    let stamp = match template {
+        Some(template) => latest(&template)?.or(latest(&owner)?),
+        None => latest(&owner)?,
+    };
+    Ok(stamp.unwrap_or(Stamp { ms: 0, counter: 0, device: String::new(), derived: false }))
+}
+
+fn link_present(conn: &Connection, uid: &str) -> Result<bool> {
+    let Some((task, tag)) = uid.split_once(':') else { return Ok(false) };
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_tag l JOIN task t ON t.id = l.task_id JOIN tag g ON g.id = l.tag_id WHERE t.uid = ?1 AND g.uid = ?2)",
+        [task, tag],
+        |r| r.get(0),
+    )?)
+}
+
+/// Records this device's own change as the newest it knows: field stamps, and deletions.
+fn remember_own(conn: &Connection, change: &Change) -> Result<()> {
+    match change.op {
+        Op::Delete => apply::bury(conn, &change.uid, &change.stamp)?,
+        _ => {
+            for field in change.fields.keys() {
+                apply::set_stamp(conn, &change.uid, field, &change.stamp)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::NewTask;
+    use crate::sync::folder::write_atomic;
+    use tempfile::TempDir;
+
+    const T: i64 = 1_791_676_800_000;
+
+    struct Folder {
+        _dir: TempDir,
+        layout: Layout,
+        secret: String,
+    }
+
+    fn folder() -> Folder {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("omagtd-sync"));
+        write_atomic(&layout.history(), b"H1").unwrap();
+        Folder { _dir: dir, layout, secret: FolderKey::generate().to_secret() }
+    }
+
+    fn device(folder: &Folder, id: &str) -> (Store, Engine) {
+        let store = Store::in_memory().unwrap();
+        store.set_sync_state("capture", "1").unwrap();
+        let key = FolderKey::from_secret(&folder.secret).unwrap();
+        (store, Engine::new(folder.layout.clone(), key, id, "H1", id))
+    }
+
+    fn add(store: &Store, title: &str) -> i64 {
+        store.insert(NewTask { title: title.into(), now: 100, ..NewTask::default() }).unwrap()
+    }
+
+    fn titles(store: &Store) -> Vec<String> {
+        let mut t: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
+        t.sort();
+        t
+    }
+
+    #[test]
+    fn two_devices_meet_in_a_folder() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        add(&a, "Call mom");
+        assert_eq!(ea.sync_once(&a, T).unwrap().sent, 1);
+        assert_eq!(eb.sync_once(&b, T + 1000).unwrap().applied, 1);
+        assert_eq!(titles(&b), ["Call mom"]);
+        let id = b.all_tasks().unwrap()[0].id;
+        b.update_title(id, "Call dad", 200).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        ea.sync_once(&a, T + 3000).unwrap();
+        assert_eq!(titles(&a), ["Call dad"]);
+        assert!(f.layout.device_file("A").exists() && f.layout.device_file("B").exists());
+    }
+
+    #[test]
+    fn crash_at_any_write_step_loses_nothing() {
+        for step in [1, 2] {
+            let f = folder();
+            let (a, mut ea) = device(&f, "A");
+            let (b, mut eb) = device(&f, "B");
+            add(&a, "Call mom");
+            ea.fail_after = Some(step);
+            let _ = ea.sync_once(&a, T);
+            assert!(a.outbox().unwrap().is_empty(), "step {step}: the changes are stamped and kept, not in the outbox");
+            ea.fail_after = None;
+            ea.sync_once(&a, T + 1000).unwrap();
+            assert_eq!(f.layout.change_numbers("A").unwrap(), [1], "step {step}: the same file, not a second one");
+            eb.sync_once(&b, T + 2000).unwrap();
+            assert_eq!(titles(&b), ["Call mom"], "step {step}");
+        }
+    }
+
+    #[test]
+    fn files_wait_for_a_gap() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        for (n, title) in ["One", "Two", "Three"].iter().enumerate() {
+            add(&a, title);
+            ea.sync_once(&a, T + n as i64 * 1000).unwrap();
+        }
+        let second = f.layout.change_file("A", 2);
+        let bytes = std::fs::read(&second).unwrap();
+        std::fs::remove_file(&second).unwrap();
+        eb.sync_once(&b, T + 5000).unwrap();
+        assert_eq!(titles(&b), ["One"], "file 3 waits for file 2");
+        write_atomic(&second, &bytes).unwrap();
+        eb.sync_once(&b, T + 6000).unwrap();
+        assert_eq!(titles(&b), ["One", "Three", "Two"]);
+    }
+
+    #[test]
+    fn files_from_another_history_are_ignored() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        ea.history = "Old".into();
+        add(&a, "From the old list");
+        ea.sync_once(&a, T).unwrap();
+        eb.sync_once(&b, T + 1000).unwrap();
+        assert!(titles(&b).is_empty());
+    }
+
+    #[test]
+    fn half_synced_file_is_retried() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        add(&a, "Call mom");
+        ea.sync_once(&a, T).unwrap();
+        let path = f.layout.change_file("A", 1);
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        let report = eb.sync_once(&b, T + 1000).unwrap();
+        assert_eq!(report.unreadable, [("A".to_string(), 1)]);
+        assert!(titles(&b).is_empty(), "never applied in part");
+        std::fs::write(&path, &whole).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        assert_eq!(titles(&b), ["Call mom"]);
+    }
+
+    #[test]
+    fn unreadable_file_is_counted_not_applied() {
+        let f = folder();
+        let (b, mut eb) = device(&f, "B");
+        write_atomic(&f.layout.change_file("A", 1), b"garbage").unwrap();
+        let report = eb.sync_once(&b, T).unwrap();
+        assert_eq!(report.unreadable, [("A".to_string(), 1)]);
+        assert_eq!(report.applied, 0);
+    }
+
+    #[test]
+    fn trims_only_what_every_device_read() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        let (c, mut ec) = device(&f, "C");
+        eb.sync_once(&b, T).unwrap();
+        ec.sync_once(&c, T).unwrap();
+        add(&a, "Call mom");
+        ea.sync_once(&a, T + 1000).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        assert_eq!(ea.trim(&a, T + 3000).unwrap(), 0, "C hasn't read it");
+        assert_eq!(f.layout.change_numbers("A").unwrap(), [1]);
+        ec.sync_once(&c, T + 4000).unwrap();
+        assert_eq!(ea.trim(&a, T + 5000).unwrap(), 1);
+        assert!(f.layout.change_numbers("A").unwrap().is_empty());
+        assert!(f.layout.checkpoint("A").exists(), "a checkpoint before anything is deleted");
+    }
+
+    #[test]
+    fn new_device_starts_from_a_checkpoint() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        eb.sync_once(&b, T).unwrap();
+        let id = add(&a, "Call mom");
+        a.set_task_tags(id, &["Calls".to_string()]).unwrap();
+        ea.sync_once(&a, T + 1000).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        ea.trim(&a, T + 3000).unwrap();
+        add(&a, "Buy milk");
+        ea.sync_once(&a, T + 4000).unwrap();
+        let (c, mut ec) = device(&f, "C");
+        assert!(ec.start_from_checkpoint(&c).unwrap());
+        ec.sync_once(&c, T + 5000).unwrap();
+        assert_eq!(titles(&c), ["Buy milk", "Call mom"]);
+        assert_eq!(c.task_tag_links().unwrap().len(), 1, "tags come along");
+    }
+
+    #[test]
+    fn mass_change_pauses() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        let ids: Vec<i64> = (0..60).map(|n| add(&a, &format!("Item {n}"))).collect();
+        ea.sync_once(&a, T).unwrap();
+        eb.sync_once(&b, T + 1000).unwrap();
+        for id in ids {
+            a.set_trashed(id, true, 300).unwrap();
+        }
+        a.empty_trash().unwrap();
+        ea.sync_once(&a, T + 2000).unwrap();
+        let report = eb.sync_once(&b, T + 3000).unwrap();
+        assert_eq!(report.paused, Some(Pause::MassChange { device: "A".into(), removed: 60 }));
+        assert_eq!(titles(&b).len(), 60, "nothing removed yet");
+        eb.approve_mass_change(&b, "A").unwrap();
+        eb.sync_once(&b, T + 4000).unwrap();
+        assert!(titles(&b).is_empty());
+    }
+
+    #[test]
+    fn small_lists_never_pause() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        let ids: Vec<i64> = (0..4).map(|n| add(&a, &format!("Item {n}"))).collect();
+        ea.sync_once(&a, T).unwrap();
+        eb.sync_once(&b, T + 1000).unwrap();
+        a.set_trashed(ids[0], true, 300).unwrap();
+        a.set_trashed(ids[1], true, 300).unwrap();
+        ea.sync_once(&a, T + 2000).unwrap();
+        assert_eq!(eb.sync_once(&b, T + 3000).unwrap().paused, None);
+    }
+
+    #[test]
+    fn missing_folder_keeps_outbox() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        let moved = f.layout.root.with_file_name("elsewhere");
+        std::fs::rename(&f.layout.root, &moved).unwrap();
+        add(&a, "Call mom");
+        assert_eq!(ea.sync_once(&a, T).unwrap().paused, Some(Pause::FolderMissing));
+        assert!(!f.layout.root.exists(), "a missing folder is never made again by omagtd");
+        std::fs::rename(&moved, &f.layout.root).unwrap();
+        ea.sync_once(&a, T + 1000).unwrap();
+        eb.sync_once(&b, T + 2000).unwrap();
+        assert_eq!(titles(&b), ["Call mom"]);
+    }
+
+    #[test]
+    fn newer_format_stops() {
+        let f = folder();
+        let (b, mut eb) = device(&f, "B");
+        let key = FolderKey::from_secret(&f.secret).unwrap();
+        let file = crate::sync::format::ChangeFile { version: 2, history: "H1".into(), device: "A".into(), number: 1, changes: vec![] };
+        write_atomic(&f.layout.change_file("A", 1), &key.encrypt(&file.to_bytes()).unwrap()).unwrap();
+        let report = eb.sync_once(&b, T).unwrap();
+        assert_eq!(report.paused, Some(Pause::NewerFormat { device: "A".into() }));
+    }
+
+    #[test]
+    fn stamps_survive_a_restart() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        add(&a, "One");
+        ea.sync_once(&a, T).unwrap();
+        let (_, mut again) = device(&f, "A");
+        add(&a, "Two");
+        again.sync_once(&a, T - 60_000).unwrap();
+        let key = FolderKey::from_secret(&f.secret).unwrap();
+        let read = |n| crate::sync::format::ChangeFile::from_bytes(&key.decrypt(&std::fs::read(f.layout.change_file("A", n)).unwrap()).unwrap()).unwrap();
+        assert!(read(2).changes[0].stamp > read(1).changes[0].stamp, "the clock went back; stamps didn't");
+    }
+
+    #[test]
+    fn removed_device_is_told() {
+        let f = folder();
+        let (b, mut eb) = device(&f, "B");
+        write_atomic(&f.layout.removed_dir("A").join("B"), b"1791676800000").unwrap();
+        let report = eb.sync_once(&b, T).unwrap();
+        assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::Removed { by: "A".into(), at_ms: 1_791_676_800_000 })));
+    }
+}

@@ -7,6 +7,8 @@ pub mod apply;
 pub mod capture;
 pub mod clock;
 pub mod crypto;
+pub mod engine;
+pub mod folder;
 pub mod format;
 pub mod ids;
 pub mod merge3;

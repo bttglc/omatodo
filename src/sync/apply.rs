@@ -93,6 +93,36 @@ pub fn items(store: &Store) -> Result<BTreeMap<String, Item>> {
     Ok(out)
 }
 
+/// An item's synced fields as they are now, named as in files (references as uids).
+pub(crate) fn fields_now(conn: &Connection, table: &str, id: i64) -> Result<serde_json::Map<String, Value>> {
+    let mut fields = serde_json::Map::new();
+    for column in columns_of(table) {
+        fields.insert(format::field_name(column).to_string(), current(conn, table, id, column)?);
+    }
+    Ok(fields)
+}
+
+/// Applies a checkpoint: each item as a create at its oldest stamp, then each field at its own
+/// stamp, so it merges field by field with what is here; then its deletions.
+pub fn apply_checkpoint(store: &Store, checkpoint: &super::format::Checkpoint, hlc: &mut Hlc) -> Result<Applied> {
+    let mut changes = Vec::new();
+    for (uid, item) in &checkpoint.items {
+        let oldest = item.fields.values().map(|(_, s)| s).min().cloned().unwrap_or_else(zero);
+        if item.kind != Kind::Link {
+            let fields = item.fields.iter().map(|(f, (v, _))| (f.clone(), v.clone())).collect();
+            changes.push(Change { stamp: oldest, uid: uid.clone(), kind: item.kind, op: Op::Create, fields, base_notes: None });
+        }
+        for (field, (value, stamp)) in &item.fields {
+            let fields = serde_json::Map::from_iter([(field.clone(), value.clone())]);
+            changes.push(Change { stamp: stamp.clone(), uid: uid.clone(), kind: item.kind, op: Op::Update, fields, base_notes: None });
+        }
+    }
+    for (uid, stamp) in &checkpoint.tombstones {
+        changes.push(Change { stamp: stamp.clone(), uid: uid.clone(), kind: Kind::Task, op: Op::Delete, fields: Default::default(), base_notes: None });
+    }
+    apply(store, &changes, hlc)
+}
+
 /// Whether a change was applied (or dropped for good), or waits for an item it refers to.
 enum Outcome {
     Done,
@@ -123,7 +153,7 @@ fn zero() -> Stamp {
     Stamp { ms: 0, counter: 0, device: String::new(), derived: false }
 }
 
-fn table_of(kind: Kind) -> &'static str {
+pub(crate) fn table_of(kind: Kind) -> &'static str {
     match kind {
         Kind::Task => "task",
         Kind::Area => "area",
@@ -142,7 +172,7 @@ fn kind_of(table: &str) -> Kind {
     }
 }
 
-fn columns_of(table: &str) -> &'static [&'static str] {
+pub(crate) fn columns_of(table: &str) -> &'static [&'static str] {
     ITEM_TABLES.iter().find(|(t, _, _)| *t == table).map_or(&[], |(_, _, c)| c)
 }
 
@@ -185,18 +215,18 @@ fn tombstone_of(conn: &Connection, uid: &str) -> Result<Option<Stamp>> {
     Ok(stamp.and_then(|s| s.parse().ok()))
 }
 
-fn bury(conn: &Connection, uid: &str, stamp: &Stamp) -> Result<()> {
+pub(crate) fn bury(conn: &Connection, uid: &str, stamp: &Stamp) -> Result<()> {
     conn.execute("INSERT OR IGNORE INTO tombstone (uid, stamp) VALUES (?1, ?2)", params![uid, stamp.to_string()])?;
     Ok(())
 }
 
-fn stamp_of(conn: &Connection, uid: &str, field: &str) -> Result<Option<Stamp>> {
+pub(crate) fn stamp_of(conn: &Connection, uid: &str, field: &str) -> Result<Option<Stamp>> {
     let stamp: Option<String> =
         conn.query_row("SELECT stamp FROM field_stamp WHERE uid = ?1 AND field = ?2", [uid, field], |r| r.get(0)).optional()?;
     Ok(stamp.and_then(|s| s.parse().ok()))
 }
 
-fn set_stamp(conn: &Connection, uid: &str, field: &str, stamp: &Stamp) -> Result<()> {
+pub(crate) fn set_stamp(conn: &Connection, uid: &str, field: &str, stamp: &Stamp) -> Result<()> {
     conn.execute(
         "INSERT INTO field_stamp (uid, field, stamp) VALUES (?1, ?2, ?3)
          ON CONFLICT(uid, field) DO UPDATE SET stamp = excluded.stamp",
@@ -205,7 +235,7 @@ fn set_stamp(conn: &Connection, uid: &str, field: &str, stamp: &Stamp) -> Result
     Ok(())
 }
 
-fn id_of(conn: &Connection, table: &str, uid: &str) -> Result<Option<i64>> {
+pub(crate) fn id_of(conn: &Connection, table: &str, uid: &str) -> Result<Option<i64>> {
     Ok(conn.query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), [uid], |r| r.get(0)).optional()?)
 }
 
@@ -259,9 +289,13 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     let id = id_of(conn, table, &uid)?;
     if change.op == Op::Delete {
         bury(conn, &uid, &change.stamp)?;
-        if let Some(id) = id {
-            delete_row(conn, table, id, &change.stamp)?;
-            applied.removed += 1;
+        // Wherever the item is (a checkpoint's deletions don't say what kind of item they were).
+        for (table, _, _) in ITEM_TABLES {
+            if let Some(id) = id_of(conn, table, &uid)? {
+                delete_row(conn, table, id, &change.stamp)?;
+                applied.removed += 1;
+                break;
+            }
         }
         return Ok(Outcome::Done);
     }
