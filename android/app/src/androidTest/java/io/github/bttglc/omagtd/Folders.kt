@@ -16,9 +16,9 @@ object Folders {
 
     fun shell(command: String): String = device.executeShellCommand(command)
 
-    /** `/sdcard/<path>`, emptied, granted to the app as its sync folder; returns the tree. */
-    fun grant(path: String): Uri {
-        shell("rm -rf /sdcard/$path")
+    /** `/sdcard/<path>` (emptied unless `fresh` is false), granted to the app as its sync folder. */
+    fun grant(path: String, fresh: Boolean = true): Uri {
+        if (fresh) shell("rm -rf /sdcard/$path")
         shell("mkdir -p /sdcard/$path")
         context.getSharedPreferences("tests", Context.MODE_PRIVATE).edit().remove("tree").commit()
         val intent = Intent().setClassName(context, "io.github.bttglc.omagtd.GrantFolderActivity")

@@ -1,0 +1,67 @@
+package io.github.bttglc.omagtd
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.Omagtd
+
+/**
+ * Steps of `tools/e2e/phone_sync.py` (not part of the normal suite: each needs the script's
+ * folder): the phone joins the folder at /sdcard/Sync/e2e, adds, syncs and checks, as a person
+ * would, with the real folder grant and the real core.
+ */
+@RunWith(AndroidJUnit4::class)
+class ScriptedPhone {
+    private val args = InstrumentationRegistry.getArguments()
+    private val dir = Folders.context.filesDir.resolve("e2e")
+
+    private fun core(): Omagtd {
+        assumeTrue("only for tools/e2e/phone_sync.py", args.getString("e2e") == "1")
+        val tree = Folders.context.contentResolver.persistedUriPermissions.map { it.uri }.firstOrNull { it.toString().endsWith("e2e") }
+            ?: Folders.grant("Sync/e2e", fresh = false)
+        dir.mkdirs()
+        return Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "scripted-phone", DocumentFolder(Folders.context, tree), FileSafe(dir))
+    }
+
+    @Test
+    fun join() {
+        val core = core()
+        core.syncJoin(args.getString("passphrase") ?: "pass", "Phone", moment())
+    }
+
+    @Test
+    fun add() {
+        val core = core()
+        val line = args.getString("line") ?: "From the phone"
+        val count = args.getString("count")?.toInt() ?: 1
+        repeat(count) { n -> core.add(if (count == 1) line else "$line $n", "inbox", null, moment()) }
+        if (args.getString("sync") != "no") core.syncRound(moment())
+    }
+
+    @Test
+    fun sync() {
+        core().syncRound(moment())
+    }
+
+    @Test
+    fun expect() {
+        val core = core()
+        core.syncRound(moment())
+        val inbox = core.view("inbox", moment()).rows.map { it.title }
+        val wanted = (args.getString("titles") ?: "").split("|").filter { it.isNotEmpty() }
+        assertTrue("inbox $inbox lacks some of $wanted", inbox.containsAll(wanted))
+    }
+}
+
+/** The key in a file, so the scripted steps (separate processes) find it again. */
+class FileSafe(dir: java.io.File) : uniffi.omagtd_ffi.KeySafe {
+    private val file = dir.resolve("e2e.key")
+    override fun load(): String? = file.takeIf { it.exists() }?.readText()
+    override fun save(secret: String) = file.writeText(secret)
+    override fun forget() {
+        file.delete()
+    }
+}
