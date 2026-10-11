@@ -186,4 +186,5 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
+- How each list decides what it shows: `docs/list-rules.md`
 - App icon: pixel art on Omarchy's 15×15 grid in `packaging/omagtd.txt`; `python3 tools/pixel_icon.py` redraws the SVG and PNGs

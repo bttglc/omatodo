@@ -1,4 +1,5 @@
-//! Centered pop-ups: the key reference and the notes editor.
+//! Centered pop-ups over the list: pickers (find, move, tags, keys, countries, links), settings,
+//! notes, the checklist and the holiday question.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
