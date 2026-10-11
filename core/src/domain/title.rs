@@ -147,7 +147,7 @@ const MAX_NAME_WORDS: usize = 4;
 
 /// `parse` (with `dates`) or `parse_markers` (without), reading markers that name nothing as new
 /// names (`allow_new`) or as text.
-pub(crate) fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, allow_new: bool) -> ParsedTitle {
+pub fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, allow_new: bool) -> ParsedTitle {
     let words = split_words(line);
     let mut out = ParsedTitle::default();
     // The last project and area that name something win; markers of each kind are counted.

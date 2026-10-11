@@ -5,7 +5,6 @@ pub mod editor;
 pub mod picker;
 pub mod settings;
 pub mod sync_ui;
-pub mod view;
 
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Local};
@@ -27,7 +26,7 @@ use crate::store::{Destination, NewTask, OrderField, Snapshot, Store};
 use crate::theme::Theme;
 use editor::{EditOutcome, LineEditor, TextArea};
 use picker::{PickItem, PickOutcome, PickValue, Picker};
-pub use view::{Row, View};
+pub use crate::view::{Row, View};
 
 /// Setting key holding the unix time of the last "Log Completed".
 const MANUAL_LOG_KEY: &str = "manual_log_time";

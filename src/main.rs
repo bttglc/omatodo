@@ -433,7 +433,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let sync_tx = tx.clone();
     let watch = move |root: &std::path::Path| {
         let tx = sync_tx.clone();
-        omagtd::sync::watch::spawn(root, move || {
+        omagtd::watch::spawn(root, move || {
             let _ = tx.send(AppEvent::SyncFolderChanged);
         })
     };

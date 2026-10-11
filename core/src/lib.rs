@@ -1,0 +1,11 @@
+//! omagtd's core: what each list shows and in what order, the to-do line's meaning, the database,
+//! and sync. No terminal and no phone code: the terminal app and the phone app both build on it.
+
+pub mod backup;
+pub mod clock;
+pub mod domain;
+pub mod export;
+pub mod fuzzy;
+pub mod store;
+pub mod sync;
+pub mod view;

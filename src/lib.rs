@@ -1,18 +1,14 @@
 pub mod app;
-pub mod backup;
 pub mod bar;
 pub mod capture;
-pub mod clock;
 pub mod config;
 pub mod holidays;
-pub mod domain;
-pub mod export;
-pub mod fuzzy;
 pub mod keymap;
 pub mod links;
 pub mod notify;
-pub mod store;
-pub mod sync;
 pub mod theme;
 pub mod ui;
 pub mod update;
+pub mod watch;
+
+pub use omagtd_core::{backup, clock, domain, export, fuzzy, store, sync, view};

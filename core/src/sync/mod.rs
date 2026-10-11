@@ -13,7 +13,6 @@ pub mod format;
 pub mod ids;
 pub mod merge3;
 pub mod setup;
-pub mod watch;
 #[cfg(test)]
 mod sim_tests;
 
