@@ -29,7 +29,8 @@ pub fn base58(bytes: &[u8]) -> String {
     text
 }
 
-fn hashed(text: &str) -> String {
+/// A short id derived from `text` (base58 of 16 bytes of its SHA-256).
+pub fn hashed(text: &str) -> String {
     base58(&Sha256::digest(text.as_bytes())[..16])
 }
 

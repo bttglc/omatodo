@@ -21,7 +21,7 @@ use omagtd::ui::{self, UiState};
 const USAGE: &str = "\
 omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omagtd [--db PATH] [quick | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
@@ -31,6 +31,7 @@ Commands:
                  --project / --area file it without a marker
   bar [--once]   Today for the Omarchy bar or Waybar: a JSON line now and whenever it changes
   notify         Send due reminders as desktop notifications (run every minute by install.sh's timer)
+  sync           Sync now through the folder set up in settings, and say how it went
   export [--markdown] [FILE]
                  Write everything as JSON (or a readable Markdown outline) to FILE or stdout
   import FILE    Read a JSON export into an empty database (use --db with a new file)
@@ -53,6 +54,7 @@ const TICK: Duration = Duration::from_secs(1);
 enum Command {
     Run { db: Option<PathBuf> },
     Notify { db: Option<PathBuf> },
+    Sync { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
@@ -72,6 +74,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "-V" | "--version" => return Ok(Command::Version),
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
+            "sync" => return Ok(Command::Sync { db }),
             "quick" => quick = true,
             "export" => {
                 let (mut markdown, mut file) = (false, None);
@@ -155,6 +158,7 @@ fn main() -> ExitCode {
         }
         Command::Run { db } => run(db),
         Command::Notify { db } => notify(db),
+        Command::Sync { db } => sync(db),
         Command::Export { db, markdown, file } => export(db, markdown, file),
         Command::Import { db, file } => import(db, &file),
         Command::Bar { db, once } => bar(db, once),
@@ -253,7 +257,8 @@ fn import(db: Option<PathBuf>, file: &std::path::Path) -> Result<()> {
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
 fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     // Creating a project, area or tag asks first: on a terminal, or else the markers stay text.
     let mut ask = |question: &str| {
         use std::io::{BufRead, IsTerminal, Write};
@@ -270,7 +275,59 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     for note in &added.parsed.notes {
         println!("  {note}");
     }
+    send_before_exit(&store, &path, clock.now());
     Ok(())
+}
+
+/// A short-lived command sends what it changed before it exits (the window may be closed).
+fn send_before_exit(store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
+    if let Err(e) = omagtd::sync::run_once(store, path, now.timestamp_millis()) {
+        eprintln!("omagtd: sync: {e:#}");
+    }
+}
+
+/// `omagtd sync`: one round now, and how it went.
+fn sync(db: Option<PathBuf>) -> Result<()> {
+    use omagtd::sync::engine::Pause;
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
+    let now = clock.now();
+    let Some(report) = omagtd::sync::run_once(&store, &path, now.timestamp_millis())? else {
+        println!("Sync is off: turn it on in omagtd's settings (press , then Sync).");
+        return Ok(());
+    };
+    println!("Synced: sent {}, received {}", report.sent, report.applied);
+    if let Ok(Ok(Some(engine))) = omagtd::sync::open(&store, &path) {
+        for device in engine.devices()? {
+            let when = device.active_ms.map_or_else(|| "never synced".to_string(), |ms| ago(now.timestamp_millis(), ms));
+            let waiting = if device.waiting > 0 { format!(" · {} updates waiting for it", device.waiting) } else { String::new() };
+            println!("  {} · {when}{waiting}", device.name);
+        }
+    }
+    match report.paused {
+        None => {}
+        Some(Pause::FolderMissing) => println!("Paused: the sync folder isn't there (changes wait here)."),
+        Some(Pause::NewerFormat { .. }) => println!("Paused: another device runs a newer omagtd. Update omagtd here."),
+        Some(Pause::MassChange { removed, .. }) => println!("Paused: another device's changes would remove {removed} items. Open omagtd to decide."),
+        Some(Pause::Returning(_)) => println!("Paused: this device needs to catch up. Open omagtd to choose how."),
+        Some(Pause::CopiedDatabase) => println!("Off here: this database was copied from another device. Set sync up again in omagtd."),
+    }
+    for (device, n) in &report.unreadable {
+        println!("  A file from {device} (number {n}) couldn't be read yet.");
+    }
+    Ok(())
+}
+
+/// "2 min ago", "3 h ago", "Oct 2".
+fn ago(now_ms: i64, then_ms: i64) -> String {
+    let minutes = (now_ms - then_ms).max(0) / 60_000;
+    match minutes {
+        0 => "just now".to_string(),
+        1..=59 => format!("{minutes} min ago"),
+        60..=1439 => format!("{} h ago", minutes / 60),
+        _ => chrono::DateTime::from_timestamp_millis(then_ms).map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%b %-d").to_string()),
+    }
 }
 
 /// The floating quick-entry window: one line, live preview, Enter saves and closes.
@@ -278,7 +335,8 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     use omagtd::capture::{Quick, QuickOutcome};
 
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let store = open_store(db)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
     require_terminal()?;
     let config = Config::load().0;
     let (theme, _) = Theme::load_choice(config.theme.as_deref());
@@ -293,7 +351,11 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => match quick.handle(key, &store, clock.now())? {
                     QuickOutcome::Continue => {}
-                    QuickOutcome::Saved(_) | QuickOutcome::Quit => return Ok(()),
+                    QuickOutcome::Saved(_) => {
+                        send_before_exit(&store, &path, clock.now());
+                        return Ok(());
+                    }
+                    QuickOutcome::Quit => return Ok(()),
                 },
                 Event::Paste(text) => quick.paste(&text),
                 _ => {}
@@ -314,7 +376,9 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
     if let Some(problem) = backup(&store, &path, now.date_naive()) {
         eprintln!("omagtd: {problem}");
     }
-    // The app may be closed: make today's repeating to-dos first, so their reminders can fire.
+    // The window may be closed: bring in other devices' changes (and send this one's), then make
+    // today's repeating to-dos, so their reminders can fire.
+    send_before_exit(&store, &path, now);
     store.run_repeats(now.date_naive(), now.timestamp())?;
     omagtd::notify::deliver(&store, &Config::load().0, now.naive_local(), omagtd::notify::send)?;
     Ok(())
@@ -333,6 +397,11 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         app.set_config_path(path);
     }
     app.set_status(config_warning.or(theme_warning).or(backup_problem));
+    match omagtd::sync::open(app.store_for_sync(), &path) {
+        Ok(Ok(engine)) => app.set_sync(engine),
+        Ok(Err(_)) => app.set_status(Some("This database was copied from another device: sync is off here (Settings › Sync)".to_string())),
+        Err(e) => app.set_status(Some(format!("Sync: {e:#}"))),
+    }
     app.set_notifier(Box::new(omagtd::notify::send));
 
     let (tx, rx) = mpsc::channel();
@@ -359,6 +428,12 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let theme_tx = tx.clone();
     let _watcher = theme::watch::spawn(move || {
         let _ = theme_tx.send(AppEvent::ThemeChanged);
+    });
+    let sync_tx = tx.clone();
+    let _sync_watcher = app.sync_folder().and_then(|root| {
+        omagtd::sync::watch::spawn(&root, move || {
+            let _ = sync_tx.send(AppEvent::SyncFolderChanged);
+        })
     });
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;

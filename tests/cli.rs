@@ -277,3 +277,44 @@ fn add_without_a_terminal_keeps_new_names_as_text() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Fix fence +Garden work") && text.contains("no project \"Garden\""), "{text}");
 }
+
+/// A database with sync set up in `folder`, as the settings pop-up would.
+fn synced_db(dir: &std::path::Path, folder: &std::path::Path) -> std::path::PathBuf {
+    let db = dir.join("omagtd.db");
+    let store = omagtd::store::Store::open(&db).unwrap();
+    let here = omagtd::sync::setup::Here::new(&store, dir, &omagtd::sync::fingerprint(&db));
+    here.start(folder, "pass", "laptop", now_ms()).unwrap();
+    db
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+
+#[test]
+fn sync_prints_status() {
+    let (dir, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = synced_db(dir.path(), folder.path());
+    let out = omagtd(&["--db", db.to_str().unwrap(), "sync"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Synced") && !text.contains("copied"), "{text}");
+    let plain = dir.path().join("plain.db");
+    let out = omagtd(&["--db", plain.to_str().unwrap(), "sync"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Sync is off"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn add_is_sent_before_exit() {
+    let (dir, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = synced_db(dir.path(), folder.path());
+    let out = omagtd(&["--db", db.to_str().unwrap(), "add", "Call mom"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // Another device joining now finds it: it went out before omagtd exited.
+    let (phone, store) = (tempfile::tempdir().unwrap(), omagtd::store::Store::in_memory().unwrap());
+    let here = omagtd::sync::setup::Here::new(&store, phone.path(), "phone");
+    assert!(matches!(here.join(folder.path(), "pass", "phone", now_ms()).unwrap(), omagtd::sync::setup::Joined::Ready(_)));
+    let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["Call mom"]);
+}

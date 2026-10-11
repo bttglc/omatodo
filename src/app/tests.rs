@@ -1501,3 +1501,59 @@ fn typed_case_breaks_ties() {
     keys(&mut app, "\x1b?x", now);
     assert!(key_rows(&app)[0].0.starts_with("x "), "x: Complete first");
 }
+
+// ----- sync -----
+
+struct SyncedPair {
+    a: App,
+    b: App,
+    folder: tempfile::TempDir,
+    _data: (tempfile::TempDir, tempfile::TempDir),
+}
+
+fn synced_pair(now: DateTime<Local>) -> SyncedPair {
+    use crate::sync::setup::{Here, Joined};
+    let folder = tempfile::tempdir().unwrap();
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (sa, sb) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let ea = Here::new(&sa, da.path(), "m").start(folder.path(), "pass", "laptop", now.timestamp_millis()).unwrap();
+    let Joined::Ready(eb) = Here::new(&sb, db.path(), "m").join(folder.path(), "pass", "phone", now.timestamp_millis()).unwrap() else {
+        panic!("an empty device joins")
+    };
+    let mut a = App::new(sa, Config::default(), Theme::ansi(), now).unwrap();
+    a.set_sync(Some(ea));
+    let mut b = App::new(sb, Config::default(), Theme::ansi(), now).unwrap();
+    b.set_sync(Some(eb));
+    SyncedPair { a, b, folder, _data: (da, db) }
+}
+
+fn files_in(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map(|d| d.flatten().map(|e| if e.path().is_dir() { files_in(&e.path()) } else { 1 }).sum()).unwrap_or(0)
+}
+
+#[test]
+fn edits_reach_another_window() {
+    let now = at(10, 10);
+    let SyncedPair { mut a, mut b, folder: _folder, _data } = synced_pair(now);
+    keys(&mut a, "1nCall mom\n", now);
+    a.handle(AppEvent::Tick, now + chrono::Duration::seconds(1));
+    b.handle(AppEvent::SyncFolderChanged, now + chrono::Duration::seconds(1));
+    assert!(b.handle(AppEvent::Tick, now + chrono::Duration::seconds(2)), "something arrived: redraw");
+    keys(&mut b, "1", now + chrono::Duration::seconds(2));
+    assert_eq!(task_titles(&b), ["Call mom"]);
+}
+
+#[test]
+fn idle_sync_does_no_work() {
+    let now = at(10, 10);
+    let SyncedPair { mut a, folder, _data, .. } = synced_pair(now);
+    let mut plain = app_with(LogbookMode::Daily, now);
+    a.handle(AppEvent::Tick, now + chrono::Duration::seconds(1));
+    plain.handle(AppEvent::Tick, now + chrono::Duration::seconds(1));
+    let before = files_in(folder.path());
+    for s in 2..=150 {
+        let at = now + chrono::Duration::seconds(s);
+        assert_eq!(a.handle(AppEvent::Tick, at), plain.handle(AppEvent::Tick, at), "sync adds no redraws (second {s})");
+    }
+    assert_eq!(files_in(folder.path()), before, "nothing written while nothing happens");
+}

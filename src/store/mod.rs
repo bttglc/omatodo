@@ -238,6 +238,11 @@ impl Store {
         Ok(self.conn.query_row(sql, [row], |r| r.get(0)).optional()?.flatten())
     }
 
+    /// Whether changes are waiting to be sent.
+    pub fn has_outbox(&self) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM outbox)", [], |r| r.get(0))?)
+    }
+
     /// Forgets the outbox up to and including `seq` (they have been written out).
     pub fn clear_outbox(&self, seq: i64) -> Result<()> {
         self.conn.execute("DELETE FROM outbox WHERE seq <= ?1", [seq])?;

@@ -129,6 +129,8 @@ pub enum AppEvent {
     ThemeChanged,
     Tick,
     Resize,
+    /// Something changed in the sync folder (another device's files arrived).
+    SyncFolderChanged,
 }
 
 /// Network work the app asks for; it runs off the UI thread and comes back as an `AppEvent`.
@@ -188,6 +190,14 @@ pub struct App {
     discard_armed: bool,
     /// omagtd was installed again while this one runs.
     updated: bool,
+    /// Sync, when it is set up on this device.
+    sync: Option<crate::sync::engine::Engine>,
+    /// The folder changed since the last sync round.
+    sync_due: bool,
+    /// When the last sync round ran (ms).
+    last_sync_ms: i64,
+    /// What the last sync round said (for Settings › Sync).
+    sync_report: Option<crate::sync::engine::Report>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -238,6 +248,10 @@ impl App {
             pending_paste: None,
             discard_armed: false,
             updated: false,
+            sync: None,
+            sync_due: false,
+            last_sync_ms: 0,
+            sync_report: None,
             marked: Vec::new(),
             config_path: None,
             jobs: None,
@@ -295,6 +309,11 @@ impl App {
                     Ok(())
                 }
             },
+            AppEvent::SyncFolderChanged => {
+                self.sync_due = true;
+                return false;
+            }
+            AppEvent::Tick if self.sync_round(now) => Ok(()),
             AppEvent::Tick => match self.store.data_version() {
                 Ok(version) if !should_reload(self.seen_version, version, self.seen_minute, now.timestamp().div_euclid(60)) => {
                     return false;
@@ -697,6 +716,53 @@ impl App {
 
     pub fn updated(&self) -> bool {
         self.updated
+    }
+
+    /// The database, for opening sync on it.
+    pub fn store_for_sync(&self) -> &Store {
+        &self.store
+    }
+
+    /// Turns sync on (or off) for this window.
+    pub fn set_sync(&mut self, engine: Option<crate::sync::engine::Engine>) {
+        self.sync = engine;
+        self.sync_due = true;
+    }
+
+    /// What the last sync round said, if sync is on.
+    pub fn sync_report(&self) -> Option<&crate::sync::engine::Report> {
+        self.sync.as_ref().and(self.sync_report.as_ref())
+    }
+
+    /// The sync folder's root, to watch (when sync is on).
+    pub fn sync_folder(&self) -> Option<std::path::PathBuf> {
+        self.sync.as_ref().map(|e| e.layout.root.clone())
+    }
+
+    /// A sync round when there is something to do: own changes waiting, another device's files
+    /// arrived, or a minute passed. Returns whether other devices' changes were applied (then the
+    /// list reloads, and undo forgets steps that came before them).
+    fn sync_round(&mut self, now: DateTime<Local>) -> bool {
+        let now_ms = now.timestamp_millis();
+        let Some(engine) = self.sync.as_mut() else { return false };
+        let waiting = self.store.has_outbox().unwrap_or(false);
+        if !(waiting || self.sync_due || now_ms - self.last_sync_ms >= 60_000) {
+            return false;
+        }
+        self.sync_due = false;
+        self.last_sync_ms = now_ms;
+        match engine.sync_once(&self.store, now_ms) {
+            Ok(report) => {
+                let applied = report.applied > 0;
+                self.sync_report = Some(report);
+                if applied {
+                    self.undo.clear();
+                    self.redo.clear();
+                }
+                applied
+            }
+            Err(_) => false,
+        }
     }
 
     /// Whether the new to-do's line is waiting for the answer to "Create …?".

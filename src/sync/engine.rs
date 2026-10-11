@@ -53,6 +53,17 @@ pub struct Report {
     pub trimmed: usize,
 }
 
+/// Another device, as this one sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    /// When it last wrote its device file (its own clock).
+    pub active_ms: Option<i64>,
+    /// Change files in the folder it hasn't read yet (what it holds back from trimming).
+    pub waiting: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pause {
     /// Another device's changes would remove a lot at once; waits for the person.
@@ -201,6 +212,29 @@ impl Engine {
             self.take_checkpoint(store, &checkpoint, &mut hlc)?;
         }
         self.read_others(store, &mut hlc, 0, &mut Report::default())
+    }
+
+    /// The other devices in the folder (removed ones left out), for the device list.
+    pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
+        let removed = self.removed_devices()?;
+        let ids: Vec<String> = self.layout.device_ids()?.into_iter().filter(|d| !removed.contains(d)).collect();
+        let mut out = Vec::new();
+        for id in ids.iter().filter(|d| **d != self.device) {
+            let file = self.device_file(id);
+            let seen = file.as_ref().map(|f| f.seen.clone()).unwrap_or_default();
+            let mut waiting = 0;
+            for owner in ids.iter().filter(|o| *o != id) {
+                let read = seen.get(owner).copied().unwrap_or(0);
+                waiting += self.layout.change_numbers(owner)?.into_iter().filter(|n| *n > read).count();
+            }
+            out.push(DeviceInfo {
+                id: id.clone(),
+                name: file.as_ref().map_or_else(|| id.clone(), |f| f.name.clone()),
+                active_ms: file.map(|f| f.active_ms),
+                waiting,
+            });
+        }
+        Ok(out)
     }
 
     /// The person agreed to a mass change from `device`: the next sync applies it.
