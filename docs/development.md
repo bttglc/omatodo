@@ -27,9 +27,10 @@ OMAGTD_SIM_SEEDS=200 cargo test random_histories
 OMAGTD_SIM_SEEDS=60 cargo test converges_with_trimming
 ```
 
-A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns it, `OMAGTD_SIM_DEBUG=1` prints the stamps of
-what differs). Rust 2024 edition; dependencies are in `Cargo.toml`; add one
-only when it earns its weight (the project stays light).
+A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns it, `OMAGTD_SIM_DEBUG=1` explains the first
+item that differs). Run the trimming one on Omarchy too: the VM meets histories the Mac doesn't.
+Rust 2024 edition; dependencies are in `Cargo.toml`; add one only when it earns its weight (the
+project stays light).
 
 ## How a change is made
 
@@ -85,6 +86,7 @@ Documentation is part of the change, in the same commit or branch:
 | `docs/cheatsheet.md` | any key or typed syntax changes |
 | `docs/architecture.md` | a module, process, boundary or invariant changes |
 | `docs/list-rules.md` | which list shows what, or the order, changes |
+| `docs/sync-format.md` | anything in the sync folder's files changes |
 | `docs/development.md` | the workflow, tools or VM setup change |
 | module `//!` comments | what a file is for changes |
 
