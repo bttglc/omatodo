@@ -19,9 +19,11 @@ pub enum Row {
     /// Opens the country picker (the app handles it).
     Holidays,
     HolidayPrompt,
+    /// Opens Settings › Sync (the app handles it).
+    Sync,
 }
 
-pub const ROWS: [Row; 10] = [
+pub const ROWS: [Row; 11] = [
     Row::Theme,
     Row::DateFormat,
     Row::Logbook,
@@ -32,6 +34,7 @@ pub const ROWS: [Row; 10] = [
     Row::DeadlineTime,
     Row::Holidays,
     Row::HolidayPrompt,
+    Row::Sync,
 ];
 
 pub fn label(row: Row) -> &'static str {
@@ -46,6 +49,7 @@ pub fn label(row: Row) -> &'static str {
         Row::DeadlineTime => "Deadline notification time",
         Row::Holidays => "Public holidays",
         Row::HolidayPrompt => "Ask about holidays at start",
+        Row::Sync => "Sync",
     }
 }
 
@@ -79,6 +83,8 @@ pub fn value(row: Row, config: &Config) -> String {
         Row::DeadlineTime => config.deadline_time.format("%H:%M").to_string(),
         Row::Holidays => config.holidays.clone().unwrap_or_else(|| "None".to_string()),
         Row::HolidayPrompt => on_off(config.holiday_prompt),
+        // Shown by the pop-up (sync state isn't in the config).
+        Row::Sync => String::new(),
     }
 }
 
@@ -115,5 +121,6 @@ pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[String]) {
         }
         Row::Holidays => {}
         Row::HolidayPrompt => config.holiday_prompt = !config.holiday_prompt,
+        Row::Sync => {}
     }
 }

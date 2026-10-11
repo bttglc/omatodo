@@ -397,9 +397,10 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         app.set_config_path(path);
     }
     app.set_status(config_warning.or(theme_warning).or(backup_problem));
+    app.set_sync_context(omagtd::sync::data_dir_of(&path), omagtd::sync::fingerprint(&path));
     match omagtd::sync::open(app.store_for_sync(), &path) {
         Ok(Ok(engine)) => app.set_sync(engine),
-        Ok(Err(_)) => app.set_status(Some("This database was copied from another device: sync is off here (Settings › Sync)".to_string())),
+        Ok(Err(_)) => app.ask_copied(),
         Err(e) => app.set_status(Some(format!("Sync: {e:#}"))),
     }
     app.set_notifier(Box::new(omagtd::notify::send));
@@ -430,11 +431,13 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         let _ = theme_tx.send(AppEvent::ThemeChanged);
     });
     let sync_tx = tx.clone();
-    let _sync_watcher = app.sync_folder().and_then(|root| {
-        omagtd::sync::watch::spawn(&root, move || {
-            let _ = sync_tx.send(AppEvent::SyncFolderChanged);
+    let watch = move |root: &std::path::Path| {
+        let tx = sync_tx.clone();
+        omagtd::sync::watch::spawn(root, move || {
+            let _ = tx.send(AppEvent::SyncFolderChanged);
         })
-    });
+    };
+    let mut _sync_watcher = app.sync_folder().and_then(|root| watch(&root));
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;
     // bracketed paste is ours to undo, on panic as well as on exit. The mouse stays the
@@ -469,6 +472,10 @@ fn run(db: Option<PathBuf>) -> Result<()> {
             // Drain whatever else is queued before redrawing (key repeat, paste).
             while let Ok(event) = rx.try_recv() {
                 dirty |= app.handle(event, clock.now());
+            }
+            // Sync was turned on in Settings: watch its folder from now on.
+            if let Some(root) = app.take_watch_request() {
+                _sync_watcher = watch(&root);
             }
             if let Some(url) = app.take_open_url()
                 && let Err(e) = omagtd::links::open(&url)

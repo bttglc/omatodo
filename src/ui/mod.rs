@@ -71,6 +71,8 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
         }
         Mode::Checklist(state) => overlay::checklist(frame, pane, app, state),
         Mode::Settings(cursor) => overlay::settings(frame, pane, app, *cursor),
+        Mode::Sync(cursor) => overlay::sync(frame, pane, app, *cursor),
+        Mode::SyncQuestion(question) => overlay::sync_question(frame, pane, app, question),
         Mode::HolidayPrompt => overlay::holiday_prompt(frame, pane, app.theme()),
         Mode::Countries(picker) | Mode::Links(picker) => overlay::picker(frame, pane, app.theme(), picker),
         _ => {}
@@ -289,9 +291,14 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 _ => format!("{} › ", kind.label()),
             };
             spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
-            let shown = text::tail(editor.before_cursor(), width.saturating_sub(name.len() + 4));
+            // A passphrase is never shown: one dot per character.
+            let dots = "•".repeat(editor.before_cursor().chars().count());
+            let shown = if kind.is_secret() { dots.as_str() } else { text::tail(editor.before_cursor(), width.saturating_sub(name.len() + 4)) };
             cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
+            if *kind == crate::app::PromptKind::SyncFolder {
+                spans.push(dim("   the folder your sync tool keeps (Syncthing, Nextcloud…) · Tab completes".to_string()));
+            }
             if let crate::app::PromptKind::Tags(_) = kind {
                 // The tags there are that fit the word being typed, so they needn't be remembered.
                 let typed: Vec<String> = editor.text().split(',').map(|t| t.trim().to_lowercase()).collect();
@@ -325,6 +332,8 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),
                 Mode::Keys(..) => ("KEYS", "type to find · ↑↓ choose · Enter do it · Esc close"),
                 Mode::Settings(_) => ("SETTINGS", "j/k move · h/l change · Esc close · changes are saved at once"),
+                Mode::Sync(_) => ("SYNC", "j/k move · Enter choose · d remove a device · Esc close"),
+                Mode::SyncQuestion(_) => ("SYNC", "press a key from the box"),
                 Mode::HolidayPrompt => ("HOLIDAYS", "Enter pick a country · n not now · d don't ask again"),
                 Mode::Countries(..) => ("HOLIDAYS", "type to filter · ↑↓ choose · Enter pick · Esc cancel"),
                 Mode::Links(..) => ("LINKS", "type to filter · ↑↓ choose · Enter open · Esc cancel"),

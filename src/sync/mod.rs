@@ -30,6 +30,16 @@ pub fn data_dir_of(db_path: &Path) -> PathBuf {
     db_path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
+/// The computer's name, the default name of this device in the device list.
+pub fn device_name() -> String {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().split('.').next().unwrap_or_default().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "this device".to_string())
+}
+
 /// This machine and this database path, as a short id: a database copied to another machine (or
 /// another path) has another, so two devices never sync as one.
 pub fn fingerprint(db_path: &Path) -> String {

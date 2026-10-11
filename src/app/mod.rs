@@ -4,6 +4,7 @@
 pub mod editor;
 pub mod picker;
 pub mod settings;
+pub mod sync_ui;
 pub mod view;
 
 use anyhow::Result;
@@ -68,6 +69,11 @@ pub enum PromptKind {
     NewHeading { project: i64 },
     RenameArea(i64),
     Tags(i64),
+    SyncFolder,
+    SyncPassphrase,
+    SyncPassphraseAgain,
+    SyncName,
+    SyncNewPassphrase,
 }
 
 impl PromptKind {
@@ -78,7 +84,17 @@ impl PromptKind {
             PromptKind::NewHeading { .. } => "New heading",
             PromptKind::RenameArea(_) => "Rename area",
             PromptKind::Tags(_) => "Tags (comma-separated)",
+            PromptKind::SyncFolder => "Sync folder",
+            PromptKind::SyncPassphrase => "Passphrase",
+            PromptKind::SyncPassphraseAgain => "Passphrase again",
+            PromptKind::SyncName => "This device's name",
+            PromptKind::SyncNewPassphrase => "New passphrase",
         }
+    }
+
+    /// Typed text never shown (dots instead).
+    pub fn is_secret(self) -> bool {
+        matches!(self, PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncNewPassphrase)
     }
 }
 
@@ -101,6 +117,10 @@ pub enum Mode {
     Keys(Picker),
     /// The settings popup, with the cursor on this row.
     Settings(usize),
+    /// Settings › Sync, with the cursor on this row.
+    Sync(usize),
+    /// A question sync asks.
+    SyncQuestion(sync_ui::SyncQuestion),
     /// "Show public holidays?" at start.
     HolidayPrompt,
     /// Choosing the country whose holidays are shown.
@@ -198,6 +218,16 @@ pub struct App {
     last_sync_ms: i64,
     /// What the last sync round said (for Settings › Sync).
     sync_report: Option<crate::sync::engine::Report>,
+    /// Where the sync key lives and this device's fingerprint (set by `main`).
+    sync_context: Option<(std::path::PathBuf, String)>,
+    /// A folder to start watching (sync was just turned on).
+    watch_request: Option<std::path::PathBuf>,
+    /// Turning sync on, between prompts.
+    sync_flow: Option<sync_ui::SyncFlow>,
+    /// This device's name while the join question waits.
+    sync_name: Option<String>,
+    /// The last question sync asked (asked once, not every round).
+    asked: Option<sync_ui::SyncQuestion>,
     /// Marked rows (multi-select).
     marked: Vec<i64>,
     /// Where settings changes are saved (none in tests that don't ask for it).
@@ -252,6 +282,11 @@ impl App {
             sync_due: false,
             last_sync_ms: 0,
             sync_report: None,
+            sync_context: None,
+            watch_request: None,
+            sync_flow: None,
+            sync_name: None,
+            asked: None,
             marked: Vec::new(),
             config_path: None,
             jobs: None,
@@ -734,6 +769,11 @@ impl App {
         self.sync.as_ref().and(self.sync_report.as_ref())
     }
 
+    /// This device's name in the device list (when sync is on).
+    pub fn sync_device_name(&self) -> Option<String> {
+        self.sync.as_ref().map(|e| e.name.clone())
+    }
+
     /// The sync folder's root, to watch (when sync is on).
     pub fn sync_folder(&self) -> Option<std::path::PathBuf> {
         self.sync.as_ref().map(|e| e.layout.root.clone())
@@ -754,12 +794,14 @@ impl App {
         match engine.sync_once(&self.store, now_ms) {
             Ok(report) => {
                 let applied = report.applied > 0;
+                let paused = report.paused.clone();
                 self.sync_report = Some(report);
                 if applied {
                     self.undo.clear();
                     self.redo.clear();
                 }
-                applied
+                let asked = self.ask_about(paused.as_ref());
+                applied || asked
             }
             Err(_) => false,
         }
@@ -992,6 +1034,8 @@ impl App {
                 }
             }
             Mode::Settings(cursor) => self.on_settings_key(cursor, key),
+            Mode::Sync(cursor) => self.on_sync_key(cursor, key, now),
+            Mode::SyncQuestion(question) => self.on_sync_question_key(question, key, now),
             Mode::HolidayPrompt => {
                 match key.code {
                     KeyCode::Enter | KeyCode::Char('y' | 'p') => self.open_country_picker(),
@@ -1180,13 +1224,18 @@ impl App {
                 }
                 Ok(())
             }
+            Mode::Prompt(PromptKind::SyncFolder, mut editor) if key.code == KeyCode::Tab => {
+                sync_ui::complete_folder(&mut editor);
+                self.mode = Mode::Prompt(PromptKind::SyncFolder, editor);
+                Ok(())
+            }
             Mode::Prompt(kind, mut editor) => match editor.handle(key) {
                 EditOutcome::Continue => {
                     self.mode = Mode::Prompt(kind, editor);
                     Ok(())
                 }
                 EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => self.submit_prompt(kind, text.trim(), now),
+                EditOutcome::Submit(text) => self.submit_prompt(kind, if kind.is_secret() { &text } else { text.trim() }, now),
             },
             Mode::TagPick(mut picker) => {
                 match picker.handle(key) {
@@ -1271,6 +1320,10 @@ impl App {
             self.open_country_picker();
             return Ok(());
         }
+        if row == settings::Row::Sync {
+            self.open_sync();
+            return Ok(());
+        }
         let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
         change(row, &mut self.config, forward, &themes);
         if row == settings::Row::Theme {
@@ -1344,7 +1397,7 @@ impl App {
                 picker.query.paste(text);
                 picker.selected = 0;
             }
-            Mode::Normal | Mode::Confirm(_) | Mode::Settings(_) | Mode::HolidayPrompt => {}
+            Mode::Normal | Mode::Confirm(_) | Mode::Settings(_) | Mode::HolidayPrompt | Mode::Sync(_) | Mode::SyncQuestion(_) => {}
         }
     }
 
@@ -1671,6 +1724,13 @@ impl App {
     }
 
     fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
+        if matches!(
+            kind,
+            PromptKind::SyncFolder | PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncName | PromptKind::SyncNewPassphrase
+        ) {
+            // A passphrase is used as typed (spaces count); other answers are trimmed.
+            return self.submit_sync_prompt(kind, if kind.is_secret() { text } else { text.trim() }, now);
+        }
         if let PromptKind::Tags(task) = kind {
             let names: Vec<String> = text.split(',').map(|n| n.trim().to_string()).collect();
             for id in self.targets(task) {
@@ -1718,6 +1778,11 @@ impl App {
             }
             PromptKind::RenameArea(id) => self.store.rename_area(id, text)?,
             PromptKind::Tags(_) => unreachable!("tags are submitted before the empty check"),
+            PromptKind::SyncFolder
+            | PromptKind::SyncPassphrase
+            | PromptKind::SyncPassphraseAgain
+            | PromptKind::SyncName
+            | PromptKind::SyncNewPassphrase => unreachable!("sync prompts are submitted first"),
         }
         Ok(())
     }

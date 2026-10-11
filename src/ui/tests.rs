@@ -728,3 +728,174 @@ fn today_is_one_list() {
     assert!(screen.contains("Read") && screen.contains("Call mom"), "{screen}");
     assert!(!screen.contains("Evening"), "no This Evening section, and e does nothing: {screen}");
 }
+
+// ----- Settings › Sync -----
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let code = match c {
+            '\n' => KeyCode::Enter,
+            '\x1b' => KeyCode::Esc,
+            c => KeyCode::Char(c),
+        };
+        app.handle(AppEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)), now());
+    }
+}
+
+/// An app with somewhere to keep its sync key, at the Sync row of Settings.
+fn at_sync_row(app: &mut App, data: &std::path::Path) {
+    app.set_sync_context(data.to_path_buf(), "machine".into());
+    typed(app, ",");
+    for _ in 0..crate::app::settings::ROWS.len() {
+        typed(app, "j");
+    }
+}
+
+#[test]
+fn sync_row_opens_the_pop_up() {
+    let data = tempfile::tempdir().unwrap();
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    assert!(render(&app, 121, 34).contains("Sync"), "a Sync row in Settings");
+    typed(&mut app, "\n");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("Sync folder") && screen.contains("Off"), "{screen}");
+}
+
+#[test]
+fn turning_sync_on_in_an_empty_folder() {
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, "\n\n");
+    assert!(key_bar(&app).contains("Sync folder"), "{}", key_bar(&app));
+    typed(&mut app, &format!("{}\n", folder.path().display()));
+    assert!(key_bar(&app).contains("Passphrase"), "{}", key_bar(&app));
+    typed(&mut app, "correct horse\ncorrect horse\n");
+    assert!(key_bar(&app).contains("name"), "{}", key_bar(&app));
+    for _ in 0..40 {
+        app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)), now());
+    }
+    typed(&mut app, "laptop\n");
+    assert!(folder.path().join("omagtd-sync").join("key.age").exists(), "sync is on");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("laptop"), "this device in the list: {screen}");
+}
+
+#[test]
+fn passphrase_is_never_shown() {
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, &format!("\n\n{}\nhunter2", folder.path().display()));
+    let screen = render(&app, 121, 34);
+    assert!(!screen.contains("hunter2"), "{screen}");
+    assert!(screen.contains("•••••••"), "dots instead: {screen}");
+}
+
+/// Laptop (this app) and a phone sharing `folder`.
+fn laptop_and_phone(folder: &std::path::Path, data: &std::path::Path, phone_data: &std::path::Path) -> (App, Store) {
+    use crate::sync::setup::{Here, Joined};
+    let laptop = Store::in_memory().unwrap();
+    laptop.insert(crate::store::NewTask { title: "Call mom".into(), now: 1, ..Default::default() }).unwrap();
+    let engine = Here::new(&laptop, data, "machine").start(folder, "pass", "laptop", now().timestamp_millis()).unwrap();
+    let phone = Store::in_memory().unwrap();
+    let Joined::Ready(mut phone_engine) = Here::new(&phone, phone_data, "phone").join(folder, "pass", "phone", now().timestamp_millis()).unwrap() else {
+        panic!()
+    };
+    phone_engine.sync_once(&phone, now().timestamp_millis()).unwrap();
+    let mut app = App::new(laptop, Config::default(), Theme::ansi(), now()).unwrap();
+    app.set_sync_context(data.to_path_buf(), "machine".into());
+    app.set_sync(Some(engine));
+    (app, phone)
+}
+
+#[test]
+fn device_list_shows_last_sync_and_backlog() {
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, _phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, "\n");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("laptop") && screen.contains("phone"), "{screen}");
+    assert!(screen.contains("synced"), "when the phone last synced: {screen}");
+}
+
+#[test]
+fn removing_a_device_asks_first() {
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, _phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, "\njjd");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("Remove phone"), "asks first: {screen}");
+    typed(&mut app, "y");
+    let marks = std::fs::read_dir(folder.path().join("omagtd-sync/devices")).unwrap().flatten().filter(|d| d.path().join("removed").exists()).count();
+    assert_eq!(marks, 1, "removed everywhere");
+}
+
+#[test]
+fn join_question_offers_three_choices() {
+    use crate::sync::setup::Here;
+    let (data, laptop_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let laptop = Store::in_memory().unwrap();
+    laptop.insert(crate::store::NewTask { title: "Shared one".into(), now: 1, ..Default::default() }).unwrap();
+    Here::new(&laptop, laptop_data.path(), "laptop").start(folder.path(), "pass", "laptop", now().timestamp_millis()).unwrap();
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, &format!("\n\n{}\npass\n", folder.path().display()));
+    for _ in 0..40 {
+        app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)), now());
+    }
+    typed(&mut app, "phone\n");
+    let screen = render(&app, 121, 34);
+    for choice in ["Merge both", "Use the shared list", "Keep this computer"] {
+        assert!(screen.contains(choice), "{choice}: {screen}");
+    }
+    typed(&mut app, "m");
+    keys(&mut app, "1");
+    assert!(app.world().tasks.iter().any(|t| t.title == "Shared one"), "merged");
+    assert!(app.world().tasks.iter().any(|t| t.title == "Call plumber"), "nothing of this computer's lost");
+}
+
+#[test]
+fn return_question_names_the_device() {
+    use crate::sync::setup::Here;
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    let phone_here = Here::new(&phone, phone_data.path(), "phone");
+    let mut phone_engine = phone_here.open().unwrap().unwrap();
+    let laptop_id = app.store_for_sync().sync_state("device").unwrap().unwrap();
+    phone_here.remove(&phone_engine, &laptop_id, now().timestamp_millis()).unwrap();
+    phone_engine.sync_once(&phone, now().timestamp_millis()).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("removed") && screen.contains("phone"), "says who removed it: {screen}");
+    assert!(screen.contains("Get up to date") && screen.contains("Merge"), "{screen}");
+}
+
+#[test]
+fn brake_question_says_how_many() {
+    use crate::sync::setup::Here;
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    let phone_here = Here::new(&phone, phone_data.path(), "phone");
+    let mut phone_engine = phone_here.open().unwrap().unwrap();
+    let ids: Vec<i64> = (0..60).map(|n| phone.insert(crate::store::NewTask { title: format!("Item {n}"), now: 2, ..Default::default() }).unwrap()).collect();
+    phone_engine.sync_once(&phone, now().timestamp_millis()).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));
+    for id in ids {
+        phone.set_trashed(id, true, 3).unwrap();
+    }
+    phone.empty_trash().unwrap();
+    phone_engine.sync_once(&phone, now().timestamp_millis() + 2000).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(3));
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("phone") && screen.contains("60"), "{screen}");
+    typed(&mut app, "a");
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(4));
+    assert!(!app.world().tasks.iter().any(|t| t.title.starts_with("Item")), "applied once agreed");
+}
