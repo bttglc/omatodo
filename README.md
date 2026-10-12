@@ -264,8 +264,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   devices, changes the passphrase or stops syncing.
 - **Reminders:** a to-do's time rings as a notification at that time, even with omagtd closed and
   after a restart (one missed while the phone was off rings when it starts), and once a day the
-  deadlines due, as on the computer. Done on the notification completes the to-do; Open shows
-  omagtd. omagtd asks to show notifications the first time one is waiting, saying why.
+  deadlines due, as on the computer. Done on the notification completes the to-do (a project's
+  opens it in omagtd, which asks first while it has open to-dos); Open shows omagtd. omagtd asks to show notifications the first time one is waiting, saying why.
 - **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open,
   every 15 minutes in the background and when a reminder is due; the sync app moves the files on
   its own schedule.

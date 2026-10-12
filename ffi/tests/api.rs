@@ -701,3 +701,13 @@ fn a_heading_lands_where_it_was_dropped() {
     p.app.undo(at(0)).unwrap();
     assert_eq!(headings(&p), ["Plan", "Buy", "Order", "Build"], "one undo step");
 }
+
+#[test]
+fn a_projects_reminder_rings() {
+    let p = fresh();
+    let project = p.app.add_project("Move house".into(), None, at(0)).unwrap();
+    p.app.set_when(vec![project], "today 11:30".into(), at(0)).unwrap();
+    assert!(p.app.detail(project, at(0)).unwrap().when.contains("11:30"), "{}", p.app.detail(project, at(0)).unwrap().when);
+    let rang = p.app.ring(at(91)).unwrap();
+    assert_eq!(rang.iter().map(|n| (n.title.as_str(), n.id)).collect::<Vec<_>>(), [("Move house", Some(project))]);
+}

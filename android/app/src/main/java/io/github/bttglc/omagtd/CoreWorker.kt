@@ -60,6 +60,8 @@ class CoreWorker(
     val typing = MutableStateFlow<Typing?>(null)
     /** A reminder (or the day's deadline notice) is waiting to be shown. */
     val noticeWaiting = MutableStateFlow(false)
+    /** A project to complete, asked for from outside (Done on its reminder); the list shows the question. */
+    val closeRequest = MutableStateFlow<Long?>(null)
     /** Search is open (over home or a list). */
     val searching = MutableStateFlow(false)
     /** The tag the open list is narrowed to (a tag found by search). */

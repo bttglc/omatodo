@@ -39,11 +39,19 @@ class MainActivity : ComponentActivity() {
                 worker.typing.value = Typing("inbox", Insert.End)
             }
             TodayWidget.OPEN_TODAY -> worker.open("today")
+            CLOSE_PROJECT -> intent.getLongExtra(ID, 0L).takeIf { it != 0L }?.let { id ->
+                Reminders.dismiss(this, id)
+                worker.open("project:$id")
+                worker.closeRequest.value = id
+            }
         }
     }
 
     companion object {
         const val NEW_TODO = "io.github.bttglc.omagtd.NEW_TODO"
+        /** Done on a project's reminder: open it and complete it (asking first when to-dos are open). */
+        const val CLOSE_PROJECT = "io.github.bttglc.omagtd.CLOSE_PROJECT"
+        const val ID = "id"
     }
 
     override fun onResume() {

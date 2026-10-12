@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -74,5 +75,37 @@ class ShareInTest {
         assertTrue("the widget is offered", providers.any { it.provider.className == TodayWidget::class.java.name })
         launch(TodayWidget.openToday(context))
         rule.onNodeWithTag("list-title").assert(hasText("Today"))
+    }
+
+    /** A project's reminder: Done opens the project and asks there (it has open to-dos). */
+    @Test
+    fun doneOnAProjectsReminderAsksInTheApp() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val now = java.time.LocalDateTime.now()
+        val title = "Project ${System.nanoTime()}"
+        val project = core.addProject(title, null, moment())
+        core.insert("Still open", "project:$project", uniffi.omagtd_ffi.Insert.End, null, moment())
+        core.setWhen(listOf(project), "today %02d:%02d".format(now.hour, now.minute), moment())
+        Reminders.ring(context, core, moment())
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        // Posting reaches the system a moment later.
+        var posted: android.app.Notification? = null
+        val until = System.currentTimeMillis() + 5_000
+        while (posted == null && System.currentTimeMillis() < until) {
+            posted = notifications.activeNotifications.firstOrNull { it.notification.extras.getString("android.title") == title }?.notification
+            if (posted == null) Thread.sleep(200)
+        }
+        posted ?: error("not posted")
+        val done = posted.actions.single { it.title == "Done" }.actionIntent
+        assertTrue("Done opens omagtd for a project", done.isActivity)
+        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, project))
+        rule.onNodeWithTag("list-title").assert(hasText(title))
+        rule.onNodeWithText("Complete \"$title\"", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Complete all").performClick()
+        rule.waitForIdle()
+        assertTrue(core.detail(project, moment()).done)
     }
 }

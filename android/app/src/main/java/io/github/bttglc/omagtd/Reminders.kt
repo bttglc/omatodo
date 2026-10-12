@@ -56,11 +56,14 @@ object Reminders {
     fun ring(context: Context, core: Omagtd, at: Moment): List<NoticeView> {
         if (!SystemNotices(context).granted()) return emptyList()
         val due = core.ring(at)
-        due.forEach { post(context, it) }
+        due.forEach { notice ->
+            val project = notice.id?.let { id -> runCatching { core.detail(id, at).isProject }.getOrDefault(false) } ?: false
+            post(context, notice, project)
+        }
         return due
     }
 
-    private fun post(context: Context, notice: NoticeView) {
+    private fun post(context: Context, notice: NoticeView, project: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH))
@@ -76,9 +79,19 @@ object Reminders {
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
         notice.id?.let { id ->
-            val done = PendingIntent.getBroadcast(
-                context, number, Intent(context, DoneReceiver::class.java).putExtra(DoneReceiver.ID, id), PendingIntent.FLAG_IMMUTABLE,
-            )
+            // A project may still have open to-dos: Done opens it in omagtd, which asks first.
+            val done = if (project) {
+                PendingIntent.getActivity(
+                    context, number,
+                    Intent(context, MainActivity::class.java).setAction(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, id)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            } else {
+                PendingIntent.getBroadcast(
+                    context, number, Intent(context, DoneReceiver::class.java).putExtra(DoneReceiver.ID, id), PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
             built.addAction(Notification.Action.Builder(null, "Done", done).build())
             built.addAction(Notification.Action.Builder(null, "Open", open).build())
         }

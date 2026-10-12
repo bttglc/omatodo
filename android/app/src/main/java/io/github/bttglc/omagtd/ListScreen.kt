@@ -87,6 +87,12 @@ fun ListScreen(worker: CoreWorker) {
     var deletingArea by remember { mutableStateOf(false) }
     var emptying by remember { mutableStateOf<Int?>(null) }
 
+    val closeRequest by worker.closeRequest.collectAsState()
+    LaunchedEffect(closeRequest) {
+        val id = closeRequest ?: return@LaunchedEffect
+        worker.closeRequest.value = null
+        closeProject(worker, id, cancel = false) { closing = id to it }
+    }
     BackHandler(enabled = typing != null) { worker.typing.value = null }
     BackHandler(enabled = opened != null) { worker.openTodo(null) }
     BackHandler(enabled = selecting) { worker.select(false) }
