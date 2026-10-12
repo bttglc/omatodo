@@ -890,3 +890,18 @@ fn a_tag_is_one_tag_whatever_its_case_in_any_alphabet() {
     store.set_task_tags(b, &["über".to_string()]).unwrap();
     assert_eq!(store.all_tags().unwrap().len(), 1, "{:?}", store.all_tags().unwrap());
 }
+
+#[test]
+fn a_change_takes_the_write_lock_before_it_reads() {
+    // Read-then-write in a deferred transaction fails at once when another process (the timer)
+    // committed in between; taking the lock first makes the other side wait instead.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("omagtd.db");
+    let store = Store::open(&path).unwrap();
+    let tx = store.write_tx().unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.busy_timeout(std::time::Duration::ZERO).unwrap();
+    assert!(other.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err(), "the lock is already held");
+    drop(tx);
+    other.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+}

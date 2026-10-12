@@ -200,7 +200,7 @@ impl Store {
     }
 
     fn fill_missing_uids(&self) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         for table in ["task", "area", "checklist_item"] {
             tx.execute(&format!("UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL"), [])?;
         }
@@ -220,6 +220,13 @@ impl Store {
     /// The connection, for the sync module's own queries.
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// A transaction that changes the database: it takes the write lock first (IMMEDIATE), so
+    /// another process (the reminder timer, `omagtd add`) writing at the same moment makes it wait
+    /// rather than fail.
+    pub fn write_tx(&self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)
     }
 
     pub fn sync_state(&self, key: &str) -> Result<Option<String>> {
@@ -350,7 +357,7 @@ impl Store {
     }
 
     fn restore_rows(&self, snapshot: &Snapshot, before: Option<&Snapshot>) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let sent: Vec<(i64, String)> = tx
             .prepare("SELECT id, reminded_on FROM task WHERE reminded_on IS NOT NULL")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -404,7 +411,7 @@ impl Store {
 
     /// Replaces a country's holidays for `year` with a fresh fetch.
     pub fn set_holidays(&self, country: &str, year: i32, days: &[(Day, String)]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "DELETE FROM holiday WHERE country = ?1 AND day >= ?2 AND day <= ?3",
             params![country, format!("{year:04}-01-01"), format!("{year:04}-12-31")],
@@ -471,7 +478,7 @@ impl Store {
     pub fn insert_tables_json(&self, tables: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
         use rusqlite::types::Value as Sql;
         use serde_json::Value;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         for table in SNAPSHOT_TABLES {
             let Some(rows) = tables.get(table).and_then(Value::as_array) else { continue };
             let known: Vec<String> = tx
@@ -569,7 +576,7 @@ impl Store {
 
     /// Sets When. A reminder rings on the start date, so it goes when the date does.
     pub fn apply_placement(&self, id: i64, placement: &Placement, now: i64) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE task SET start = ?2, start_date = ?3, modified = ?4,
                              reminder = CASE WHEN ?3 IS NULL THEN NULL ELSE reminder END
@@ -590,7 +597,7 @@ impl Store {
 
     /// Deletes trashed tasks for good, including the contents of trashed projects.
     pub fn empty_trash(&self) -> Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let children = tx.execute(
             "DELETE FROM task WHERE trashed = 0 AND project_id IN (SELECT id FROM task WHERE trashed = 1 AND kind = 1)",
             [],
@@ -605,7 +612,7 @@ impl Store {
     /// Sets a project's status and gives its open to-dos and headings the same one; returns how many
     /// open to-dos changed. Reopening only reopens the project itself.
     pub fn set_status_with_children(&self, id: i64, status: Status, now: i64) -> Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let stop = (status != Status::Open).then_some(now);
         tx.execute(
             "UPDATE task SET status = ?2, stop_time = ?3, modified = ?4 WHERE id = ?1",
@@ -630,7 +637,7 @@ impl Store {
 
     /// Puts a task in exactly one container. Leaving the Inbox for a container makes it Anytime.
     pub fn move_task(&self, id: i64, destination: Destination, now: i64) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let leave_inbox = "UPDATE task SET start = 1 WHERE id = ?1 AND start = 0";
         match destination {
             Destination::Inbox => {
@@ -673,7 +680,7 @@ impl Store {
 
     /// Deletes a heading; its to-dos stay in the project, outside any heading.
     pub fn delete_heading(&self, id: i64, now: i64) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute("UPDATE task SET heading_id = NULL, modified = ?2 WHERE heading_id = ?1", params![id, now])?;
         tx.execute("DELETE FROM task WHERE id = ?1 AND kind = 2", [id])?;
         tx.commit()?;
@@ -699,7 +706,7 @@ impl Store {
 
     /// Replaces a task's tags by name; unknown names become new tags (names match case-insensitively).
     pub fn set_task_tags(&self, task: i64, names: &[String]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [task])?;
         for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
             let tag = ensure_tag(&tx, name)?;
@@ -751,7 +758,7 @@ impl Store {
 
     /// Rewrites the order of these checklist items as 0, 10, 20…
     pub fn reorder_checklist(&self, ids_in_new_order: &[i64]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         for (position, id) in ids_in_new_order.iter().enumerate() {
             tx.execute("UPDATE checklist_item SET idx = ?2 WHERE id = ?1", params![id, position as i64 * INDEX_STEP])?;
         }
@@ -783,7 +790,7 @@ impl Store {
         let template = if task.is_template() { Some(id) } else { task.repeat_template };
         let Some(rule) = rule else {
             if let Some(template) = template {
-                let tx = self.conn.unchecked_transaction()?;
+                let tx = self.write_tx()?;
                 tx.execute("UPDATE task SET repeat_template_id = NULL WHERE repeat_template_id = ?1", [template])?;
                 tx.execute("DELETE FROM task WHERE id = ?1", [template])?;
                 tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [template])?;
@@ -803,7 +810,7 @@ impl Store {
                 params![template, text, next_text, now],
             ),
             None => {
-                let tx = self.conn.unchecked_transaction()?;
+                let tx = self.write_tx()?;
                 tx.execute(
                     "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
                                        idx, reminder, repeat_rule, created, modified)
@@ -896,7 +903,7 @@ impl Store {
     }
 
     fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<Option<i64>> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let instance = insert_instance(&tx, template, date, now)?;
         tx.commit()?;
         Ok(instance)
@@ -961,7 +968,7 @@ impl Store {
 
     /// Removes an area; its projects and loose to-dos go to the Trash.
     pub fn delete_area(&self, id: i64, now: i64) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE task SET trashed = 1, area_id = NULL, modified = ?2 WHERE area_id = ?1",
             params![id, now],
@@ -977,7 +984,7 @@ impl Store {
             OrderField::Index => "UPDATE task SET idx = ?2 WHERE id = ?1",
             OrderField::TodayIndex => "UPDATE task SET today_idx = ?2 WHERE id = ?1",
         };
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         for (position, id) in ids_in_new_order.iter().enumerate() {
             tx.execute(sql, params![id, position as i64 * INDEX_STEP])?;
         }
@@ -995,7 +1002,7 @@ impl Store {
         if order.is_empty() {
             return Ok(0);
         }
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_tx()?;
         let base = self.today_top(&tx)? - order.len() as i64;
         for (i, id) in order.iter().enumerate() {
             tx.execute(

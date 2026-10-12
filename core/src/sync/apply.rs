@@ -49,7 +49,7 @@ pub fn apply_file(store: &Store, changes: &[Change], hlc: &mut Hlc, device: &str
 
 fn apply_then(store: &Store, changes: &[Change], hlc: &mut Hlc, then: impl FnOnce(&Connection) -> Result<()>) -> Result<Applied> {
     store.without_capture(|| {
-        let tx = store.conn().unchecked_transaction()?;
+        let tx = store.write_tx()?;
         let mut applied = Applied::default();
         for change in changes {
             hlc.observe(&change.stamp);

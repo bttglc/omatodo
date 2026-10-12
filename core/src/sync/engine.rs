@@ -236,7 +236,7 @@ impl Engine {
         }
         let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
         let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
-        let tx = store.conn().unchecked_transaction()?;
+        let tx = store.write_tx()?;
         tx.execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
         tx.execute(
             "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -286,10 +286,13 @@ impl Engine {
 
     /// Step 1: the outbox becomes the next numbered batch, stamped, in the database.
     fn stamp_outbox(&self, store: &Store, hlc: &mut Hlc, now_ms: i64) -> Result<()> {
+        if !store.has_outbox()? {
+            return Ok(());
+        }
+        // Read under the write lock: another process can't stamp the same rows at the same time.
+        let tx = store.write_tx()?;
         let rows = store.outbox()?;
         let Some(last) = rows.last().map(|r| r.seq) else { return Ok(()) };
-        let conn = store.conn();
-        let tx = conn.unchecked_transaction()?;
         let changes = compose(&tx, &rows, hlc, now_ms)?;
         if !changes.is_empty() {
             let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
@@ -321,7 +324,7 @@ impl Engine {
             if self.fail_after == Some(2) {
                 bail!("stopped after step 2 (test)");
             }
-            let tx = conn.unchecked_transaction()?;
+            let tx = store.write_tx()?;
             tx.execute("DELETE FROM batch WHERE number = ?1", [number])?;
             tx.execute(
                 "INSERT INTO sync_state (key, value) VALUES ('written', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
