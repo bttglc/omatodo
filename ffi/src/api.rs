@@ -944,6 +944,37 @@ impl Omagtd {
         Ok(())
     }
 
+    /// A new heading where the + was dropped at the far left: after the heading the drop was under
+    /// (first when above every heading, last at the end); returns its id. One undo step.
+    pub fn add_heading_at(&self, project: String, title: String, position: Insert, at: Moment) -> Outcome<i64> {
+        let Some(Place::Project(project_id)) = rows::parse_place(&project) else { return Err(failed("headings live in projects")) };
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let world = load_world(&inner.store)?;
+        let headings: Vec<i64> = world.headings(project_id).iter().map(|h| h.id).collect();
+        let after = match position {
+            Insert::Top => None,
+            Insert::End => headings.last().copied(),
+            Insert::Heading { id } => Some(id),
+            Insert::After { id } => world.task(id).and_then(|t| t.heading),
+            Insert::Day { .. } => headings.last().copied(),
+        };
+        let id = inner.store.insert(NewTask {
+            title: title.trim().to_string(),
+            kind: Kind::Heading,
+            project: Some(project_id),
+            start: Start::Anytime,
+            now: at.seconds(),
+            ..NewTask::default()
+        })?;
+        let mut order: Vec<i64> = headings;
+        let at_index = after.and_then(|a| order.iter().position(|h| *h == a)).map_or(0, |p| p + 1);
+        order.insert(at_index, id);
+        inner.store.reorder(&order, omagtd_core::store::OrderField::Index)?;
+        inner.keep(snapshot);
+        Ok(id)
+    }
+
     /// Puts these to-dos in this order in a list (a drag).
     pub fn reorder(&self, place: String, ids: Vec<i64>, at: Moment) -> Outcome<()> {
         let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;

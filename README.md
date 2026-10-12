@@ -219,7 +219,7 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **Projects, areas and headings:** on home, drag + under an area to make a project there (anywhere
   else: a project without an area), or ⋮ › New project / New area. Long-press a project on home to
   move it (within its area or into another). In a project, drag + to the far left for a heading
-  (or ⋮ › New heading); tap a heading to rename or delete it. A project's or area's ⋮ menu renames
+  where you drop it (or ⋮ › New heading, at the end); tap a heading to rename or delete it. A project's or area's ⋮ menu renames
   it, completes or cancels a project (asking first when to-dos are still open) and deletes.
 - **Adding:** tap + for a new to-do at the end of the list, or drag + to where it should go:
   between two rows, under a heading, onto a day in Upcoming, or onto the Inbox target that shows at

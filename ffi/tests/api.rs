@@ -683,3 +683,21 @@ fn a_date_in_the_other_order_points_to_the_phones_settings() {
     let help = p.app.preview("Taxes by 3/11/2026".into(), 18, "inbox".into(), at(0)).unwrap().help;
     assert!(!help.contains("config.toml"), "{help}");
 }
+
+#[test]
+fn a_heading_lands_where_it_was_dropped() {
+    let p = fresh();
+    let kitchen = format!("project:{}", p.app.add_project("Kitchen".into(), None, at(0)).unwrap());
+    let buy = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
+    let build = p.app.add_heading(kitchen.clone(), "Build".into(), at(0)).unwrap();
+    let tiles = ok_id(p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: buy }, Some(true), at(0)).unwrap());
+    let headings = |p: &Phone| {
+        p.app.view(kitchen.clone(), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Header && !r.title.is_empty()).map(|r| r.title).collect::<Vec<_>>()
+    };
+    p.app.add_heading_at(kitchen.clone(), "Plan".into(), Insert::Top, at(0)).unwrap();
+    p.app.add_heading_at(kitchen.clone(), "Order".into(), Insert::After { id: tiles }, at(0)).unwrap();
+    p.app.add_heading_at(kitchen.clone(), "Clean".into(), Insert::Heading { id: build }, at(0)).unwrap();
+    assert_eq!(headings(&p), ["Plan", "Buy", "Order", "Build", "Clean"]);
+    p.app.undo(at(0)).unwrap();
+    assert_eq!(headings(&p), ["Plan", "Buy", "Order", "Build"], "one undo step");
+}

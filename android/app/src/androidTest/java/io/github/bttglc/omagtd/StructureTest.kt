@@ -100,11 +100,13 @@ class StructureTest {
         val w = worker()
         val kitchen = w.core.addProject("Kitchen", null, clock.now())
         w.core.insert("Tiles", "project:$kitchen", Insert.End, null, clock.now())
+        w.core.addHeading("project:$kitchen", "Build", clock.now())
         show(w, "project:$kitchen")
         dragPlusTo(Offset(12f, bounds("Tiles").bottom + 4f))
         rule.onNodeWithText("New heading").assertIsDisplayed()
         name("Buy", "Create")
-        assertTrue(w.core.view("project:$kitchen", clock.now()).rows.any { it.kind == RowKind.HEADER && it.title == "Buy" })
+        val headings = w.core.view("project:$kitchen", clock.now()).rows.filter { it.kind == RowKind.HEADER && it.title.isNotEmpty() }.map { it.title }
+        assertEquals("where it was dropped: above Build", listOf("Buy", "Build"), headings)
     }
 
     @Test

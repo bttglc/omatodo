@@ -137,7 +137,7 @@ fun ListScreen(worker: CoreWorker) {
                         val project = place.removePrefix("project:").toLongOrNull()?.takeIf { place.startsWith("project:") }
                         val area = place.removePrefix("area:").toLongOrNull()?.takeIf { place.startsWith("area:") }
                         if (project != null) {
-                            DropdownMenuItem(text = { Text("New heading") }, onClick = { menu = false; naming = Naming.NewHeading })
+                            DropdownMenuItem(text = { Text("New heading") }, onClick = { menu = false; naming = Naming.NewHeading(Insert.End) })
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; naming = Naming.Rename(place, screen?.title ?: "") })
                             DropdownMenuItem(text = { Text("Complete project") }, onClick = { menu = false; closeProject(worker, project, cancel = false) { closing = project to it } })
                             DropdownMenuItem(text = { Text("Cancel project") }, onClick = { menu = false; closeProject(worker, project, cancel = true) { canceling = project to it } })
@@ -294,7 +294,7 @@ fun ListScreen(worker: CoreWorker) {
                         is Drop.Gap -> Typing(place, insertAt(rows, over.index))
                         is Drop.Heading, null -> null
                     }
-                    if (over is Drop.Heading) naming = Naming.NewHeading
+                    if (over is Drop.Heading) naming = Naming.NewHeading(insertAt(rows, over.index))
                 },
             )
         }
@@ -315,9 +315,9 @@ fun ListScreen(worker: CoreWorker) {
     }
 
     when (val n = naming) {
-        Naming.NewHeading -> NameDialog("New heading", "Create") { name ->
+        is Naming.NewHeading -> NameDialog("New heading", "Create") { name ->
             naming = null
-            if (name != null) worker.change { core, at -> core.addHeading(place, name, at) }
+            if (name != null) worker.change { core, at -> core.addHeadingAt(place, name, n.position, at) }
         }
         is Naming.NewProject -> NameDialog("New project", "Create") { name ->
             naming = null
@@ -461,7 +461,7 @@ fun UndoBar(worker: CoreWorker, modifier: Modifier = Modifier) {
 
 /** A name being asked for in a list: a new heading or project, or a new name for this place. */
 private sealed interface Naming {
-    data object NewHeading : Naming
+    data class NewHeading(val position: Insert) : Naming
     data class NewProject(val area: Long) : Naming
     data class Rename(val place: String, val current: String) : Naming
 }
