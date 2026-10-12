@@ -9,6 +9,7 @@ use chrono::{FixedOffset, TimeZone};
 use omagtd_core::actions;
 use omagtd_core::capture::{add_in, day_words, describe, meaning, Added};
 use omagtd_core::domain::day;
+use omagtd_core::domain::repeat;
 use omagtd_core::domain::sidebar::place_title;
 use omagtd_core::domain::task::{Kind, Start};
 use omagtd_core::domain::title::Schedule;
@@ -36,6 +37,39 @@ use crate::rows::{self, Insert, ListScreen, PlaceRow};
 
 /// Undo keeps this many steps, as on the computer.
 const UNDO_LEVELS: usize = 50;
+/// When a completed to-do leaves its list for the Logbook on the phone: a moment after (`Soon`), or
+/// when the day ends (`Daily`, the computer's default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LogbookChoice {
+    Soon,
+    Daily,
+}
+
+/// How a typed day like 3/11 is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DayOrder {
+    YearMonthDay,
+    DayMonthYear,
+    MonthDayYear,
+}
+
+/// The phone's own settings (only the theme syncs; these stay on the phone).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PhoneSettings {
+    pub logbook: LogbookChoice,
+    pub date_order: DayOrder,
+    pub reminders: bool,
+    pub deadlines: bool,
+    /// When the day's deadline notice is given, as `HH:MM`.
+    pub deadline_time: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ExportFormat {
+    Markdown,
+    Json,
+}
+
 /// How long a completed to-do stays in its list on the phone before it leaves for the Logbook.
 pub const LINGER_SECONDS: i64 = 3;
 
@@ -212,6 +246,8 @@ pub struct TaskDetail {
     pub place_title: String,
     pub is_project: bool,
     pub done: bool,
+    /// How it repeats ("Every Mon"); none when it doesn't.
+    pub repeat: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -267,6 +303,44 @@ struct Inner {
 }
 
 impl Inner {
+    fn setting(&self, key: &str) -> Option<String> {
+        self.store.get_setting(&format!("phone_{key}")).ok().flatten().filter(|v| !v.is_empty())
+    }
+
+    fn settings(&self) -> PhoneSettings {
+        let flag = |key: &str| self.setting(key).is_none_or(|v| v != "off");
+        PhoneSettings {
+            logbook: if self.setting("logbook").as_deref() == Some("daily") { LogbookChoice::Daily } else { LogbookChoice::Soon },
+            date_order: match self.setting("date_order").as_deref() {
+                Some("dmy") => DayOrder::DayMonthYear,
+                Some("mdy") => DayOrder::MonthDayYear,
+                _ => DayOrder::YearMonthDay,
+            },
+            reminders: flag("reminders"),
+            deadlines: flag("deadlines"),
+            deadline_time: self.setting("deadline_time").unwrap_or_else(|| "09:00".to_string()),
+        }
+    }
+
+    fn date_order(&self) -> DateOrder {
+        match self.settings().date_order {
+            DayOrder::YearMonthDay => DateOrder::YearMonthDay,
+            DayOrder::DayMonthYear => DateOrder::DayMonthYear,
+            DayOrder::MonthDayYear => DateOrder::MonthDayYear,
+        }
+    }
+
+    /// What the phone is to say, as the settings allow.
+    fn notices(&self) -> NoticeSettings {
+        let s = self.settings();
+        let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0).expect("09:00");
+        NoticeSettings {
+            reminders: s.reminders,
+            deadlines: s.deadlines,
+            deadline_time: chrono::NaiveTime::parse_from_str(&s.deadline_time, "%H:%M").unwrap_or(nine),
+        }
+    }
+
     /// Puts a to-do where it was dropped in `place`: after a to-do (joining its heading in a
     /// project, its day in Upcoming), first under a heading or on a day, or at the top or end.
     fn place_at(&self, place: Place, id: i64, position: &Insert, at: Moment) -> Outcome<()> {
@@ -318,8 +392,11 @@ impl Inner {
         self.store.run_repeats(today, now)?;
         self.store.promote_due(today, now)?;
         let world = load_world(&self.store)?;
-        // On the phone a completed to-do stays a moment, then leaves for the Logbook.
-        let ctx = ctx_at(&self.store, today, now - LINGER_SECONDS, at.midnight(), LogbookMode::Immediately)?;
+        let ctx = match self.settings().logbook {
+            // A completed to-do stays a moment, then leaves for the Logbook.
+            LogbookChoice::Soon => ctx_at(&self.store, today, now - LINGER_SECONDS, at.midnight(), LogbookMode::Immediately)?,
+            LogbookChoice::Daily => ctx_at(&self.store, today, now, at.midnight(), LogbookMode::Daily)?,
+        };
         Ok((world, Ctx { now, ..ctx }))
     }
 
@@ -438,7 +515,7 @@ impl Omagtd {
         let world = load_world(&inner.store)?;
         let places = Places::from_world(&world);
         let place = rows::parse_place(&place).unwrap_or(Place::List(omagtd_core::domain::task::ListId::Inbox));
-        let parsed = title::parse(&line, &places, at.today(), DateOrder::default());
+        let parsed = title::parse(&line, &places, at.today(), inner.date_order());
         let utf16 = |byte: usize| line[..byte.min(line.len())].encode_utf16().count() as u32;
         let spans = parsed
             .spans
@@ -465,7 +542,7 @@ impl Omagtd {
         let mut inner = self.lock();
         let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
         let snapshot = inner.store.snapshot()?;
-        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), DateOrder::default())?;
+        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
         Ok(match added {
             Added::Task { id, destination } => {
                 inner.keep(snapshot);
@@ -709,6 +786,10 @@ impl Omagtd {
             place_title: place_title(&world, home),
             is_project: task.kind == Kind::Project,
             done: task.status != Status::Open,
+            repeat: {
+                let template = if task.is_template() { Some(task) } else { task.repeat_template.and_then(|t| world.task(t)) };
+                template.and_then(|t| t.repeat_rule.as_deref()).and_then(|r| repeat::parse_rule(r).ok().flatten()).map(|r| repeat::describe(&r))
+            },
         })
     }
 
@@ -722,14 +803,16 @@ impl Omagtd {
 
     /// What a typed When means ("fri 9am" → "Friday at 09:00"); none when it can't be read.
     pub fn when_preview(&self, text: String, at: Moment) -> Option<String> {
-        let schedule = title::schedule(&text, at.today(), DateOrder::default()).ok()?;
+        let order = self.lock().date_order();
+        let schedule = title::schedule(&text, at.today(), order).ok()?;
         let words = describe(&schedule, at.today());
         (!words.is_empty()).then_some(words)
     }
 
     /// Schedules with anything the computer's When takes ("fri 9am", "every monday", "by fri").
     pub fn set_when(&self, ids: Vec<i64>, text: String, at: Moment) -> Outcome<()> {
-        let schedule = title::schedule(&text, at.today(), DateOrder::default()).map_err(failed)?;
+        let order = self.lock().date_order();
+        let schedule = title::schedule(&text, at.today(), order).map_err(failed)?;
         self.change(|store, world, ctx| ids.iter().try_for_each(|id| actions::apply_schedule(store, world, ctx, *id, &schedule, at.seconds())), at)
     }
 
@@ -746,7 +829,8 @@ impl Omagtd {
 
     /// Sets a deadline typed as on the computer ("fri", "oct 20"), or clears it (`None`).
     pub fn set_deadline(&self, ids: Vec<i64>, text: Option<String>, at: Moment) -> Outcome<()> {
-        let day = actions::deadline_day(text.as_deref().unwrap_or(""), at.today(), DateOrder::default()).map_err(failed)?;
+        let order = self.lock().date_order();
+        let day = actions::deadline_day(text.as_deref().unwrap_or(""), at.today(), order).map_err(failed)?;
         self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_deadline(*id, day, at.seconds())), at)
     }
 
@@ -807,7 +891,7 @@ impl Omagtd {
         let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;
         let mut inner = self.lock();
         let snapshot = inner.store.snapshot()?;
-        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), DateOrder::default())?;
+        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
         let Added::Task { id, destination } = added else {
             return Ok(match added {
                 Added::Ask(question) => AddResult::Ask { question },
@@ -889,14 +973,14 @@ impl Omagtd {
     /// When the phone should next wake to give a notice (Unix ms); none when nothing waits.
     pub fn next_alarm(&self, at: Moment) -> Outcome<Option<i64>> {
         let inner = self.lock();
-        let next = notify::next_due(&inner.store, &notices(), at.local())?;
+        let next = notify::next_due(&inner.store, &inner.notices(), at.local())?;
         Ok(next.and_then(|local| at.offset().from_local_datetime(&local).single()).map(|t| t.timestamp_millis()))
     }
 
     /// The notices due now, each given once (marked as given).
     pub fn ring(&self, at: Moment) -> Outcome<Vec<NoticeView>> {
         let inner = self.lock();
-        let due = notify::due(&inner.store, &notices(), at.local())?;
+        let due = notify::due(&inner.store, &inner.notices(), at.local())?;
         let mut views = Vec::new();
         for notice in due {
             notify::mark_sent(&inner.store, notice.sent, at.today())?;
@@ -910,18 +994,199 @@ impl Omagtd {
     }
 }
 
-/// The phone's notices: reminders, and the day's deadline notice at 09:00 (as the computer's
-/// defaults) until settings reach the phone.
-fn notices() -> NoticeSettings {
-    NoticeSettings { reminders: true, deadlines: true, deadline_time: chrono::NaiveTime::from_hms_opt(9, 0, 0).expect("09:00") }
-}
-
 fn failed(reason: impl Into<String>) -> OmagtdError {
     OmagtdError::Failed { reason: reason.into() }
 }
 
 fn number(text: &str) -> Outcome<i64> {
     text.parse().map_err(|_| failed("no such place"))
+}
+
+/// Structure, checklists, repeats, settings, the Trash and export: step 3's calls.
+#[uniffi::export]
+impl Omagtd {
+    /// The phone's own settings.
+    pub fn settings(&self) -> PhoneSettings {
+        self.lock().settings()
+    }
+
+    pub fn set_settings(&self, settings: PhoneSettings) -> Outcome<()> {
+        chrono::NaiveTime::parse_from_str(&settings.deadline_time, "%H:%M").map_err(|_| failed("a time is HH:MM"))?;
+        let inner = self.lock();
+        let order = match settings.date_order {
+            DayOrder::YearMonthDay => "ymd",
+            DayOrder::DayMonthYear => "dmy",
+            DayOrder::MonthDayYear => "mdy",
+        };
+        let on = |b: bool| if b { "on" } else { "off" };
+        for (key, value) in [
+            ("logbook", if settings.logbook == LogbookChoice::Daily { "daily" } else { "soon" }),
+            ("date_order", order),
+            ("reminders", on(settings.reminders)),
+            ("deadlines", on(settings.deadlines)),
+            ("deadline_time", settings.deadline_time.as_str()),
+        ] {
+            inner.store.set_setting(&format!("phone_{key}"), value)?;
+        }
+        Ok(())
+    }
+
+    /// A new area, at the end; returns its id.
+    pub fn add_area(&self, title: String, at: Moment) -> Outcome<i64> {
+        let _ = at;
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let id = inner.store.insert_area(title.trim())?;
+        inner.keep(snapshot);
+        Ok(id)
+    }
+
+    /// A new project at the end of its area (or of the projects without one); returns its id.
+    pub fn add_project(&self, title: String, area: Option<i64>, at: Moment) -> Outcome<i64> {
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let last = inner.store.all_tasks()?.iter().filter(|t| t.kind == Kind::Project && t.area == area).map(|t| t.index).max();
+        let id = inner.store.insert(NewTask {
+            kind: Kind::Project,
+            title: title.trim().to_string(),
+            area,
+            start: Start::Anytime,
+            index: last.map_or(0, |i| i + INDEX_STEP),
+            now: at.seconds(),
+            ..NewTask::default()
+        })?;
+        inner.keep(snapshot);
+        Ok(id)
+    }
+
+    /// Renames a project, an area or a heading (`project:<id>`, `area:<id>`, `heading:<id>`).
+    pub fn rename(&self, place: String, title: String, at: Moment) -> Outcome<()> {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Err(failed("a name can't be empty"));
+        }
+        let (kind, id) = place.split_once(':').ok_or_else(|| failed("no such place"))?;
+        let id = number(id)?;
+        match kind {
+            "project" | "heading" => self.change(|store, _, _| store.update_title(id, &title, at.seconds()), at),
+            "area" => self.change(|store, _, _| store.rename_area(id, &title), at),
+            _ => Err(failed("no such place")),
+        }
+    }
+
+    /// Removes an area (its projects and to-dos go to the Trash, as on the computer) or a heading
+    /// (its to-dos stay in the project); a project goes to the Trash.
+    pub fn delete_place(&self, place: String, at: Moment) -> Outcome<()> {
+        let (kind, id) = place.split_once(':').ok_or_else(|| failed("no such place"))?;
+        let id = number(id)?;
+        let now = at.seconds();
+        match kind {
+            "area" => self.change(|store, _, _| store.delete_area(id, now), at),
+            "heading" => self.change(|store, _, _| store.delete_heading(id, now), at),
+            "project" => self.change(|store, _, _| store.set_trashed(id, true, now), at),
+            _ => Err(failed("no such place")),
+        }
+    }
+
+    /// Completes (or cancels) a project; with open to-dos it asks first (`confirmed` answers).
+    pub fn close_project(&self, id: i64, cancel: bool, confirmed: bool, at: Moment) -> Outcome<DoneResult> {
+        let mut inner = self.lock();
+        let (world, ctx) = inner.now(at)?;
+        let task = world.task(id).cloned().ok_or_else(|| failed("that project is gone"))?;
+        let status = if cancel { Status::Canceled } else { Status::Completed };
+        let snapshot = inner.store.snapshot()?;
+        match actions::set_status(&inner.store, &world, &task, status, ctx.today, at.seconds(), confirmed)? {
+            Some(question) => Ok(DoneResult::Ask { question }),
+            None => {
+                inner.keep(snapshot);
+                Ok(DoneResult::Done)
+            }
+        }
+    }
+
+    /// A new checklist item, at the end or just after `after`; returns its id.
+    pub fn add_check(&self, task: i64, title: String, after: Option<i64>, at: Moment) -> Outcome<i64> {
+        let _ = at;
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let id = inner.store.add_checklist_item(task, title.trim())?;
+        if let Some(after) = after {
+            let mut ids: Vec<i64> = load_world(&inner.store)?.checklist(task).iter().map(|c| c.id).filter(|c| *c != id).collect();
+            let at_index = ids.iter().position(|c| *c == after).map_or(ids.len(), |p| p + 1);
+            ids.insert(at_index, id);
+            inner.store.reorder_checklist(&ids)?;
+        }
+        inner.keep(snapshot);
+        Ok(id)
+    }
+
+    pub fn set_check(&self, id: i64, done: bool, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| store.set_checklist_done(id, done), at)
+    }
+
+    pub fn rename_check(&self, id: i64, title: String, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| store.rename_checklist_item(id, title.trim()), at)
+    }
+
+    pub fn remove_check(&self, id: i64, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| store.delete_checklist_item(id), at)
+    }
+
+    /// Puts a to-do's checklist in this order.
+    pub fn reorder_checks(&self, task: i64, ids: Vec<i64>, at: Moment) -> Outcome<()> {
+        let _ = task;
+        self.change(|store, _, _| store.reorder_checklist(&ids), at)
+    }
+
+    /// Repeats a to-do as the computer's repeat takes it ("every monday", "every 2 weeks", "3 days
+    /// after"); empty stops it repeating.
+    pub fn set_repeat(&self, id: i64, rule: String, at: Moment) -> Outcome<()> {
+        let rule = repeat::parse_rule(rule.trim()).map_err(failed)?;
+        self.change(|store, _, ctx| store.set_repeat(id, rule.as_ref(), ctx.today, at.seconds()), at)
+    }
+
+    /// Takes to-dos out of the Trash, back where they were.
+    pub fn put_back(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_trashed(*id, false, at.seconds())), at)
+    }
+
+    /// How many to-dos are in the Trash.
+    pub fn trash_count(&self, at: Moment) -> Outcome<u32> {
+        let inner = self.lock();
+        let (world, _) = inner.now(at)?;
+        Ok(world.tasks.iter().filter(|t| t.trashed && !t.is_template()).count() as u32)
+    }
+
+    /// Deletes what is in the Trash for good (undo still brings it back while omagtd is open);
+    /// returns how many.
+    pub fn empty_trash(&self, at: Moment) -> Outcome<u32> {
+        let _ = at;
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let deleted = inner.store.empty_trash()?;
+        inner.keep(snapshot);
+        Ok(deleted as u32)
+    }
+
+    /// Everything, as the computer's `omagtd export` writes it.
+    pub fn export(&self, format: ExportFormat, at: Moment) -> Outcome<String> {
+        let inner = self.lock();
+        Ok(match format {
+            ExportFormat::Markdown => omagtd_core::export::export_markdown(&inner.store, at.today())?,
+            ExportFormat::Json => omagtd_core::export::export_json(&inner.store)?,
+        })
+    }
+
+    /// A whole copy of the database (as the computer's daily backups), to share; returns its path.
+    pub fn backup(&self, at: Moment) -> Outcome<String> {
+        let inner = self.lock();
+        let dir = inner.data_dir.join("share");
+        std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
+        let target = dir.join(format!("omagtd-{}.db", day::to_text(at.today())));
+        let _ = std::fs::remove_file(&target);
+        inner.store.vacuum_into(&target)?;
+        Ok(target.to_string_lossy().into_owned())
+    }
 }
 
 impl Omagtd {

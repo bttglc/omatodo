@@ -488,3 +488,157 @@ fn completed_lingers_a_moment_then_leaves_for_the_logbook() {
     assert!(!shown(10_000, "today"), "gone ten seconds later");
     assert!(shown(10_000, "logbook"));
 }
+
+fn ok_id(r: AddResult) -> i64 {
+    match r {
+        AddResult::Added { id, .. } => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn projects_areas_headings_made_and_renamed() {
+    let p = fresh();
+    let house = p.app.add_area("Home".into(), at(0)).unwrap();
+    let kitchen = p.app.add_project("Kitchen".into(), Some(house), at(0)).unwrap();
+    let places = p.app.places(at(0)).unwrap();
+    let k = places.iter().position(|r| r.id == format!("project:{kitchen}")).expect("listed");
+    assert_eq!((places[k - 1].id.clone(), places[k].depth), (format!("area:{house}"), 1), "under its area");
+    let heading = p.app.add_heading(format!("project:{kitchen}"), "Buy".into(), at(0)).unwrap();
+
+    p.app.rename(format!("project:{kitchen}"), "Kitchen redo".into(), at(0)).unwrap();
+    p.app.rename(format!("area:{house}"), "House".into(), at(0)).unwrap();
+    p.app.rename(format!("heading:{heading}"), "Order".into(), at(0)).unwrap();
+    let names: Vec<String> = p.app.places(at(0)).unwrap().into_iter().map(|r| r.title).collect();
+    assert!(names.contains(&"Kitchen redo".to_string()) && names.contains(&"House".to_string()), "{names:?}");
+    assert!(p.app.view(format!("project:{kitchen}"), at(0)).unwrap().rows.iter().any(|r| r.title == "Order"));
+
+    p.app.delete_place(format!("heading:{heading}"), at(0)).unwrap();
+    assert!(!p.app.view(format!("project:{kitchen}"), at(0)).unwrap().rows.iter().any(|r| r.title == "Order"));
+    p.app.delete_place(format!("area:{house}"), at(0)).unwrap();
+    let places = p.app.places(at(0)).unwrap();
+    assert!(!places.iter().any(|r| r.id == format!("area:{house}")));
+    assert!(!places.iter().any(|r| r.id == format!("project:{kitchen}")), "its project went to the Trash, as on the computer");
+    assert_eq!(p.app.trash_count(at(0)).unwrap(), 1);
+    p.app.undo(at(0)).unwrap();
+    assert!(p.app.places(at(0)).unwrap().iter().any(|r| r.id == format!("area:{house}")), "undone");
+}
+
+#[test]
+fn closing_a_project_asks_and_undoes() {
+    let p = fresh();
+    let kitchen = p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
+    let tiles = ok_id(p.app.insert("Tiles".into(), format!("project:{kitchen}"), Insert::End, None, at(0)).unwrap());
+    match p.app.close_project(kitchen, false, false, at(0)).unwrap() {
+        DoneResult::Ask { question } => assert!(question.contains("Kitchen"), "{question}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!p.app.detail(tiles, at(0)).unwrap().done, "asked first");
+    assert_eq!(p.app.close_project(kitchen, false, true, at(0)).unwrap(), DoneResult::Done);
+    assert!(p.app.detail(kitchen, at(0)).unwrap().done && p.app.detail(tiles, at(0)).unwrap().done);
+    p.app.undo(at(0)).unwrap();
+    assert!(!p.app.detail(kitchen, at(0)).unwrap().done && !p.app.detail(tiles, at(0)).unwrap().done, "one undo");
+    assert_eq!(p.app.close_project(kitchen, true, true, at(0)).unwrap(), DoneResult::Done);
+    assert!(p.app.detail(kitchen, at(0)).unwrap().done, "canceled counts as closed");
+}
+
+#[test]
+fn checklist_add_tick_rename_remove_reorder() {
+    let p = fresh();
+    let id = added(&p.app, "Pack", "today");
+    let passport = p.app.add_check(id, "Passport".into(), None, at(0)).unwrap();
+    let charger = p.app.add_check(id, "Charger".into(), None, at(0)).unwrap();
+    let socks = p.app.add_check(id, "Socks".into(), Some(passport), at(0)).unwrap();
+    let list = |p: &Phone| p.app.detail(id, at(0)).unwrap().checklist.into_iter().map(|c| (c.title, c.done)).collect::<Vec<_>>();
+    assert_eq!(list(&p), [("Passport".into(), false), ("Socks".into(), false), ("Charger".into(), false)]);
+    p.app.set_check(passport, true, at(0)).unwrap();
+    p.app.rename_check(charger, "Cable".into(), at(0)).unwrap();
+    p.app.remove_check(socks, at(0)).unwrap();
+    p.app.reorder_checks(id, vec![charger, passport], at(0)).unwrap();
+    assert_eq!(list(&p), [("Cable".into(), false), ("Passport".into(), true)]);
+    p.app.undo(at(0)).unwrap();
+    assert_eq!(list(&p), [("Passport".into(), true), ("Cable".into(), false)], "one step back");
+}
+
+#[test]
+fn checklist_changes_sync() {
+    let folder = Arc::new(Folder(MemStorage::default()));
+    let (a, b) = (phone(&folder), phone(&folder));
+    a.app.sync_start("pass".into(), "Pixel".into(), at(0)).unwrap();
+    let id = added(&a.app, "Pack", "today");
+    let passport = a.app.add_check(id, "Passport".into(), None, at(1)).unwrap();
+    let socks = a.app.add_check(id, "Socks".into(), None, at(1)).unwrap();
+    a.app.sync_round(at(2)).unwrap();
+    b.app.sync_join("pass".into(), "Tablet".into(), at(3)).unwrap();
+    let on_b = b.app.view("today".into(), at(4)).unwrap().rows.into_iter().find(|r| r.title == "Pack").unwrap().id;
+    let items = b.app.detail(on_b, at(4)).unwrap().checklist;
+    let (bp, bs) = (items[0].id, items[1].id);
+    b.app.set_check(bp, true, at(5)).unwrap();
+    b.app.remove_check(bs, at(5)).unwrap();
+    b.app.sync_round(at(6)).unwrap();
+    a.app.sync_round(at(7)).unwrap();
+    let back: Vec<(String, bool)> = a.app.detail(id, at(8)).unwrap().checklist.into_iter().map(|c| (c.title, c.done)).collect();
+    assert_eq!(back, [("Passport".to_string(), true)]);
+    let _ = (passport, socks);
+}
+
+#[test]
+fn repeat_shown_and_stopped() {
+    let p = fresh();
+    let id = added(&p.app, "Water plants", "today");
+    assert_eq!(p.app.detail(id, at(0)).unwrap().repeat, None);
+    p.app.set_repeat(id, "every monday".into(), at(0)).unwrap();
+    let repeat = p.app.detail(id, at(0)).unwrap().repeat.expect("repeats");
+    assert!(repeat.starts_with("Every"), "{repeat}");
+    assert!(p.app.set_repeat(id, "every blue moon".into(), at(0)).is_err());
+    p.app.set_repeat(id, String::new(), at(0)).unwrap();
+    assert_eq!(p.app.detail(id, at(0)).unwrap().repeat, None, "stopped");
+}
+
+#[test]
+fn settings_change_the_rules() {
+    let p = fresh();
+    let defaults = p.app.settings();
+    assert_eq!((defaults.logbook, defaults.reminders, defaults.deadlines, defaults.deadline_time.as_str()), (LogbookChoice::Soon, true, true, "09:00"));
+    let id = added(&p.app, "Call", "today");
+    p.app.set_settings(PhoneSettings { logbook: LogbookChoice::Daily, ..defaults.clone() }).unwrap();
+    p.app.set_done(id, true, false, at(0)).unwrap();
+    assert!(p.app.view("today".into(), at(5)).unwrap().rows.iter().any(|r| r.id == id), "daily: stays until tomorrow");
+
+    added(&p.app, "Dentist today 11:30", "inbox");
+    assert!(p.app.next_alarm(at(0)).unwrap().is_some());
+    p.app.set_settings(PhoneSettings { reminders: false, deadlines: false, ..p.app.settings() }).unwrap();
+    assert_eq!(p.app.next_alarm(at(0)).unwrap(), None, "no notices: no alarm");
+
+    p.app.set_settings(PhoneSettings { date_order: DayOrder::DayMonthYear, ..p.app.settings() }).unwrap();
+    let due = added(&p.app, "Taxes", "inbox");
+    assert!(p.app.set_deadline(vec![due], Some("3/11/2026".into()), at(0)).is_ok());
+    let words = p.app.detail(due, at(0)).unwrap().deadline.unwrap();
+    assert!(words.contains("Nov"), "3/11 is 3 November when days come first: {words}");
+}
+
+#[test]
+fn put_back_and_empty_trash() {
+    let p = fresh();
+    let a = added(&p.app, "A", "today");
+    let b = added(&p.app, "B", "today");
+    p.app.trash(vec![a, b], at(0)).unwrap();
+    assert_eq!(p.app.trash_count(at(0)).unwrap(), 2);
+    p.app.put_back(vec![a], at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["A"]);
+    assert_eq!(p.app.empty_trash(at(0)).unwrap(), 1);
+    assert_eq!(p.app.trash_count(at(0)).unwrap(), 0);
+}
+
+#[test]
+fn export_matches_the_computer() {
+    let p = fresh();
+    added(&p.app, "Call mom", "today");
+    let markdown = p.app.export(ExportFormat::Markdown, at(0)).unwrap();
+    assert!(markdown.contains("- [ ] Call mom"), "{markdown}");
+    let json = p.app.export(ExportFormat::Json, at(0)).unwrap();
+    assert!(json.trim_start().starts_with('{') && json.contains("Call mom"));
+    let backup = p.app.backup(at(0)).unwrap();
+    let head = std::fs::read(&backup).unwrap();
+    assert!(head.starts_with(b"SQLite format 3"), "a whole database at {backup}");
+}
