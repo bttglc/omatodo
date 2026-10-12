@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -147,5 +148,38 @@ class SyncTest {
         rule.onNodeWithText("Sync").performClick()
         rule.onNodeWithText("Answer the question").performClick()
         rule.onNodeWithText("would remove", substring = true).assertIsDisplayed()
+    }
+
+    /** The laptop changes the key: the phone asks for the new passphrase, and is back in with it. */
+    @Test
+    fun aNewKeyElsewhereAsksForTheNewPassphrase() {
+        val tree = Folders.grant("Sync")
+        val other = Folders.context.cacheDir.resolve("other-${System.nanoTime()}").apply { mkdirs() }
+        val computer = Omagtd.open(other.resolve("omagtd.db").path, other.path, "computer", DocumentFolder(Folders.context, tree), MemoryKeySafe())
+        computer.syncStart("correct horse battery", "Laptop", moment())
+        computer.syncRound(moment())
+        val w = fresh()
+        w.useFolder(DocumentFolder(Folders.context, tree), tree)
+        w.core.syncJoin("correct horse battery", "Phone", moment())
+        w.markSetUp()
+        val title = "Phone ${System.nanoTime()}"
+        w.core.add(title, "inbox", true, moment())
+        computer.syncNewKey("a brand new passphrase", moment())
+        show(w)
+        w.sync()
+        rule.waitForIdle()
+        rule.onNodeWithText("changed this folder's key", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Type the new passphrase").performClick()
+        rule.onNodeWithTag("rejoin-passphrase").performTextInput("correct horse battery")
+        rule.onNodeWithText("Sync again").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("doesn't unlock", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("rejoin-passphrase").performTextClearance()
+        rule.onNodeWithTag("rejoin-passphrase").performTextInput("a brand new passphrase")
+        rule.onNodeWithText("Sync again").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("changed this folder's key", substring = true).assertDoesNotExist()
+        computer.syncRound(moment())
+        assertTrue(computer.view("inbox", moment()).rows.any { it.title == title })
     }
 }

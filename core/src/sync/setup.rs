@@ -221,6 +221,41 @@ impl<'a> Here<'a> {
         Ok(())
     }
 
+    /// Changes the folder's key (with a new passphrase), shutting out every device that had the old
+    /// one, a lost one included. The others are asked for the new passphrase and merge back in
+    /// (`rejoin`). Every device's files were under the old key, so the folder starts over: this
+    /// device's whole list goes out under the new one.
+    pub fn new_key(&self, engine: Engine, passphrase: &str, now_ms: i64) -> Result<Engine> {
+        if let Some(problem) = passphrase_problem(passphrase) {
+            bail!(problem);
+        }
+        let (layout, name) = (engine.layout, engine.name);
+        for device in layout.device_ids()? {
+            layout.remove_dir(&layout.device_dir(&device))?;
+        }
+        let key = FolderKey::generate();
+        layout.write(&layout.key(), &key.lock(passphrase)?)?;
+        let history = ids::new_uid();
+        super::engine::seal_history(&layout, &key, &history)?;
+        let mut engine = self.become_device(layout, key, &history, &name)?;
+        self.send_everything(&engine, now_ms, &HashSet::new())?;
+        engine.sync_once(self.store, now_ms)?;
+        Ok(engine)
+    }
+
+    /// Back in after another device changed the folder's key: the new passphrase opens it, and
+    /// this device's list merges in (newest change wins, nothing lost).
+    pub fn rejoin(&self, engine: Engine, passphrase: &str, now_ms: i64) -> Result<Engine> {
+        let locked = engine.layout.read(&engine.layout.key()).context("There is no omagtd sync in that folder")?;
+        let key = FolderKey::unlock(&locked, passphrase)?;
+        let history = shared_history(&engine.layout, &key)?;
+        let mut engine = self.become_device(engine.layout, key, &history, &engine.name)?;
+        self.send_everything(&engine, now_ms, &HashSet::new())?;
+        engine.start_from_checkpoint(self.store)?;
+        engine.sync_once(self.store, now_ms)?;
+        Ok(engine)
+    }
+
     pub fn change_passphrase(&self, engine: &Engine, passphrase: &str) -> Result<()> {
         if let Some(problem) = passphrase_problem(passphrase) {
             bail!(problem);
@@ -520,6 +555,33 @@ mod tests {
         ea.sync_once(&a.store, T + 5000).unwrap();
         assert_eq!(a.titles(), ["Call mom", "Offline edit"], "merged back in, nothing lost");
         assert_eq!(b.titles(), ["Call mom", "Offline edit"]);
+    }
+
+    #[test]
+    fn a_new_key_shuts_out_a_lost_device_and_the_others_come_back_with_the_new_passphrase() {
+        let folder = synced();
+        let (a, b, lost) = (Device::new(), Device::new(), Device::new());
+        a.add("Call mom", 100);
+        let ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "correct horse battery", "phone", T + 1000).unwrap() else { panic!() };
+        let Joined::Ready(mut el) = lost.here().join(folder.path(), "correct horse battery", "old phone", T + 1000).unwrap() else { panic!() };
+        b.add("Offline edit", 400);
+        // The laptop changes the key: the lost phone, which still has the old one, is shut out.
+        let mut ea = a.here().new_key(ea, "a brand new passphrase", T + 2000).unwrap();
+        a.add("Secret plan", 500);
+        ea.sync_once(&a.store, T + 2500).unwrap();
+        let report = el.sync_once(&lost.store, T + 3000).unwrap();
+        assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::NewKey)));
+        assert!(!lost.titles().contains(&"Secret plan".to_string()), "nothing new reaches the lost device");
+        assert!(lost.here().rejoin(el, "correct horse battery", T + 3500).is_err(), "the old passphrase opens nothing");
+        // The phone is asked for the new passphrase, and comes back with its offline edit.
+        let report = eb.sync_once(&b.store, T + 4000).unwrap();
+        assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::NewKey)));
+        let mut eb = b.here().rejoin(eb, "a brand new passphrase", T + 4500).unwrap();
+        eb.sync_once(&b.store, T + 5000).unwrap();
+        ea.sync_once(&a.store, T + 5500).unwrap();
+        assert_eq!(a.titles(), ["Call mom", "Offline edit", "Secret plan"]);
+        assert_eq!(b.titles(), ["Call mom", "Offline edit", "Secret plan"]);
     }
 
     #[test]

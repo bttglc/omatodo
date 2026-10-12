@@ -27,6 +27,8 @@ pub enum SyncQuestion {
     Copied,
     RemoveDevice { id: String, name: String },
     Leave,
+    /// Change the folder's key (asked before the new passphrase).
+    NewKey,
 }
 
 /// A row of the Sync pop-up.
@@ -36,6 +38,7 @@ pub enum SyncRow {
     ThisDevice,
     Device { id: String, name: String, detail: String },
     ChangePassphrase,
+    NewKey,
     Stop,
 }
 
@@ -141,6 +144,7 @@ impl App {
             rows.push(SyncRow::Device { id: device.id, name: device.name, detail: format!("{when}{waiting}") });
         }
         rows.push(SyncRow::ChangePassphrase);
+        rows.push(SyncRow::NewKey);
         rows.push(SyncRow::Stop);
         rows
     }
@@ -246,6 +250,7 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncFolder, LineEditor::new(&first));
                 }
                 SyncRow::ChangePassphrase => self.mode = Mode::Prompt(PromptKind::SyncNewPassphrase, LineEditor::new("")),
+                SyncRow::NewKey => self.mode = Mode::SyncQuestion(SyncQuestion::NewKey),
                 SyncRow::Stop => self.mode = Mode::SyncQuestion(SyncQuestion::Leave),
                 SyncRow::Device { id, name, .. } => {
                     self.mode = Mode::SyncQuestion(SyncQuestion::RemoveDevice { id: id.clone(), name: name.clone() })
@@ -281,6 +286,12 @@ impl App {
                 };
                 self.turned_on(engine);
             }
+            (SyncQuestion::Return { reason: ReturnReason::NewKey, .. }, 'p' | '\n') => {
+                self.mode = Mode::Prompt(PromptKind::SyncRejoin, LineEditor::new(""));
+            }
+            (SyncQuestion::Return { reason: ReturnReason::NewKey, .. }, 'u' | 'm') => self.mode = Mode::SyncQuestion(question),
+            (SyncQuestion::NewKey, 'y') => self.mode = Mode::Prompt(PromptKind::SyncNewKey, LineEditor::new("")),
+            (SyncQuestion::NewKey, _) => self.mode = Mode::Sync(0),
             (SyncQuestion::Return { .. }, 'u' | 'm') => {
                 let choice = if pressed == 'u' { ReturnChoice::CatchUp } else { ReturnChoice::Merge };
                 let Some(engine) = self.sync.take() else { return Ok(()) };
@@ -418,6 +429,48 @@ impl App {
                 }
                 self.sync_flow = Some(SyncFlow { passphrase: text.to_string(), ..SyncFlow::default() });
                 self.mode = Mode::Prompt(PromptKind::SyncNewPassphraseAgain, LineEditor::new(""));
+            }
+            PromptKind::SyncRejoin => {
+                let Some(engine) = self.sync.take() else { return Ok(()) };
+                let Some(here) = self.here() else { return Ok(()) };
+                // The engine goes back if the passphrase is wrong (rejoin takes it).
+                let layout_engine = here.open()?;
+                match here.rejoin(engine, text, now_ms) {
+                    Ok(engine) => {
+                        self.asked = None;
+                        self.turned_on(engine);
+                    }
+                    Err(e) if e.downcast_ref::<CryptoError>() == Some(&CryptoError::WrongPassphrase) => {
+                        self.sync = layout_engine;
+                        self.status = Some("That passphrase doesn't unlock this folder".to_string());
+                        self.mode = Mode::Prompt(PromptKind::SyncRejoin, LineEditor::new(""));
+                    }
+                    Err(e) => {
+                        self.sync = layout_engine;
+                        return Err(e);
+                    }
+                }
+            }
+            PromptKind::SyncNewKey => {
+                if let Some(problem) = crate::sync::setup::passphrase_problem(text) {
+                    self.status = Some(problem);
+                    self.mode = Mode::Prompt(PromptKind::SyncNewKey, LineEditor::new(""));
+                    return Ok(());
+                }
+                self.sync_flow = Some(SyncFlow { passphrase: text.to_string(), ..SyncFlow::default() });
+                self.mode = Mode::Prompt(PromptKind::SyncNewKeyAgain, LineEditor::new(""));
+            }
+            PromptKind::SyncNewKeyAgain => {
+                self.sync_flow = None;
+                if text != flow.passphrase {
+                    self.status = Some("The two passphrases differ: type it again".to_string());
+                    self.mode = Mode::Prompt(PromptKind::SyncNewKey, LineEditor::new(""));
+                    return Ok(());
+                }
+                let (Some(engine), Some(here)) = (self.sync.take(), self.here()) else { return Ok(()) };
+                let engine = here.new_key(engine, text, now_ms)?;
+                self.turned_on(engine);
+                self.status = Some("New key: every other device asks for the new passphrase once".to_string());
             }
             PromptKind::SyncNewPassphraseAgain => {
                 self.sync_flow = None;

@@ -162,14 +162,35 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
 
 /** A question sync asks, with its choices as buttons. */
 @Composable
-fun QuestionDialog(question: Question, onAnswer: (String) -> Unit) {
+fun QuestionDialog(question: Question, onAnswer: (String) -> Unit, onRejoin: (String, (String) -> Unit) -> Unit = { _, _ -> }) {
+    // The `p` choice (another device changed the key): the new passphrase is typed right here.
+    var typing by remember(question) { mutableStateOf<String?>(null) }
+    var said by remember(question) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { onAnswer("later") },
-        text = { Text(question.text) },
+        text = {
+            Column {
+                Text(question.text)
+                typing?.let { typed ->
+                    Spacer(Modifier.height(12.dp))
+                    Secret("The new passphrase", "rejoin-passphrase", typed) { typing = it }
+                    said?.let { Text(it, color = LocalColors.current.yellow, fontSize = 13.sp) }
+                }
+            }
+        },
         confirmButton = {
             Column {
-                for (choice in question.choices) {
-                    TextButton(onClick = { onAnswer(choice.key) }, modifier = Modifier.fillMaxWidth()) { Text(choice.label) }
+                val typed = typing
+                if (typed != null) {
+                    TextButton(onClick = { onRejoin(typed) { said = it } }, modifier = Modifier.fillMaxWidth()) { Text("Sync again") }
+                    TextButton(onClick = { onAnswer("later") }, modifier = Modifier.fillMaxWidth()) { Text("Later (sync stays paused)") }
+                } else {
+                    for (choice in question.choices) {
+                        TextButton(
+                            onClick = { if (choice.key == "p") typing = "" else onAnswer(choice.key) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(choice.label) }
+                    }
                 }
             }
         },
@@ -187,6 +208,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     var removing by remember { mutableStateOf<DeviceRow?>(null) }
     var leaving by remember { mutableStateOf(false) }
     var newPassphrase by remember { mutableStateOf<String?>(null) }
+    var newKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(setup) { worker.run({ core -> core.syncDevices(worker.clock.now()) }) { devices = it } }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -207,6 +229,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                 }
                 Spacer(Modifier.height(16.dp))
                 TextButton(onClick = { newPassphrase = "" }) { Text("Change passphrase…") }
+                TextButton(onClick = { newKey = "" }) { Text("New key (shut out a lost device)…") }
                 TextButton(onClick = { leaving = true }) { Text("Stop syncing here") }
             }
             SyncSetup.Off -> {
@@ -282,6 +305,39 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                 }) { Text("Change") }
             },
             dismissButton = { TextButton(onClick = { newPassphrase = null }) { Text("Cancel") } },
+        )
+    }
+    newKey?.let { typed ->
+        var again by remember { mutableStateOf("") }
+        var said by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { newKey = null },
+            text = {
+                Column {
+                    Text(
+                        "For a lost or stolen device: with a new key it can't read anything new. Every other device asks for the new passphrase once, then syncs as before.",
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Secret("New passphrase", "new-key", typed) { newKey = it }
+                    Secret("New passphrase again", "new-key-again", again) { again = it }
+                    said?.let { Text(it, color = LocalColors.current.yellow, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val chosen = newKey.orEmpty()
+                    val problem = uniffi.omagtd_ffi.passphraseProblem(chosen)
+                    when {
+                        problem != null -> said = problem
+                        chosen != again -> said = "The two passphrases differ: type it again"
+                        else -> {
+                            newKey = null
+                            worker.syncCall({ core -> core.syncNewKey(chosen, worker.clock.now()) })
+                        }
+                    }
+                }) { Text("Change the key") }
+            },
+            dismissButton = { TextButton(onClick = { newKey = null }) { Text("Cancel") } },
         )
     }
 }

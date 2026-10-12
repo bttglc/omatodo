@@ -282,6 +282,19 @@ class CoreWorker(
         }
     }
 
+    /** The new passphrase after another device changed the folder's key; `wrong` says why not. */
+    fun rejoin(passphrase: String, wrong: (String) -> Unit) {
+        run({ core -> runCatching { core.syncRejoin(passphrase, clock.now()) } }) { result ->
+            result.onSuccess {
+                question.value = null
+                waiting.value = null
+                sync.value = core.syncSetup()
+                sync()
+                refresh()
+            }.onFailure { wrong(it.message ?: "That passphrase doesn't unlock this folder") }
+        }
+    }
+
     fun useFolder(storage: uniffi.omagtd_ffi.FolderStorage, tree: android.net.Uri?) {
         folder.target = storage
         remember.folder(tree)

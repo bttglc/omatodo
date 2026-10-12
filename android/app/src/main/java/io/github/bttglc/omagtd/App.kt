@@ -90,7 +90,7 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
                     atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
                     else -> ListScreen(worker)
                 }
-                question?.let { q -> QuestionDialog(q) { key -> worker.answer(key) } }
+                question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
                 if (asking) {
                     AlertDialog(
                         onDismissRequest = { asking = false; notices.markAsked() },

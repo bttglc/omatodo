@@ -33,6 +33,11 @@ has no passphrase can't remove a device or start another list. A removal mark is
 history and the device its name says. A folder made before the history was sealed gets
 `history.age` from the first device whose history matches the plain note.
 
+A new key (for a lost device) starts the folder over: `key.age` holds a new key, `history.age`
+a new history sealed with it, and every device folder goes (nothing in them opens with the new
+key). A device whose key no longer opens `history.age`, nor any other device's file, asks for the
+new passphrase and merges its list back in.
+
 ## Encryption
 
 Every `.age` file is in the [age format](https://age-encryption.org/v1) (`age-encryption.org/v1`).

@@ -74,6 +74,10 @@ pub enum PromptKind {
     SyncName,
     SyncNewPassphrase,
     SyncNewPassphraseAgain,
+    /// The passphrase after another device changed the folder's key.
+    SyncRejoin,
+    SyncNewKey,
+    SyncNewKeyAgain,
 }
 
 impl PromptKind {
@@ -90,6 +94,9 @@ impl PromptKind {
             PromptKind::SyncName => "This device's name",
             PromptKind::SyncNewPassphrase => "New passphrase",
             PromptKind::SyncNewPassphraseAgain => "New passphrase again",
+            PromptKind::SyncRejoin => "The new passphrase",
+            PromptKind::SyncNewKey => "Passphrase for the new key",
+            PromptKind::SyncNewKeyAgain => "Passphrase for the new key, again",
         }
     }
 
@@ -97,7 +104,13 @@ impl PromptKind {
     pub fn is_secret(self) -> bool {
         matches!(
             self,
-            PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncNewPassphrase | PromptKind::SyncNewPassphraseAgain
+            PromptKind::SyncPassphrase
+                | PromptKind::SyncPassphraseAgain
+                | PromptKind::SyncNewPassphrase
+                | PromptKind::SyncNewPassphraseAgain
+                | PromptKind::SyncRejoin
+                | PromptKind::SyncNewKey
+                | PromptKind::SyncNewKeyAgain
         )
     }
 }
@@ -1720,6 +1733,9 @@ impl App {
                 | PromptKind::SyncName
                 | PromptKind::SyncNewPassphrase
                 | PromptKind::SyncNewPassphraseAgain
+                | PromptKind::SyncRejoin
+                | PromptKind::SyncNewKey
+                | PromptKind::SyncNewKeyAgain
         ) {
             // A passphrase is used as typed (spaces count); other answers are trimmed.
             return self.submit_sync_prompt(kind, if kind.is_secret() { text } else { text.trim() }, now);
@@ -1776,7 +1792,10 @@ impl App {
             | PromptKind::SyncPassphraseAgain
             | PromptKind::SyncName
             | PromptKind::SyncNewPassphrase
-            | PromptKind::SyncNewPassphraseAgain => unreachable!("sync prompts are submitted first"),
+            | PromptKind::SyncNewPassphraseAgain
+            | PromptKind::SyncRejoin
+            | PromptKind::SyncNewKey
+            | PromptKind::SyncNewKeyAgain => unreachable!("sync prompts are submitted first"),
         }
         Ok(())
     }

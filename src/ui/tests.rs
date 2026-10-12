@@ -975,3 +975,43 @@ fn the_keys_list_shows_whole_lines_in_a_usual_small_terminal() {
         assert!(screen.contains(line), "{line}: {screen}");
     }
 }
+
+#[test]
+fn a_new_key_is_asked_twice_and_shuts_out_the_old_one() {
+    use crate::sync::engine::{Pause, ReturnReason};
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, "\n");
+    assert!(render(&app, 121, 34).contains("New key"), "{}", render(&app, 121, 34));
+    typed(&mut app, "jjjj\n");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("lost"), "says what it is for, and asks first: {screen}");
+    typed(&mut app, "y");
+    typed(&mut app, "a brand new passphrase\na brand new passphrase\n");
+    assert!(app.status().is_some_and(|s| s.contains("new passphrase")), "{:?}", app.status());
+    // The phone still has the old key: it stops and asks.
+    let mut phone_engine = crate::sync::setup::Here::new(&phone, phone_data.path(), "phone").open().unwrap().unwrap();
+    let report = phone_engine.sync_once(&phone, now().timestamp_millis() + 5000).unwrap();
+    assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::NewKey)));
+}
+
+#[test]
+fn after_a_new_key_elsewhere_this_device_asks_for_the_new_passphrase() {
+    let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut app, phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
+    phone.insert(crate::store::NewTask { title: "From the phone".into(), now: 2, ..Default::default() }).unwrap();
+    let here = crate::sync::setup::Here::new(&phone, phone_data.path(), "phone");
+    let phone_engine = here.open().unwrap().unwrap();
+    here.new_key(phone_engine, "a brand new passphrase", now().timestamp_millis() + 1000).unwrap();
+    app.handle(AppEvent::SyncFolderChanged, now());
+    app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(2));
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("changed this folder's key"), "{screen}");
+    typed(&mut app, "p");
+    typed(&mut app, "correct horse battery\n");
+    assert!(app.status().is_some_and(|s| s.contains("doesn't unlock")), "{:?}", app.status());
+    typed(&mut app, "a brand new passphrase\n");
+    assert_eq!(app.status(), Some("Sync is on"));
+    assert!(app.tasks().iter().any(|t| t.title == "From the phone"), "back in, with what the phone had");
+}

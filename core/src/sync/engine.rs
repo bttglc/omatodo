@@ -86,6 +86,8 @@ pub enum Pause {
 pub enum ReturnReason {
     Removed { by: String, at_ms: i64 },
     NewHistory,
+    /// Another device changed the folder's key: the new passphrase lets this one back in.
+    NewKey,
     Gap { device: String },
 }
 
@@ -108,12 +110,13 @@ impl Engine {
             report.paused = Some(Pause::FolderMissing);
             return Ok(report);
         }
-        // 2 and 3.
-        report.sent = self.write_batches(store)?;
+        // Nothing is written while this device can't simply catch up (its changes wait here).
         if let Some(reason) = self.returning()? {
             report.paused = Some(Pause::Returning(reason));
             return Ok(report);
         }
+        // 2 and 3.
+        report.sent = self.write_batches(store)?;
         self.read_others(store, &mut hlc, now_ms, &mut report)?;
         store.set_sync_state("clock", &hlc.last.to_string())?;
         self.forget_removed()?;
@@ -343,6 +346,11 @@ impl Engine {
                 return Ok(Some(ReturnReason::Removed { by, at_ms }));
             }
         }
+        if self.layout.read(&self.layout.sealed_history()).is_ok() && sealed_history(&self.layout, &self.key).is_none() && !self.reads_a_peer() {
+            // The sealed history doesn't open with this key, and nothing else here does: the key
+            // was changed (a damaged or half-synced file leaves other devices' files readable).
+            return Ok(Some(ReturnReason::NewKey));
+        }
         match sealed_history(&self.layout, &self.key) {
             Some(history) if history != self.history => return Ok(Some(ReturnReason::NewHistory)),
             Some(_) => {}
@@ -356,6 +364,11 @@ impl Engine {
             }
         }
         Ok(None)
+    }
+
+    /// Whether another device's file here still opens with this device's key.
+    fn reads_a_peer(&self) -> bool {
+        self.layout.device_ids().unwrap_or_default().iter().filter(|d| **d != self.device).any(|d| self.device_file(d).is_some())
     }
 
     /// Marks `device` as removed from the folder (everywhere): encrypted, so only a device with

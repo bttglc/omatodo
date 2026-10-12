@@ -468,11 +468,17 @@ impl Inner {
     fn question(&self, pause: &Pause) -> Option<Question> {
         let later = Choice { key: "later".into(), label: "Later (sync stays paused)".into() };
         match pause {
+            Pause::Returning(ReturnReason::NewKey) => Some(Question {
+                text: "Another device changed this folder's key (one may have been lost). Sync waits here until you type the new passphrase; nothing is lost.".to_string(),
+                // `p`: the app asks for the passphrase, then calls `sync_rejoin`.
+                choices: vec![Choice { key: "p".into(), label: "Type the new passphrase".into() }, later],
+            }),
             Pause::Returning(reason) => Some(Question {
                 text: match reason {
                     ReturnReason::Removed { by, .. } => format!("This phone was removed from sync on {}.", self.device_name(by)),
                     ReturnReason::NewHistory => "Another device made its own list the shared one.".to_string(),
                     ReturnReason::Gap { .. } => "Some changes this phone never got are no longer in the folder.".to_string(),
+                    ReturnReason::NewKey => unreachable!("asked above"),
                 },
                 choices: vec![
                     Choice { key: "u".into(), label: "Get up to date with the shared list (this phone's list is backed up)".into() },
@@ -795,6 +801,44 @@ impl Omagtd {
         }
         inner.palette = None;
         Ok(())
+    }
+
+    /// Changes the folder's key with a new passphrase: a lost device can't read anything new; every
+    /// other device asks for the new passphrase once (`sync_rejoin`).
+    pub fn sync_new_key(&self, passphrase: String, at: Moment) -> Outcome<()> {
+        let mut inner = self.lock();
+        let Some(engine) = inner.engine.take() else { return Ok(()) };
+        let result = inner.here().new_key(engine, &passphrase, at.ms);
+        match result {
+            Ok(engine) => {
+                (inner.engine, inner.paused, inner.palette) = (Some(engine), None, None);
+                inner.undo.clear();
+                Ok(())
+            }
+            Err(e) => {
+                inner.engine = inner.here().open().ok().flatten();
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Back in after another device changed the folder's key: the new passphrase opens it, and this
+    /// phone's list merges in.
+    pub fn sync_rejoin(&self, passphrase: String, at: Moment) -> Outcome<()> {
+        let mut inner = self.lock();
+        let Some(engine) = inner.engine.take() else { return Ok(()) };
+        let result = inner.here().rejoin(engine, &passphrase, at.ms);
+        match result {
+            Ok(engine) => {
+                (inner.engine, inner.paused, inner.palette) = (Some(engine), None, None);
+                inner.undo.clear();
+                Ok(())
+            }
+            Err(e) => {
+                inner.engine = inner.here().open().ok().flatten();
+                Err(e.into())
+            }
+        }
     }
 
     pub fn sync_change_passphrase(&self, passphrase: String) -> Outcome<()> {

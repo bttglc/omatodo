@@ -782,3 +782,21 @@ fn one_refresh_brings_everything_a_screen_shows() {
     let gone = p.app.refresh("project:999".into(), None, at(0)).unwrap();
     assert_eq!(gone.screen.place, "today", "a place that's gone shows Today");
 }
+
+#[test]
+fn a_new_key_on_one_phone_asks_the_other_for_the_new_passphrase() {
+    let folder = Arc::new(Folder(MemStorage::default()));
+    let (a, b) = (phone(&folder), phone(&folder));
+    a.app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
+    assert_eq!(b.app.sync_join("correct horse battery".into(), "Tablet".into(), at(1)).unwrap(), JoinOutcome::Ready);
+    added(&b.app, "From the tablet", "inbox");
+    a.app.sync_new_key("a brand new passphrase".into(), at(2)).unwrap();
+    let report = b.app.sync_round(at(3)).unwrap();
+    let question = report.question.expect("asked");
+    assert!(question.text.contains("changed this folder's key"), "{}", question.text);
+    assert_eq!(question.choices[0].key, "p");
+    assert!(b.app.sync_rejoin("correct horse battery".into(), at(4)).is_err(), "the old passphrase opens nothing");
+    b.app.sync_rejoin("a brand new passphrase".into(), at(5)).unwrap();
+    a.app.sync_round(at(6)).unwrap();
+    assert!(titles(&a.app, "inbox").contains(&"From the tablet".to_string()));
+}

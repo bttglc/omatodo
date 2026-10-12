@@ -114,6 +114,7 @@ pub fn sync(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
             SyncRow::ThisDevice => ("This device".to_string(), app.sync_device_name().unwrap_or_default(), false),
             SyncRow::Device { name, detail, .. } => (format!("  {name}"), detail.clone(), true),
             SyncRow::ChangePassphrase => ("Change passphrase…".to_string(), String::new(), false),
+            SyncRow::NewKey => ("New key (shut out a lost device)…".to_string(), String::new(), false),
             SyncRow::Stop => ("Stop syncing here".to_string(), String::new(), false),
         };
         let shown = text::fit(&shown, (inner.width as usize).saturating_sub(text::width(&name) + 4));
@@ -154,6 +155,23 @@ pub fn sync_question(frame: &mut Frame, area: Rect, app: &App, question: &crate:
                 ("Esc", "cancel".into()),
             ],
         ),
+        Q::Return { reason: ReturnReason::NewKey, .. } => (
+            " Sync ",
+            vec![
+                "Another device changed this folder's key (one may have been lost).".to_string(),
+                "Sync waits here until you type the new passphrase; nothing is lost.".to_string(),
+            ],
+            vec![("p", "Type the new passphrase".into()), ("Esc", "later (sync stays paused)".into())],
+        ),
+        Q::NewKey => (
+            " Sync ",
+            vec![
+                "Change the folder's key, with a new passphrase?".to_string(),
+                "For a lost or stolen device: it can't read anything new. Every other device asks".to_string(),
+                "for the new passphrase once, then syncs as before.".to_string(),
+            ],
+            vec![("y", "Change the key".into()), ("n", "Keep it".into())],
+        ),
         Q::Return { reason, by } => (
             " Sync ",
             vec![match reason {
@@ -163,6 +181,7 @@ pub fn sync_question(frame: &mut Frame, area: Rect, app: &App, question: &crate:
                 },
                 ReturnReason::NewHistory => "Another device made its own list the shared one.".to_string(),
                 ReturnReason::Gap { .. } => "Some changes this device never got are no longer in the folder.".to_string(),
+                ReturnReason::NewKey => unreachable!("asked above"),
             }],
             vec![
                 ("u", "Get up to date with the shared list (this device's list is backed up)".into()),

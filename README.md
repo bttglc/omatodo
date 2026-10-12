@@ -200,9 +200,10 @@ remember), name the device. On the next device, pick the same folder and type th
   removing a lot at once.
 - **Settings › Sync** lists your devices, when each last synced and what waits for it; `d` removes
   one (or stops syncing on this one); you can change the passphrase there. A new passphrase is for
-  devices that join from now on: devices already set up keep their copy of the key, so a lost device
-  can still read the folder while it has it. To shut one out for good, set sync up again in a new
-  folder. It also says when sync failed or waits for an answer you put off (`r` asks again).
+  devices that join from now on: devices already set up keep their copy of the key. For a lost or
+  stolen device, **New key** changes the key itself: that device can't read anything new, and every
+  other device asks for the new passphrase once (nothing is lost). Settings › Sync also says when
+  sync failed or waits for an answer you put off (`r` asks again).
 - Old changes are trimmed once every device has them, so the folder stays small. A copied database
   doesn't sync until you set it up again as a new device.
 
@@ -264,7 +265,7 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,
   from F-Droid, does this). In omagtd choose *Sync with your computer*, pick that folder (omagtd
   reaches only that folder), type the passphrase and name the phone. Home's ⋮ › Sync lists your
-  devices, changes the passphrase or stops syncing.
+  devices, changes the passphrase, gives the folder a new key or stops syncing.
 - **Reminders:** a to-do's time rings as a notification at that time, even with omagtd closed, after
   a restart (one missed while the phone was off rings when it starts) and across a clock change or a
   new time zone (9:00 stays 9:00 where the phone is), and once a day the
