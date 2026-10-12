@@ -318,6 +318,9 @@ fn sync(db: Option<PathBuf>) -> Result<()> {
         Some(Pause::Returning(_)) => println!("Paused: this device needs to catch up. Open omagtd to choose how."),
         Some(Pause::CopiedDatabase) => println!("Off here: this database was copied from another device. Set sync up again in omagtd."),
     }
+    if report.skipped > 0 {
+        println!("  {} changes from other devices couldn't be used.", report.skipped);
+    }
     for (device, n) in &report.unreadable {
         println!("  A file from {device} (number {n}) couldn't be read yet.");
     }

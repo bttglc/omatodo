@@ -186,6 +186,15 @@ mod tests {
     }
 
     #[test]
+    fn import_refuses_values_of_the_wrong_kind() {
+        let json = r#"{"omagtd": 1, "schema": 1, "tables": {"task": [{"id": 1, "title": "x", "idx": 1.5, "created": 1, "modified": 1}]}}"#;
+        let target = Store::in_memory().unwrap();
+        let err = import_json(&target, json).unwrap_err().to_string();
+        assert!(err.contains("task") && err.contains("idx"), "{err}");
+        assert!(target.is_empty().unwrap(), "nothing half imported");
+    }
+
+    #[test]
     fn import_refuses_a_database_in_use() {
         let json = export_json(&filled()).unwrap();
         let target = Store::in_memory().unwrap();

@@ -53,6 +53,8 @@ pub struct Report {
     pub clock_ahead: Vec<String>,
     /// Own change files deleted by trimming.
     pub trimmed: usize,
+    /// Other devices' changes left out because they couldn't be applied (see `apply::Applied`).
+    pub skipped: usize,
 }
 
 /// Another device, as this one sees it.
@@ -418,7 +420,7 @@ impl Engine {
                     report.paused.get_or_insert(Pause::MassChange { device: other.clone(), removed: removals });
                     break;
                 }
-                apply::apply(store, &file.changes, hlc)?;
+                report.skipped += apply::apply(store, &file.changes, hlc)?.skipped;
                 report.applied += file.changes.len();
                 seen = n;
                 store.set_sync_state(&key, &seen.to_string())?;

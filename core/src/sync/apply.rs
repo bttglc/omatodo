@@ -25,6 +25,9 @@ pub struct Applied {
     pub removed: usize,
     /// Notes merged from two edits (the merged text goes out as a new change).
     pub merged_notes: usize,
+    /// Changes that couldn't be applied (a value of the wrong kind, a missing name): left out,
+    /// never stopping the rest.
+    pub skipped: usize,
 }
 
 /// Applies `changes` in one transaction, without recording them as this device's own.
@@ -34,7 +37,7 @@ pub fn apply(store: &Store, changes: &[Change], hlc: &mut Hlc) -> Result<Applied
         let mut applied = Applied::default();
         for change in changes {
             hlc.observe(&change.stamp);
-            if let Outcome::Waiting(uid) = apply_one(&tx, change, &mut applied)? {
+            if let Some(Outcome::Waiting(uid)) = apply_alone(&tx, change, &mut applied)? {
                 let line = serde_json::to_string(change)?;
                 tx.execute("DELETE FROM pending WHERE line = ?1", [&line])?;
                 tx.execute("INSERT INTO pending (uid, line) VALUES (?1, ?2)", params![uid, line])?;
@@ -149,13 +152,30 @@ fn retry_pending(conn: &Connection, applied: &mut Applied) -> Result<()> {
         let mut progress = false;
         for (seq, line) in rows {
             let change: Change = serde_json::from_str(&line)?;
-            if let Outcome::Done = apply_one(conn, &change, applied)? {
+            if !matches!(apply_alone(conn, &change, applied)?, Some(Outcome::Waiting(_))) {
                 conn.execute("DELETE FROM pending WHERE seq = ?1", [seq])?;
                 progress = true;
             }
         }
         if !progress {
             return Ok(());
+        }
+    }
+}
+
+/// Applies one change on its own: when the database refuses it, it is left out (counted in
+/// `skipped`) and the changes around it still apply. `None`: left out.
+fn apply_alone(conn: &Connection, change: &Change, applied: &mut Applied) -> Result<Option<Outcome>> {
+    conn.execute_batch("SAVEPOINT one_change")?;
+    match apply_one(conn, change, applied) {
+        Ok(outcome) => {
+            conn.execute_batch("RELEASE one_change")?;
+            Ok(Some(outcome))
+        }
+        Err(_) => {
+            conn.execute_batch("ROLLBACK TO one_change; RELEASE one_change")?;
+            applied.skipped += 1;
+            Ok(None)
         }
     }
 }
@@ -330,6 +350,8 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
             // A checklist item always has a to-do: a missing one is not written.
             (Some(_), _) if table == "checklist_item" => {}
             (Some(_), _) => values.push((column, Value::Null, Sql::Null)),
+            // A value of the wrong kind is left out: the list must always open.
+            (None, value) if !crate::store::value_fits(table, column, value) => {}
             (None, value) => values.push((column, value.clone(), to_sql(value))),
         }
     }
@@ -587,6 +609,37 @@ mod tests {
         let once = items(&s).unwrap();
         apply(&s, &batch, &mut clock).unwrap();
         assert_eq!(items(&s).unwrap(), once);
+    }
+
+    #[test]
+    fn values_of_the_wrong_kind_are_left_out() {
+        // Another program (or a damaged writer) must never make the list unopenable.
+        let (s, mut clock) = store();
+        apply(&s, &[task("A", "Call mom", 10)], &mut clock).unwrap();
+        let odd = [
+            set("A", "index", json!(1.5), 20, "X"),
+            set("A", "status", json!("done"), 21, "X"),
+            set("A", "created", json!(1e300), 22, "X"),
+            set("A", "start_date", json!("soon"), 23, "X"),
+            set("A", "reminder", json!(7), 24, "X"),
+            set("A", "title", json!(null), 25, "X"),
+            set("A", "notes", json!(["a list"]), 26, "X"),
+        ];
+        apply(&s, &odd, &mut clock).unwrap();
+        assert!(crate::view::load_world(&s).is_ok(), "the list still opens");
+        assert_eq!(title(&s, "A"), Some(json!("Call mom")));
+        apply(&s, &[change("B", Kind::Task, Op::Create, json!({"title": "Odd", "idx": 2.5, "status": "x"}), at(30, "X"))], &mut clock).unwrap();
+        assert!(crate::view::load_world(&s).is_ok());
+        assert_eq!(title(&s, "B"), Some(json!("Odd")), "the fields that fit are kept");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_applied_never_stops_the_rest() {
+        let (s, mut clock) = store();
+        let nameless_tag = change("T", Kind::Tag, Op::Create, json!({"idx": 1}), at(10, "X"));
+        let applied = apply(&s, &[nameless_tag, task("B", "Buy milk", 11)], &mut clock).unwrap();
+        assert_eq!(title(&s, "B"), Some(json!("Buy milk")));
+        assert_eq!(applied.skipped, 1);
     }
 
     #[test]

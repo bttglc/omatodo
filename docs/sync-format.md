@@ -61,6 +61,9 @@ UTF-8 text: a header line, then one change per line, each a JSON object.
   references `project`, `area`, `heading`, `template` (a repeat's template), `task` (a checklist
   item's to-do), which hold the other item's uid. Values are as stored: numbers, text, `null`; days are
   `YYYY-MM-DD`, times `HH:MM`, moments Unix seconds.
+- Readers check every value: one of the wrong kind (a fraction where a whole number goes, text
+  that isn't a day or a time) is left out, and a change that can't be applied at all is skipped
+  and reported; neither stops the rest of the file.
 - `base_notes`: on a notes change, the notes it started from.
 - Never synced: `reminded_on` (each device shows its own reminders), settings.
 

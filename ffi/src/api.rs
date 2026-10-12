@@ -662,6 +662,10 @@ impl Omagtd {
             let n = report.unreadable.len();
             problems.push(format!("{n} file{} couldn't be read yet", if n == 1 { "" } else { "s" }));
         }
+        if report.skipped > 0 {
+            let n = report.skipped;
+            problems.push(format!("{n} change{} from other devices couldn't be used", if n == 1 { "" } else { "s" }));
+        }
         for device in &report.clock_ahead {
             problems.push(format!("{}'s clock is ahead: set it right", inner.device_name(device)));
         }

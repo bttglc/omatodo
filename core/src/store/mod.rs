@@ -65,6 +65,57 @@ pub const NOTICE_SENT_KEY: &str = "deadline_notified_on";
 /// Tables a snapshot covers (everything the user can change).
 const SNAPSHOT_TABLES: [&str; 6] = ["task", "area", "tag", "task_tag", "checklist_item", "setting"];
 
+/// What a column holds, for values that come from outside (other devices' files, an import).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Whole,
+    WholeOrNone,
+    Text,
+    TextOrNone,
+    /// `YYYY-MM-DD`, or none.
+    Day,
+    /// `HH:MM`, or none.
+    Time,
+}
+
+fn shape(table: &str, column: &str) -> Option<Shape> {
+    use Shape::*;
+    Some(match (table, column) {
+        (_, "id") => Whole,
+        (_, "uid") => TextOrNone,
+        ("task", "title" | "notes") => Text,
+        ("task", "status" | "start" | "evening" | "idx" | "today_idx" | "trashed" | "created" | "modified" | "kind") => Whole,
+        ("task", "stop_time" | "project_id" | "area_id" | "heading_id" | "repeat_template_id") => WholeOrNone,
+        ("task", "start_date" | "deadline" | "deadline_suppressed" | "reminded_on") => Day,
+        ("task", "repeat_rule") => TextOrNone,
+        ("task", "reminder") => Time,
+        ("area" | "tag", "title") => Text,
+        ("area" | "tag", "idx") => Whole,
+        ("task_tag", "task_id" | "tag_id") => Whole,
+        ("checklist_item", "task_id" | "done" | "idx") => Whole,
+        ("checklist_item", "title") => Text,
+        ("setting", "key" | "value") => Text,
+        _ => return None,
+    })
+}
+
+/// Whether `value` is what `table.column` holds: a value of the wrong kind would make the list
+/// unreadable, so values from other devices and imports are checked before they are written.
+pub(crate) fn value_fits(table: &str, column: &str, value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let whole = |v: &Value| v.is_i64() || v.is_boolean();
+    let text = |v: &Value, ok: &dyn Fn(&str) -> bool| v.as_str().is_some_and(ok);
+    match shape(table, column) {
+        None => false,
+        Some(Shape::Whole) => whole(value),
+        Some(Shape::WholeOrNone) => value.is_null() || whole(value),
+        Some(Shape::Text) => value.is_string(),
+        Some(Shape::TextOrNone) => value.is_null() || value.is_string(),
+        Some(Shape::Day) => value.is_null() || text(value, &|t| day::from_text(t).is_some()),
+        Some(Shape::Time) => value.is_null() || text(value, &|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").is_ok()),
+    }
+}
+
 /// Fields chosen when a task is created; everything else starts empty/open.
 #[derive(Debug, Clone, Default)]
 pub struct NewTask {
@@ -432,6 +483,7 @@ impl Store {
                 let mut columns = Vec::new();
                 let mut values = Vec::new();
                 for (name, value) in object.iter().filter(|(name, _)| known.contains(name)) {
+                    anyhow::ensure!(value_fits(table, name, value), "this export's {table}.{name} holds {value}, which omagtd can't keep there");
                     let sql = match value {
                         Value::Null => Sql::Null,
                         Value::Bool(b) => Sql::Integer(i64::from(*b)),
