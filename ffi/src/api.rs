@@ -93,8 +93,16 @@ impl std::error::Error for OmagtdError {}
 
 impl From<anyhow::Error> for OmagtdError {
     fn from(e: anyhow::Error) -> OmagtdError {
-        OmagtdError::Failed { reason: format!("{e:#}") }
+        failed(format!("{e:#}"))
     }
+}
+
+/// The computer's words for a setting, said the phone's way (the phone has no config.toml).
+fn phone_words(text: &str) -> String {
+    text.replace(
+        "needs date_format = \"DD-MM-YYYY\" or \"MM-DD-YYYY\" in config.toml",
+        "needs days or months first: choose it in Settings › Dates typed as",
+    )
 }
 
 type Outcome<T> = Result<T, OmagtdError>;
@@ -533,7 +541,7 @@ impl Omagtd {
             })
             .collect();
         let byte = line.char_indices().map(|(i, _)| i).chain([line.len()]).find(|i| line[..*i].encode_utf16().count() as u32 >= cursor).unwrap_or(line.len());
-        let help = title::Help::pick(&line[..byte], &places, meaning(&parsed, place, &world, at.today())).text().to_string();
+        let help = phone_words(title::Help::pick(&line[..byte], &places, meaning(&parsed, place, &world, at.today())).text());
         Ok(LinePreview { spans, help })
     }
 
@@ -995,7 +1003,7 @@ impl Omagtd {
 }
 
 fn failed(reason: impl Into<String>) -> OmagtdError {
-    OmagtdError::Failed { reason: reason.into() }
+    OmagtdError::Failed { reason: phone_words(&reason.into()) }
 }
 
 fn number(text: &str) -> Outcome<i64> {

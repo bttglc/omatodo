@@ -670,3 +670,16 @@ fn repeat_words_say_what_they_mean() {
     assert!(p.app.repeat_preview("3 days after".into()).is_some() || p.app.repeat_preview("after 3 days".into()).is_some());
     assert_eq!(p.app.repeat_preview("every blue moon".into()), None);
 }
+
+#[test]
+fn a_date_in_the_other_order_points_to_the_phones_settings() {
+    let p = fresh();
+    let id = added(&p.app, "Taxes", "inbox");
+    let reason = match p.app.set_deadline(vec![id], Some("3/11/2026".into()), at(0)) {
+        Err(OmagtdError::Failed { reason }) => reason,
+        other => panic!("{other:?}"),
+    };
+    assert!(reason.contains("Settings › Dates typed as") && !reason.contains("config.toml"), "{reason}");
+    let help = p.app.preview("Taxes by 3/11/2026".into(), 18, "inbox".into(), at(0)).unwrap().help;
+    assert!(!help.contains("config.toml"), "{help}");
+}
