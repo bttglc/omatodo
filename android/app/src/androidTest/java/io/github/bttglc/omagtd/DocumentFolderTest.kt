@@ -31,6 +31,16 @@ class DocumentFolderTest {
         assertTrue(f.list("omagtd-sync/devices").single().isDir)
     }
 
+    /** Files say when they were written, so a device can tell a write cut off long ago. */
+    @Test
+    fun filesSayWhenTheyWereWritten() {
+        val (_, f) = folder("Sync/times")
+        val before = System.currentTimeMillis() - 60_000
+        f.write("omagtd-sync/devices/A/changes-000001.age", byteArrayOf(1))
+        val written = f.list("omagtd-sync/devices/A").single().modifiedMs ?: error("no time")
+        assertTrue("written just now: $written", written in before..System.currentTimeMillis() + 60_000)
+    }
+
     @Test
     fun replaceLeavesNoStrayNames() {
         val (tree, f) = folder("Sync/replace")
