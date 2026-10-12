@@ -28,7 +28,7 @@ fun interface Clock {
 val systemClock = Clock { moment() }
 
 /** A new to-do being typed as a row: in which list, and where it goes there. */
-data class Typing(val place: String, val position: Insert)
+data class Typing(val place: String, val position: Insert, val text: String = "")
 
 /** Where the app keeps the folder it was given and that setup was done (tests keep nothing). */
 interface Remember {
@@ -46,8 +46,8 @@ class CoreWorker(
     val folder: SwitchableFolder = Core.folder,
     setUp: Boolean = true,
     private val remember: Remember = object : Remember {},
-    /** Sets the phone's alarm for the next notice (after every refresh: something may have changed). */
-    private val alarms: (Omagtd, Moment) -> Unit = { _, _ -> },
+    /** After every refresh (something may have changed): the next notice's alarm, the widget. */
+    private val afterRefresh: (Omagtd, Moment) -> Unit = { _, _ -> },
 ) {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "omagtd-core") }
     private val main = Handler(Looper.getMainLooper())
@@ -190,7 +190,7 @@ class CoreWorker(
             val listed = core.places(at)
             val shown = if (listed.any { it.id == id }) id else "today"
             val narrowed = if (shown == id) tag.value else null
-            alarms(core, at)
+            afterRefresh(core, at)
             noticeWaiting.value = runCatching { core.nextAlarm(at) != null }.getOrDefault(false)
             Triple(core.viewTagged(shown, narrowed, at), listed, core.palette()) to core.syncSetup()
         }) { (shownNow, setup) ->

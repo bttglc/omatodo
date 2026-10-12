@@ -48,6 +48,7 @@ object Reminders {
         if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
         ring(context, core, moment())
         schedule(context, core)
+        TodayWidget.update(context, core, moment())
         Workers.running()?.refresh()
     }
 

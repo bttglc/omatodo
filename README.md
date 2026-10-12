@@ -251,6 +251,9 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
   after, or at the end of the day as the computer does by default), how typed dates read, reminders,
   the deadline notice and its time.
+- **From anywhere:** share text from another app to omagtd and it waits as a new to-do typed in
+  the Inbox (read as a line, never added unseen); long-press omagtd's icon for New to-do; the Today
+  widget shows what's open today in the computer's colors, and a tap opens Today.
 - **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omagtd import` reads on a
   computer) or a backup (the whole database) through the share sheet, with the app you pick.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet

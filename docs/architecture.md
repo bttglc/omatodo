@@ -193,6 +193,8 @@ the app keeps no rule of its own.
   When, Deadline, Tags and Move for one to-do or a selection; `Swipes.kt` the swipes, the
   long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
   `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;
+  `MainActivity` takes shared text, the New to-do shortcut and the widget's tap; `TodayWidget.kt`
+  the Today widget (drawn again after every refresh, sync round and alarm);
   `Share.kt` export and backups through the share sheet (a `FileProvider` over `files/share/`
   only); `Settings.kt` the phone's own settings (stored as `phone_*` settings, never synced; the FFI feeds
   them to the same rules the computer's settings feed); `SyncScreen.kt` setup and Settings › Sync;

@@ -16,6 +16,7 @@ class SyncWork(context: Context, params: WorkerParameters) : Worker(context, par
         core.places(moment())
         core.syncRound(moment())
         Reminders.schedule(applicationContext, core)
+        TodayWidget.update(applicationContext, core, moment())
         return Result.success()
     }
 

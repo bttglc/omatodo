@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press omagtd's icon: a new to-do typed straight into the Inbox. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/new_todo">
+        <intent
+            android:action="io.github.bttglc.omagtd.NEW_TODO"
+            android:targetPackage="io.github.bttglc.omagtd"
+            android:targetClass="io.github.bttglc.omagtd.MainActivity" />
+    </shortcut>
+</shortcuts>

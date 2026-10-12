@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -53,12 +54,15 @@ import uniffi.omagtd_ffi.SpanView
 @Composable
 fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
     val colors = LocalColors.current
-    var field by remember { mutableStateOf(TextFieldValue("")) }
+    var field by remember { mutableStateOf(TextFieldValue(typing.text, TextRange(typing.text.length))) }
     var question by remember { mutableStateOf<String?>(null) }
     val preview by worker.preview.collectAsState()
     val focus = remember { FocusRequester() }
     val typed = field.text
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        if (typing.text.isNotEmpty()) worker.preview(typing.text, typing.text.length, typing.place)
+    }
 
     fun close() {
         worker.typing.value = null
@@ -77,7 +81,7 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
                     worker.preview.value = null
                     // The next one goes just after it, when it was added to the list shown.
                     val shown = typing.place == worker.place.value
-                    worker.typing.value = typing.copy(position = if (shown) Insert.After(result.id) else typing.position)
+                    worker.typing.value = typing.copy(position = if (shown) Insert.After(result.id) else typing.position, text = "")
                 }
                 AddResult.Nothing -> question = null
             }
