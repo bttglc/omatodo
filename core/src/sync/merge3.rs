@@ -41,7 +41,9 @@ pub fn merge(base: &str, older: &str, newer: &str) -> String {
             (true, false) => out.extend(side(&o, &from_b, start, end)),
             _ => {
                 let (older, newer) = (side(&o, &from_a, start, end), side(&o, &from_b, start, end));
-                if older != newer {
+                // A side that already holds the other's lines first is that merge done before
+                // (the same edit applied again): it is kept as it is.
+                if !newer.starts_with(&older) {
                     out.extend(older);
                 }
                 out.extend(newer);
@@ -121,6 +123,13 @@ mod tests {
         assert_eq!(merge("meet at 9", "meet at 10", "meet at 11"), "meet at 10\nmeet at 11");
         assert_eq!(merge("", "from the phone", "from the laptop"), "from the phone\nfrom the laptop");
         assert_eq!(merge("x", "same", "same"), "same", "the same edit on both sides is not doubled");
+    }
+
+    #[test]
+    fn merging_again_changes_nothing() {
+        let once = merge("base", "theirs", "mine");
+        assert_eq!(once, "theirs\nmine");
+        assert_eq!(merge("base", "theirs", &once), once);
     }
 
     #[test]

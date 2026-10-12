@@ -32,6 +32,22 @@ pub struct Applied {
 
 /// Applies `changes` in one transaction, without recording them as this device's own.
 pub fn apply(store: &Store, changes: &[Change], hlc: &mut Hlc) -> Result<Applied> {
+    apply_then(store, changes, hlc, |_| Ok(()))
+}
+
+/// Applies a file's changes and records how far that device's files are read (`seen:<device>`) in
+/// the same transaction: a file is never applied without it being known, so never applied twice.
+pub fn apply_file(store: &Store, changes: &[Change], hlc: &mut Hlc, device: &str, number: u64) -> Result<Applied> {
+    apply_then(store, changes, hlc, |conn| {
+        conn.execute(
+            "INSERT INTO sync_state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("seen:{device}"), number.to_string()],
+        )?;
+        Ok(())
+    })
+}
+
+fn apply_then(store: &Store, changes: &[Change], hlc: &mut Hlc, then: impl FnOnce(&Connection) -> Result<()>) -> Result<Applied> {
     store.without_capture(|| {
         let tx = store.conn().unchecked_transaction()?;
         let mut applied = Applied::default();
@@ -44,6 +60,7 @@ pub fn apply(store: &Store, changes: &[Change], hlc: &mut Hlc) -> Result<Applied
             }
         }
         retry_pending(&tx, &mut applied)?;
+        then(&tx)?;
         tx.commit()?;
         Ok(applied)
     })
@@ -375,10 +392,12 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     for (column, value, sql) in &values {
         if *column == "notes"
             && let Some(base) = &change.base_notes
-            && merge_notes(conn, id, &uid, base, value, &change.stamp)?
+            && let Some(merged) = merge_notes(conn, id, &uid, base, value, &change.stamp)?
         {
-            applied.merged_notes += 1;
-            changed = true;
+            if merged {
+                applied.merged_notes += 1;
+                changed = true;
+            }
             continue;
         }
         match set_field(conn, table, id, &uid, column, value, sql, &change.stamp)? {
@@ -441,17 +460,26 @@ fn name_taken(conn: &Connection, values: &[(&str, Value, Sql)]) -> Result<bool> 
 
 /// Two edits of the same notes: merged against the text both started from, and the merged text
 /// queued to go out (as a plain newest-wins change, so every device ends with one version).
-fn merge_notes(conn: &Connection, id: i64, uid: &str, base: &str, value: &Value, stamp: &Stamp) -> Result<bool> {
-    let (Some(theirs), Value::String(local)) = (value.as_str(), current(conn, "task", id, "notes")?) else { return Ok(false) };
-    let Some(local_stamp) = stamp_of(conn, uid, "notes")? else { return Ok(false) };
-    if local == base || local == theirs || *stamp == local_stamp {
-        return Ok(false);
+/// `Some(true)`: merged; `Some(false)`: this edit was merged here already (applied again);
+/// `None`: not two edits, the change applies as any other.
+fn merge_notes(conn: &Connection, id: i64, uid: &str, base: &str, value: &Value, stamp: &Stamp) -> Result<Option<bool>> {
+    let (Some(theirs), Value::String(local)) = (value.as_str(), current(conn, "task", id, "notes")?) else { return Ok(None) };
+    let Some(local_stamp) = stamp_of(conn, uid, "notes")? else { return Ok(None) };
+    if local == base || local == theirs {
+        return Ok(None);
+    }
+    // The notes carry this very change's stamp but other words: it was merged into them before.
+    if *stamp == local_stamp {
+        return Ok(Some(false));
     }
     let merged = if *stamp < local_stamp { merge3::merge(base, theirs, &local) } else { merge3::merge(base, &local, theirs) };
+    if merged == local {
+        return Ok(Some(false));
+    }
     conn.execute("UPDATE task SET notes = ?2 WHERE id = ?1", params![id, merged])?;
     set_stamp(conn, uid, "notes", stamp.max(&local_stamp))?;
     conn.execute("INSERT INTO outbox (entity, uid, field, op, derived) VALUES ('task', ?1, 'notes', 'update', 0)", [uid])?;
-    Ok(true)
+    Ok(Some(true))
 }
 
 /// What follows from a reference to a deleted item, the same on every device whichever arrived
@@ -831,6 +859,29 @@ mod tests {
         apply_checkpoint(&late, &checkpoint(&old), &mut c3).unwrap();
         apply_checkpoint(&late, &checkpoint(&new), &mut c3).unwrap();
         assert!(late.task_tag_links().unwrap().is_empty(), "the removal is in the newer checkpoint");
+    }
+
+    fn notes_after(s: &Store, uid: &str) -> Value {
+        values(s).get(uid).and_then(|f| f.get("notes").cloned()).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_notes_change_applied_again_changes_nothing() {
+        // Two processes, or a crash before "seen" was kept, can apply the same file twice.
+        for (local_ms, theirs_ms) in [(300, 200), (150, 200)] {
+            let (s, mut clock) = store();
+            apply(&s, &[change("N", Kind::Task, Op::Create, json!({"title": "t", "notes": "base"}), at(100, "R"))], &mut clock).unwrap();
+            let id = s.id_of("task", "N").unwrap().unwrap();
+            s.conn().execute("UPDATE task SET notes = 'base\nmine' WHERE id = ?1", [id]).unwrap();
+            set_stamp(s.conn(), "N", "notes", &at(local_ms, "Me")).unwrap();
+            let mut theirs = set("N", "notes", json!("base\ntheirs"), theirs_ms, "R");
+            theirs.base_notes = Some("base".into());
+            apply(&s, std::slice::from_ref(&theirs), &mut clock).unwrap();
+            let once = notes_after(&s, "N");
+            assert!(once.as_str().unwrap().contains("mine") && once.as_str().unwrap().contains("theirs"), "{once}");
+            apply(&s, &[theirs], &mut clock).unwrap();
+            assert_eq!(notes_after(&s, "N"), once, "local {local_ms}, theirs {theirs_ms}");
+        }
     }
 
     #[test]

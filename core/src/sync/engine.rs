@@ -420,10 +420,9 @@ impl Engine {
                     report.paused.get_or_insert(Pause::MassChange { device: other.clone(), removed: removals });
                     break;
                 }
-                report.skipped += apply::apply(store, &file.changes, hlc)?.skipped;
+                report.skipped += apply::apply_file(store, &file.changes, hlc, &other, n)?.skipped;
                 report.applied += file.changes.len();
                 seen = n;
-                store.set_sync_state(&key, &seen.to_string())?;
             }
         }
         Ok(())
