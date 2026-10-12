@@ -215,8 +215,9 @@ impl Engine {
     }
 
     /// Applies a checkpoint and moves "seen" up to what it covers.
-    fn take_checkpoint(&self, store: &Store, checkpoint: &Checkpoint, hlc: &mut Hlc) -> Result<()> {
-        apply::apply_checkpoint(store, checkpoint, hlc)?;
+    /// Returns how many items it changed or removed here.
+    fn take_checkpoint(&self, store: &Store, checkpoint: &Checkpoint, hlc: &mut Hlc) -> Result<usize> {
+        let applied = apply::apply_checkpoint(store, checkpoint, hlc)?;
         for (device, n) in &checkpoint.covers {
             let key = format!("seen:{device}");
             let seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -224,7 +225,7 @@ impl Engine {
                 store.set_sync_state(&key, &n.to_string())?;
             }
         }
-        Ok(())
+        Ok(applied.changed + applied.removed)
     }
 
     /// Queues changes this device already stamped (its whole list, when it starts or merges) as the
@@ -366,7 +367,8 @@ impl Engine {
                 let covering = self.checkpoints()?.into_iter().filter(|c| c.covers.get(&other).is_some_and(|n| n + 1 >= first));
                 let mut healed = false;
                 for checkpoint in covering {
-                    self.take_checkpoint(store, &checkpoint, hlc)?;
+                    // What it brings counts as applied: undo forgets the steps that came before it.
+                    report.applied += self.take_checkpoint(store, &checkpoint, hlc)?;
                     healed = true;
                 }
                 seen = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -848,6 +850,22 @@ mod tests {
         let report = ec.sync_once(&c, T + 6000).unwrap();
         assert_eq!(report.paused, None, "no question: the checkpoints cover everything trimmed");
         assert_eq!(titles(&c), ["From B", "One", "Two"]);
+    }
+
+    #[test]
+    fn what_a_checkpoint_brings_is_counted() {
+        // A round that heals a gap with a checkpoint reports what it brought, so both apps forget
+        // the undo steps that came before it (undo would otherwise send those items back).
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        add(&a, "One");
+        ea.sync_once(&a, T).unwrap();
+        ea.write_checkpoint(&a).unwrap();
+        let (c, ec) = device(&f, "C");
+        let checkpoint = ec.checkpoints().unwrap().pop().expect("A's checkpoint");
+        let mut hlc = clock(&c, "C").unwrap();
+        assert_eq!(ec.take_checkpoint(&c, &checkpoint, &mut hlc).unwrap(), 1);
+        assert_eq!(ec.take_checkpoint(&c, &checkpoint, &mut hlc).unwrap(), 0, "nothing new the second time");
     }
 
     #[test]
