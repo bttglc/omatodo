@@ -1156,6 +1156,11 @@ impl Omagtd {
         self.change(|store, _, _| store.reorder_checklist(&ids), at)
     }
 
+    /// What typed repeat words mean ("every 2 weeks" → "Every 2 weeks"); none when they can't be read.
+    pub fn repeat_preview(&self, rule: String) -> Option<String> {
+        repeat::parse_rule(rule.trim()).ok().flatten().map(|r| repeat::describe(&r))
+    }
+
     /// Repeats a to-do as the computer's repeat takes it ("every monday", "every 2 weeks", "3 days
     /// after"); empty stops it repeating.
     pub fn set_repeat(&self, id: i64, rule: String, at: Moment) -> Outcome<()> {

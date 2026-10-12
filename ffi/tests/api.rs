@@ -662,3 +662,11 @@ fn a_project_dragged_on_home_lands_there() {
     p.app.undo(at(0)).unwrap();
     assert_eq!(order(&p).last().cloned(), Some(("A".into(), Some(house))), "one undo");
 }
+
+#[test]
+fn repeat_words_say_what_they_mean() {
+    let p = fresh();
+    assert!(p.app.repeat_preview("every 2 weeks".into()).unwrap().starts_with("Every 2 weeks"));
+    assert!(p.app.repeat_preview("3 days after".into()).is_some() || p.app.repeat_preview("after 3 days".into()).is_some());
+    assert_eq!(p.app.repeat_preview("every blue moon".into()), None);
+}

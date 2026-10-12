@@ -229,6 +229,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
   checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
   else, or Back, to close it; what you typed is kept.
+- **Repeats:** type one in When ("every monday") or with Repeat in the opened to-do ("every 2 weeks",
+  "3 days after"), its meaning shown as you type; tap ↻ to change it or stop repeating.
 - **Checklists:** in an opened to-do, tap an item's circle to tick it, edit its words in place, swipe
   it away (or ✕), drag its ≡ to reorder; the field at the end adds the next one.
 - **Swipes:** swipe a to-do right for When (Today, Tomorrow, a day, Someday, Clear, or type

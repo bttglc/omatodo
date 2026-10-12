@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,12 +43,13 @@ import uniffi.omagtd_ffi.MoveRow
 import uniffi.omagtd_ffi.TaskDetail
 
 /** Which of the card's choosers is open. */
-private enum class Chooser { Deadline, Tags, Move }
+private enum class Chooser { Deadline, Tags, Move, Repeat }
 
 /**
  * A to-do opened in place: its title and notes (saved when it closes), its details with buttons to
  * add the missing ones, and Move and Trash. [onWhen] opens the When chooser.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
     val colors = LocalColors.current
@@ -102,6 +105,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
         }
         Column(Modifier.padding(start = 48.dp)) {
             if (detail.`when`.isNotEmpty()) Detail(detail.`when`, colors.accent, onTap = onWhen)
+            detail.repeat?.let { Detail("↻ $it", colors.accent, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
             detail.deadline?.let { Detail("Deadline: $it", colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }
             if (detail.tags.isNotEmpty()) {
                 Row(Modifier.clickable { chooser = Chooser.Tags }.padding(vertical = 6.dp)) {
@@ -109,11 +113,12 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
                 }
             }
             Checklist(worker, id, detail.checklist, adding = addingItem) { addingItem = it }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow {
                 if (detail.`when`.isEmpty()) Action("When", onWhen)
                 if (detail.deadline == null) Action("Deadline") { chooser = Chooser.Deadline }
                 if (detail.tags.isEmpty()) Action("Tags") { chooser = Chooser.Tags }
                 if (detail.checklist.isEmpty() && !addingItem && !detail.isProject) Action("Checklist") { addingItem = true }
+                if (detail.repeat == null && !detail.isProject) Action("Repeat") { chooser = Chooser.Repeat }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action("Move") { chooser = Chooser.Move }
@@ -129,6 +134,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
     when (chooser) {
         Chooser.Deadline -> DeadlineChooser(worker, id, hasOne = detail.deadline != null) { chooser = null }
         Chooser.Tags -> TagsChooser(worker, listOf(id), detail.tags) { chooser = null }
+        Chooser.Repeat -> RepeatChooser(worker, id, repeating = detail.repeat != null) { chooser = null }
         Chooser.Move -> MoveChooser(worker, listOf(id), detail.isProject) { moved ->
             chooser = null
             if (moved) worker.openTodo(null)

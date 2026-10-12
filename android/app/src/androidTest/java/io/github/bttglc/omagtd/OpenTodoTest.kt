@@ -2,7 +2,11 @@ package io.github.bttglc.omagtd
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -140,5 +144,40 @@ class OpenTodoTest {
         rule.onNodeWithTag("open-todo").assertDoesNotExist()
         rule.onNodeWithTag("list-title").assertIsDisplayed()
         rule.onNodeWithContentDescription("New to-do").assertIsDisplayed()
+    }
+
+    @Test
+    fun typedRepeatShowsInTheCard() {
+        val w = worker()
+        val id = w.added("Water plants", "today")
+        show(w)
+        openRow("Water plants")
+        // Monday 12 October: every monday starts today, so it stays in Today.
+        rule.onNode(hasText("Today") and hasAnyAncestor(hasTestTag("open-todo"))).performClick()
+        rule.onNodeWithTag("when-field").performTextInput("every monday")
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        assertNotNull(w.core.detail(id, clock.now()).repeat)
+        rule.onNodeWithTag("open-repeat").assertIsDisplayed()
+    }
+
+    @Test
+    fun stopRepeating() {
+        val w = worker()
+        val id = w.added("Water plants", "today")
+        w.core.setRepeat(id, "every 2 weeks", clock.now())
+        show(w)
+        openRow("Water plants")
+        rule.onNodeWithTag("open-repeat").assert(hasText("Every 2 weeks", substring = true)).performClick()
+        rule.onNodeWithText("Stop repeating").performClick()
+        rule.waitForIdle()
+        assertEquals(null, w.core.detail(id, clock.now()).repeat)
+
+        rule.onNodeWithText("Repeat").performClick()
+        rule.onNodeWithTag("repeat-field").performTextInput("every 3 days")
+        rule.onNodeWithTag("repeat-meaning").assert(hasText("Every 3 days", substring = true))
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        assertEquals("Every 3 days", w.core.detail(id, clock.now()).repeat)
     }
 }

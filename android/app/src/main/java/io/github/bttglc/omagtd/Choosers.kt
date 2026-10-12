@@ -217,3 +217,35 @@ fun NameDialog(title: String, confirm: String, initial: String = "", onDone: (St
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
     )
 }
+
+/** How a to-do repeats, typed as on the computer ("every monday", "every 2 weeks", "3 days after"). */
+@Composable
+fun RepeatChooser(worker: CoreWorker, id: Long, repeating: Boolean, onDone: () -> Unit) {
+    val colors = LocalColors.current
+    var typed by remember { mutableStateOf("") }
+    var meaning by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(typed) { worker.run({ core -> core.repeatPreview(typed) }) { meaning = it } }
+    fun set(rule: String) {
+        onDone()
+        worker.change { core, at -> core.setRepeat(id, rule, at) }
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Repeat") },
+        text = {
+            Column {
+                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("every monday, every 2 weeks…") }, modifier = Modifier.testTag("repeat-field"))
+                if (typed.isNotBlank()) {
+                    Text(meaning ?: "Not a repeat omagtd reads", color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("repeat-meaning"))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (meaning != null) set(typed) }) { Text("Set") } },
+        dismissButton = {
+            Row {
+                if (repeating) TextButton(onClick = { set("") }) { Text("Stop repeating") }
+                TextButton(onClick = onDone) { Text("Cancel") }
+            }
+        },
+    )
+}
