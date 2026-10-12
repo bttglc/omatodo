@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -56,7 +57,7 @@ class SyncTest {
         show(w)
         rule.onNodeWithText("Use omagtd on this phone").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("list-title").assert(hasText("Today"))
+        rule.onNodeWithTag("home").assertIsDisplayed()
         assertEquals(SyncSetup.Off, w.core.syncSetup())
     }
 
@@ -114,8 +115,8 @@ class SyncTest {
         w.core.syncJoin("pass", "Phone", moment())
         w.markSetUp()
         show(w)
-        rule.onNodeWithTag("list-title").performClick()
-        rule.onNodeWithTag("place-sync").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Laptop").assertIsDisplayed()
         rule.onAllNodesWithTag("device-detail", useUnmergedTree = true)[0].assert(hasText("synced", substring = true))
@@ -142,8 +143,8 @@ class SyncTest {
         rule.onNodeWithText("would remove", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Later (sync stays paused)").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("list-title").performClick()
-        rule.onNodeWithTag("place-sync").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").performClick()
         rule.onNodeWithText("Answer the question").performClick()
         rule.onNodeWithText("would remove", substring = true).assertIsDisplayed()
     }

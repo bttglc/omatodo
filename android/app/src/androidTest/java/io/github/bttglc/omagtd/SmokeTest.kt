@@ -1,6 +1,7 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,11 +16,14 @@ class SmokeTest {
 
     private fun shown(text: String) = runCatching { rule.onNodeWithText(text).assertExists() }.isSuccess
 
-    /** A fresh install opens on the choice; using it alone shows Today with its capture bar. */
+    /** A fresh install opens on the choice; using it alone shows home, and Today opens from it. */
     @Test
     fun opensAndShowsToday() {
-        rule.waitUntil(10_000) { shown("Use omagtd on this phone") || shown("Add to Today") }
+        rule.runOnUiThread { Workers.get(Folders.context).home() }
+        rule.waitUntil(10_000) { shown("Use omagtd on this phone") || shown("Inbox") }
         if (shown("Use omagtd on this phone")) rule.onNodeWithText("Use omagtd on this phone").performClick()
+        rule.waitUntil(10_000) { shown("Inbox") }
+        rule.onNodeWithTag("place-today").performClick()
         rule.waitUntil(10_000) { shown("Add to Today") }
     }
 }

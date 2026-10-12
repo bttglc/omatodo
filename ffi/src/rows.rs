@@ -16,6 +16,8 @@ pub struct PlaceRow {
     pub title: String,
     /// Open to-dos (lists that show a count, and projects).
     pub count: u32,
+    /// A project's completed to-dos (how far along it is, with `count`); 0 elsewhere.
+    pub done: u32,
     /// Projects under an area are 1.
     pub depth: u8,
     /// A new group starts here (a gap above it).
@@ -81,15 +83,15 @@ pub fn places(world: &World, ctx: &Ctx) -> Vec<PlaceRow> {
         match entry {
             SidebarEntry::Spacer => gap = true,
             SidebarEntry::Place(place, depth) => {
-                let count = match place {
-                    Place::List(list @ (ListId::Inbox | ListId::Today)) => open_count(world, list, ctx),
+                let (count, done) = match place {
+                    Place::List(list @ (ListId::Inbox | ListId::Today)) => (open_count(world, list, ctx), 0),
                     Place::Project(id) => {
                         let (done, total) = progress(world, id);
-                        total.saturating_sub(done)
+                        (total.saturating_sub(done), done)
                     }
-                    _ => 0,
+                    _ => (0, 0),
                 };
-                rows.push(PlaceRow { id: place_id(place), title: place_title(world, place), count: count as u32, depth, group_start: gap });
+                rows.push(PlaceRow { id: place_id(place), title: place_title(world, place), count: count as u32, done: done as u32, depth, group_start: gap });
                 gap = false;
             }
         }

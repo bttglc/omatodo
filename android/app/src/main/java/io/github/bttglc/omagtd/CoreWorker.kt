@@ -45,6 +45,8 @@ class CoreWorker(
     private val pending = AtomicInteger(0)
 
     val place = MutableStateFlow("today")
+    /** The home screen shows (the lists, areas and projects) instead of a list. */
+    val atHome = MutableStateFlow(true)
     val screen = MutableStateFlow<ListScreen?>(null)
     val places = MutableStateFlow<List<PlaceRow>>(emptyList())
     val palette = MutableStateFlow<PaletteView?>(null)
@@ -82,6 +84,13 @@ class CoreWorker(
     /** Opens a list. */
     fun open(id: String) {
         place.value = id
+        atHome.value = false
+        refresh()
+    }
+
+    /** Back to the home screen. */
+    fun home() {
+        atHome.value = true
         refresh()
     }
 

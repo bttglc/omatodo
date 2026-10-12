@@ -2,6 +2,7 @@ package io.github.bttglc.omagtd
 
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -21,9 +22,13 @@ class RobustnessTest {
 
     private fun shown(text: String) = runCatching { rule.onNodeWithText(text).assertExists() }.isSuccess
 
+    /** Today open, from home (after the choice on a fresh install). */
     private fun ready() {
-        rule.waitUntil(10_000) { shown("Use omagtd on this phone") || shown("Add to Today") }
+        rule.runOnUiThread { Workers.get(Folders.context).home() }
+        rule.waitUntil(10_000) { shown("Use omagtd on this phone") || shown("Inbox") }
         if (shown("Use omagtd on this phone")) rule.onNodeWithText("Use omagtd on this phone").performClick()
+        rule.waitUntil(10_000) { shown("Inbox") }
+        rule.onNodeWithTag("place-today").performClick()
         rule.waitUntil(10_000) { shown("Add to Today") }
     }
 

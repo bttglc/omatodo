@@ -183,7 +183,9 @@ the app keeps no rule of its own.
   phone implements: `FolderStorage` (the picked folder) and `KeySafe`, adapted to the core's
   `sync::storage` traits.
 - **`android/`:** `CoreWorker` is the one thread that calls the core (screens observe its state);
-  `App.kt` draws a list, Places and the capture bar; `SyncScreen.kt` setup and Settings › Sync;
+  `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists,
+  areas, projects with their progress) and Settings › Theme; `ListScreen.kt` a list and the capture
+  bar; `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager). `DocumentFolder` reaches the picked
   folder through Android's document API (only the phone's own storage: whole files, renames);
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep

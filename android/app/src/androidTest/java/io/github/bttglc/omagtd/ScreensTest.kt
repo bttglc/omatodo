@@ -93,18 +93,6 @@ class ScreensTest {
     }
 
     @Test
-    fun placesSheetSwitchesLists() {
-        val w = worker()
-        w.core.add("Idea", "inbox", null, w.clock.now())
-        show(w, "today")
-        rule.onNodeWithTag("list-title").performClick()
-        rule.onNodeWithTag("place-inbox").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("list-title").assert(hasText("Inbox"))
-        rule.onNodeWithText("Idea").assertIsDisplayed()
-    }
-
-    @Test
     fun dayChangeRefreshes() {
         val clock = TestClock()
         val w = worker(clock)

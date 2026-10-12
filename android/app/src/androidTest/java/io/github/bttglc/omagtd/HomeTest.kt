@@ -1,0 +1,111 @@
+package io.github.bttglc.omagtd
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.AddResult
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.Omagtd
+
+@RunWith(AndroidJUnit4::class)
+class HomeTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val clock = Clock { Moment(1_791_788_400_000, 120) }
+
+    private fun worker(): CoreWorker {
+        val dir = Folders.context.cacheDir.resolve("home-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        return CoreWorker(core, clock)
+    }
+
+    private fun showHome(worker: CoreWorker) {
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        worker.home()
+        rule.setContent { OmagtdApp(worker) }
+        rule.waitForIdle()
+    }
+
+    private fun CoreWorker.added(line: String, place: String): Long =
+        (core.add(line, place, true, clock.now()) as AddResult.Added).id
+
+    @Test
+    fun homeListsEverythingWithCounts() {
+        val w = worker()
+        w.added("Idea", "inbox")
+        w.added("Call mom", "today")
+        val first = w.added("Book flights +Holiday", "inbox")
+        w.added("Pack +Holiday", "inbox")
+        w.core.setDone(first, true, false, clock.now())
+        showHome(w)
+        rule.onNodeWithTag("home").assertIsDisplayed()
+        rule.onNodeWithTag("place-inbox").assert(hasText("Inbox")).assert(hasText("1"))
+        rule.onNodeWithTag("place-today").assert(hasText("Today"))
+        for (list in listOf("upcoming", "anytime", "someday", "logbook", "trash")) {
+            rule.onNodeWithTag("home").performScrollToNode(hasTestTag("place-$list"))
+            rule.onNodeWithTag("place-$list").assertIsDisplayed()
+        }
+        rule.onNodeWithTag("home").performScrollToNode(hasText("Holiday"))
+        rule.onNode(hasContentDescription("1 of 2 done")).assertIsDisplayed()
+    }
+
+    @Test
+    fun tapOpensAndBackReturns() {
+        val w = worker()
+        w.added("Idea", "inbox")
+        showHome(w)
+        rule.onNodeWithTag("place-inbox").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("list-title").assert(hasText("Inbox"))
+        rule.onNodeWithText("Idea").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("home").assertIsDisplayed()
+
+        rule.onNodeWithTag("place-inbox").performClick()
+        rule.waitForIdle()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("home").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsFromHome() {
+        val w = worker()
+        showHome(w)
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").assertIsDisplayed()
+        rule.onNodeWithText("Theme").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("theme").assertIsDisplayed()
+        rule.onNodeWithText("Follow the computer").assertIsDisplayed()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("home").assertIsDisplayed()
+
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Sync").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Sync is off: your to-dos stay on this phone.").assertIsDisplayed()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("home").assertIsDisplayed()
+    }
+}

@@ -371,3 +371,14 @@ fn notices_ring_once() {
     assert_eq!(rang.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Call mom"]);
     assert!(p.app.ring(Moment { ms: next + 2000, offset_minutes: 120 }).unwrap().is_empty(), "once");
 }
+
+#[test]
+fn home_shows_how_far_a_project_is() {
+    let p = fresh();
+    let first = added(&p.app, "Book flights +Holiday", "inbox");
+    added(&p.app, "Pack +Holiday", "inbox");
+    added(&p.app, "Visa +Holiday", "inbox");
+    p.app.set_done(first, true, false, at(0)).unwrap();
+    let holiday = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Holiday").expect("the project is listed");
+    assert_eq!((holiday.done, holiday.count), (1, 2), "one of three done, two open");
+}
