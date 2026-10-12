@@ -2,4 +2,5 @@
 <resources>
     <string name="new_todo">New to-do</string>
     <string name="today_widget">Today</string>
+    <string name="today_widget_description">What\'s open today, in your computer\'s colors</string>
 </resources>

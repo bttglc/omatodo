@@ -292,4 +292,4 @@ cargo clippy --all-targets -- -D warnings
   `docs/development.md`
 - How each list decides what it shows: `docs/list-rules.md`
 - The sync folder's files, for other programs: `docs/sync-format.md`
-- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omagtd.txt`; `python3 tools/pixel_icon.py` redraws the SVG and PNGs
+- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omagtd.txt`; `python3 tools/pixel_icon.py` redraws the SVG, the PNGs and the phone's launcher icon

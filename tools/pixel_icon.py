@@ -2,8 +2,8 @@
 """Draws the omagtd icon from its pixel grid, the way Omarchy's own mark is drawn: square
 pixels on a 15x15 grid in one flat color.
 
-    python3 tools/pixel_icon.py    # reads packaging/omagtd.txt, writes packaging/omagtd.svg
-                                   # and packaging/icons/omagtd-<size>.png
+    python3 tools/pixel_icon.py    # reads packaging/omagtd.txt, writes packaging/omagtd.svg,
+                                   # packaging/icons/omagtd-<size>.png and the phone's launcher icon
 
 PNGs are rendered at whole pixels per grid cell (padded to the standard icon sizes), so
 the pixels stay sharp instead of being smoothed by a scaler.
@@ -72,14 +72,49 @@ def png(grid, size):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
 
 
+# The phone's launcher icon: an adaptive icon, the grid's pixels in Omarchy's green on black. Its
+# 108-unit canvas keeps a 66-unit circle always shown; 4 units per cell puts the 15-cell grid
+# (60 units) inside it, on whole units.
+ANDROID_RES = ROOT / "android/app/src/main/res"
+ANDROID_CELL, ANDROID_OFFSET = 4, 24
+
+
+def android_foreground(grid):
+    color = "#ff%02x%02x%02x" % COLOR
+    cell, off = ANDROID_CELL, ANDROID_OFFSET
+    path = " ".join(f"M{off + x * cell},{off + y * cell}h{w * cell}v{cell}h-{w * cell}z" for x, y, w in runs(grid))
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!-- Drawn by tools/pixel_icon.py from packaging/omagtd.txt: don't edit by hand. -->\n"
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
+        f'    <path android:fillColor="{color}" android:pathData="{path}" />\n'
+        "</vector>\n"
+    )
+
+
+ANDROID_ICON = """<?xml version="1.0" encoding="utf-8"?>
+<!-- omagtd's mark (tools/pixel_icon.py); the monochrome layer is for themed icons. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+"""
+
+
 def main():
     grid = load_grid()
+    (ANDROID_RES / "drawable").mkdir(parents=True, exist_ok=True)
+    (ANDROID_RES / "drawable/ic_launcher_foreground.xml").write_text(android_foreground(grid))
+    (ANDROID_RES / "mipmap-anydpi").mkdir(parents=True, exist_ok=True)
+    (ANDROID_RES / "mipmap-anydpi/ic_launcher.xml").write_text(ANDROID_ICON)
     (ROOT / "packaging/omagtd.svg").write_text(svg(grid))
     icons = ROOT / "packaging/icons"
     icons.mkdir(exist_ok=True)
     for size in SIZES:
         (icons / f"omagtd-{size}.png").write_bytes(png(grid, size))
-    print("wrote packaging/omagtd.svg and", ", ".join(f"{s}px" for s in SIZES))
+    print("wrote packaging/omagtd.svg, the phone's launcher icon and", ", ".join(f"{s}px" for s in SIZES))
 
 
 if __name__ == "__main__":
