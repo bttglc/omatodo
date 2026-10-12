@@ -44,14 +44,19 @@ pub fn deliver(store: &Store, config: &Config, now: NaiveDateTime, send: impl Fn
     omagtd_core::notify::deliver(store, &settings(config), now, send)
 }
 
+/// `notify-send`'s arguments. A title is any text (a to-do's): after `--`, so one starting with a
+/// dash ("-5kg by June") is never read as an option.
+fn notify_send_args(icon: &str, title: &str, body: &str) -> Vec<String> {
+    vec!["--app-name=omagtd".into(), format!("--icon={icon}"), "--".into(), title.into(), body.into()]
+}
+
 /// Shows a notification; returns whether a notifier ran successfully.
 pub fn send(title: &str, body: &str) -> bool {
     let quiet = |mut command: Command| {
         command.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     };
     let mut notify_send = Command::new("notify-send");
-    let icon = format!("--icon={}", icon_arg(data_home().as_deref()));
-    notify_send.args(["--app-name=omagtd", icon.as_str(), title, body]);
+    notify_send.args(notify_send_args(&icon_arg(data_home().as_deref()), title, body));
     if quiet(notify_send) {
         return true;
     }
@@ -71,6 +76,13 @@ mod tests {
     use crate::domain::when::{placement, When};
     use crate::store::{NewTask, Store};
     use chrono::{NaiveDate, NaiveTime};
+
+    #[test]
+    fn a_title_starting_with_a_dash_is_never_an_option() {
+        let args = notify_send_args("omagtd", "-5kg by June", "Reminder · 11:30");
+        let dashes = args.iter().position(|a| a == "--").expect("options end before the title");
+        assert_eq!(&args[dashes + 1..], ["-5kg by June", "Reminder · 11:30"]);
+    }
 
     fn day(text: &str) -> NaiveDate {
         crate::domain::day::from_text(text).unwrap()
