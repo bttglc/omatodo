@@ -535,8 +535,7 @@ impl InputGate {
 
 /// Hands notes to `$VISUAL`/`$EDITOR` (or nvim, or vi) and returns what the editor left.
 fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, notes: &str) -> Result<String> {
-    let file = std::env::temp_dir().join(format!("omagtd-notes-{}.md", std::process::id()));
-    std::fs::write(&file, notes)?;
+    let file = private_notes_file(&std::env::temp_dir(), notes)?;
     let mut command = editor_command();
     let program = command.remove(0);
     // Nothing between pause and resume may return early, or omagtd would stop reading keys.
@@ -549,11 +548,27 @@ fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, no
     *terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     input.resume();
-    let status = status.with_context(|| format!("could not run {program}"))?;
     let edited = std::fs::read_to_string(&file);
     let _ = std::fs::remove_file(&file);
+    let status = status.with_context(|| format!("could not run {program}"))?;
     anyhow::ensure!(status.success(), "{program} exited with {status}");
     Ok(edited?)
+}
+
+/// The notes handed to the editor, in a file only this user can read, under a name no one can
+/// guess or prepare (created new: an existing file or link there is never written through).
+fn private_notes_file(dir: &std::path::Path, notes: &str) -> Result<PathBuf> {
+    use std::io::Write;
+    let file = dir.join(format!("omagtd-notes-{}.md", omagtd::sync::ids::new_uid()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(&file)?.write_all(notes.as_bytes())?;
+    Ok(file)
 }
 
 /// `$VISUAL`, then `$EDITOR` (with its arguments), then nvim if installed, else vi.
@@ -610,4 +625,21 @@ fn spawn_ticker(tx: mpsc::Sender<AppEvent>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn notes_for_the_editor_are_private_and_never_reuse_a_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = super::private_notes_file(dir.path(), "secret plans").unwrap();
+        let b = super::private_notes_file(dir.path(), "more").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "secret plans");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
 }
