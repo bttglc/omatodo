@@ -669,10 +669,8 @@ impl App {
         match action {
             Action::Complete | Action::Cancel => {
                 let target = if action == Action::Complete { Status::Completed } else { Status::Canceled };
-                let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
-                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
-                    crate::actions::set_status(&self.store, &self.world, task, next, self.ctx.today, ts, true)?;
-                }
+                let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
+                crate::actions::set_status_all(&self.store, &self.world, &ids, target, self.ctx.today, ts)?;
             }
             Action::When(when) => {
                 for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.trashed && !t.is_template()) {

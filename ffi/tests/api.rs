@@ -429,3 +429,14 @@ fn a_drop_joins_the_heading_or_day_it_lands_in() {
     let day: Vec<i64> = p.app.view("upcoming".into(), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Task).map(|r| r.id).collect();
     assert_eq!(day[..3], [early, dentist, floss]);
 }
+
+#[test]
+fn the_bar_completes_all_and_one_undo_restores_them() {
+    let p = fresh();
+    let a = added(&p.app, "A", "today");
+    let b = added(&p.app, "B", "today");
+    p.app.complete(vec![a, b], at(0)).unwrap();
+    assert!(p.app.detail(a, at(0)).unwrap().done && p.app.detail(b, at(0)).unwrap().done);
+    p.app.undo(at(0)).unwrap();
+    assert!(!p.app.detail(a, at(0)).unwrap().done && !p.app.detail(b, at(0)).unwrap().done);
+}

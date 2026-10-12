@@ -127,14 +127,11 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
     }
 
     when (chooser) {
-        Chooser.Deadline -> DeadlineChooser(worker, detail) { chooser = null }
-        Chooser.Tags -> TagsChooser(worker, detail) { chooser = null }
-        Chooser.Move -> MoveChooser(worker, detail) { destination ->
+        Chooser.Deadline -> DeadlineChooser(worker, id, hasOne = detail.deadline != null) { chooser = null }
+        Chooser.Tags -> TagsChooser(worker, listOf(id), detail.tags) { chooser = null }
+        Chooser.Move -> MoveChooser(worker, listOf(id), detail.isProject) { moved ->
             chooser = null
-            if (destination != null) {
-                worker.openTodo(null)
-                worker.change { core, at -> core.moveTo(listOf(id), destination.destination, at) }
-            }
+            if (moved) worker.openTodo(null)
         }
         null -> {}
     }
@@ -148,97 +145,4 @@ private fun Detail(text: String, color: androidx.compose.ui.graphics.Color, modi
 @Composable
 private fun Action(label: String, onTap: () -> Unit) {
     TextButton(onClick = onTap) { Text(label, color = LocalColors.current.accent) }
-}
-
-/** A deadline typed as on the computer ("fri", "oct 20"), its meaning shown as it is typed. */
-@Composable
-private fun DeadlineChooser(worker: CoreWorker, detail: TaskDetail, onDone: () -> Unit) {
-    val colors = LocalColors.current
-    var typed by remember { mutableStateOf("") }
-    var meaning by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(typed) { worker.run({ core -> core.whenPreview(typed, worker.clock.now()) }) { meaning = it } }
-    fun set(text: String?) {
-        onDone()
-        worker.change { core, at -> core.setDeadline(listOf(detail.id), text, at) }
-    }
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text("Deadline") },
-        text = {
-            Column {
-                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("fri, oct 20, in 2 weeks") }, modifier = Modifier.testTag("deadline-field"))
-                Text(if (typed.isBlank()) "" else meaning ?: "Not a day omagtd reads", color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-        },
-        confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) set(typed) }) { Text("Set") } },
-        dismissButton = {
-            Row {
-                if (detail.deadline != null) TextButton(onClick = { set(null) }) { Text("Clear") }
-                TextButton(onClick = onDone) { Text("Cancel") }
-            }
-        },
-    )
-}
-
-/** Every tag, ticked as the to-do has them, and a new one typed. */
-@Composable
-private fun TagsChooser(worker: CoreWorker, detail: TaskDetail, onDone: () -> Unit) {
-    val colors = LocalColors.current
-    var all by remember { mutableStateOf<List<String>>(emptyList()) }
-    var chosen by remember { mutableStateOf(detail.tags.toSet()) }
-    var typed by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { worker.run({ core -> core.tags() }) { all = it } }
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text("Tags") },
-        text = {
-            Column {
-                LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                    items(all) { tag ->
-                        val on = tag in chosen
-                        Row(
-                            Modifier.fillMaxWidth().clickable { chosen = if (on) chosen - tag else chosen + tag }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(if (on) "✓" else "", color = colors.accent, modifier = Modifier.width(24.dp))
-                            Text("#$tag", color = colors.cyan)
-                        }
-                    }
-                }
-                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("New tag") }, modifier = Modifier.testTag("new-tag"))
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val tags = (chosen + typed.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }).toList()
-                onDone()
-                worker.change { core, at -> core.setTags(listOf(detail.id), tags, at) }
-            }) { Text("Set") }
-        },
-        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
-    )
-}
-
-/** Where the to-do can go: the Inbox, areas, projects and their headings. */
-@Composable
-private fun MoveChooser(worker: CoreWorker, detail: TaskDetail, onChosen: (MoveRow?) -> Unit) {
-    val colors = LocalColors.current
-    var targets by remember { mutableStateOf<List<MoveRow>>(emptyList()) }
-    LaunchedEffect(Unit) { worker.run({ core -> core.moveTargets(detail.isProject, worker.clock.now()) }) { targets = it } }
-    AlertDialog(
-        onDismissRequest = { onChosen(null) },
-        title = { Text("Move") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                items(targets) { target ->
-                    Row(Modifier.fillMaxWidth().clickable { onChosen(target) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(target.label, color = colors.foreground, modifier = Modifier.weight(1f))
-                        Text(target.hint, color = colors.dim, fontSize = 13.sp)
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { onChosen(null) }) { Text("Cancel") } },
-    )
 }

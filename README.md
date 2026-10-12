@@ -224,6 +224,10 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
   checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
   else, or Back, to close it; what you typed is kept.
+- **Swipes:** swipe a to-do right for When (Today, Tomorrow, a day, Someday, Clear, or type
+  anything the computer's When takes, such as "fri 9am", its meaning shown as you type). Swipe left
+  to select it, tap more to add them, and act on all from the bar: When, Move, Tags, Complete,
+  Trash. Without swiping: When in the opened to-do, Select in the list's ⋮ menu.
 - **Completing:** tap a circle; Undo is right there.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.

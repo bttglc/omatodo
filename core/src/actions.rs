@@ -30,6 +30,17 @@ pub fn set_status(store: &Store, world: &World, task: &Task, status: Status, tod
     Ok(None)
 }
 
+/// Completes (or cancels) several to-dos at once, projects with their contents and without asking;
+/// when all already have that status, reopens them instead. Headings and repeat templates stay.
+pub fn set_status_all(store: &Store, world: &World, ids: &[i64], target: Status, today: Day, now: i64) -> Result<()> {
+    let tasks: Vec<&Task> = ids.iter().filter_map(|id| world.task(*id)).collect();
+    let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
+    for task in tasks.into_iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+        set_status(store, world, task, next, today, now, true)?;
+    }
+    Ok(())
+}
+
 /// Puts a to-do in When's place: Today, a day, Anytime, Someday or the Inbox. Taking a to-do whose
 /// deadline put it in Today out of Today keeps it out until the deadline changes; one already in
 /// Today keeps its place there.
@@ -95,6 +106,20 @@ mod tests {
         assert!(load_world(&store).unwrap().tasks.iter().all(|t| t.status == Status::Open), "nothing changed yet");
         assert_eq!(set_status(&store, &world, &task, Status::Completed, today, 10, true).unwrap(), None);
         assert!(load_world(&store).unwrap().tasks.iter().all(|t| t.status == Status::Completed), "with its to-dos");
+    }
+
+    #[test]
+    fn several_complete_together_or_reopen_when_all_were() {
+        let store = Store::in_memory().unwrap();
+        let project = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let tiles = store.insert(NewTask { title: "Tiles".into(), project: Some(project), start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let call = store.insert(NewTask { title: "Call".into(), start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let today = crate::domain::day::from_text("2026-10-12").unwrap();
+        let status = |id| load_world(&store).unwrap().task(id).unwrap().status;
+        set_status_all(&store, &load_world(&store).unwrap(), &[project, call], Status::Completed, today, 10).unwrap();
+        assert_eq!([status(project), status(tiles), status(call)], [Status::Completed; 3], "a project with its to-dos, no question");
+        set_status_all(&store, &load_world(&store).unwrap(), &[call], Status::Completed, today, 11).unwrap();
+        assert_eq!(status(call), Status::Open, "all were done: reopened");
     }
 
     #[test]

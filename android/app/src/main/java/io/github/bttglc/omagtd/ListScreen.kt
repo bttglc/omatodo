@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -62,6 +64,12 @@ fun ListScreen(worker: CoreWorker) {
     val typing by worker.typing.collectAsState()
     val opened by worker.opened.collectAsState()
     val detail by worker.detail.collectAsState()
+    val selecting by worker.selecting.collectAsState()
+    val selected by worker.selected.collectAsState()
+    var menu by remember { mutableStateOf(false) }
+    var whenFor by remember { mutableStateOf<List<Long>?>(null) }
+    var moveFor by remember { mutableStateOf<List<Long>?>(null) }
+    var tagsFor by remember { mutableStateOf<Pair<List<Long>, List<String>>?>(null) }
     var closing by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val list = rememberLazyListState()
@@ -78,6 +86,7 @@ fun ListScreen(worker: CoreWorker) {
     }
     BackHandler(enabled = typing != null) { worker.typing.value = null }
     BackHandler(enabled = opened != null) { worker.openTodo(null) }
+    BackHandler(enabled = selecting) { worker.select(false) }
 
     val rows = screen?.rows ?: emptyList()
     val place = screen?.place ?: ""
@@ -104,8 +113,17 @@ fun ListScreen(worker: CoreWorker) {
                     color = colors.bright,
                     fontWeight = FontWeight.Bold,
                     fontSize = 22.sp,
-                    modifier = Modifier.weight(1f).padding(end = 20.dp, top = 16.dp, bottom = 16.dp).testTag("list-title"),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp, top = 16.dp, bottom = 16.dp).testTag("list-title"),
                 )
+                Box {
+                    Box(
+                        Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "List menu" },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
+                    }
+                }
             }
             problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listTop = it.positionInRoot().y }, state = list) {
@@ -113,15 +131,31 @@ fun ListScreen(worker: CoreWorker) {
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
                     } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
-                        OpenTodo(worker, detail!!, onWhen = {})
+                        OpenTodo(worker, detail!!, onWhen = { whenFor = listOf(row.id) })
                     } else {
-                        Box(gapLine(index)) {
-                            // With a to-do open, a tap anywhere else closes it.
-                            ListRow(row, onTap = { worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null) }) { done ->
+                        val drawn = @Composable {
+                            // Selecting, a tap adds or takes out; with a to-do open, a tap anywhere else closes it.
+                            val onTap = {
+                                when {
+                                    selecting -> if (row.kind == RowKind.TASK) worker.toggle(row.id)
+                                    else -> worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null)
+                                }
+                            }
+                            ListRow(row, selected = row.id in selected, onTap = onTap) { done ->
                                 worker.setDone(row.id, done, confirmed = false) { result ->
                                     if (result is DoneResult.Ask) closing = row.id to result.question
                                 }
                             }
+                        }
+                        if (row.kind == RowKind.TASK) {
+                            SwipeRow(
+                                gapLine(index).testTag("row-${row.id}"),
+                                onRight = { whenFor = listOf(row.id) },
+                                onLeft = { if (selecting) worker.toggle(row.id) else worker.select(true, row.id) },
+                                content = drawn,
+                            )
+                        } else {
+                            Box(gapLine(index)) { drawn() }
                         }
                     }
                 }
@@ -129,9 +163,30 @@ fun ListScreen(worker: CoreWorker) {
                 item {
                     Spacer(
                         gapLine(rows.size).fillMaxWidth().height(96.dp).testTag("list-end")
-                            .clickable(interactionSource = null, indication = null) { worker.openTodo(null); worker.typing.value = null },
+                            .clickable(interactionSource = null, indication = null) {
+                                worker.openTodo(null)
+                                worker.typing.value = null
+                            },
                     )
                 }
+            }
+            if (selecting) {
+                val ids = selected.toList()
+                SelectionBar(
+                    selected.size,
+                    onWhen = { whenFor = ids },
+                    onMove = { moveFor = ids },
+                    onTags = { worker.run({ core -> core.detail(ids.first(), worker.clock.now()).tags }) { tagsFor = ids to it } },
+                    onComplete = {
+                        worker.select(false)
+                        worker.change("Completed") { core, at -> core.complete(ids, at) }
+                    },
+                    onTrash = {
+                        worker.select(false)
+                        worker.change("Trashed") { core, at -> core.trash(ids, at) }
+                    },
+                    onDone = { worker.select(false) },
+                )
             }
         }
         // Clear of the + button, so Undo is never under it.
@@ -139,7 +194,7 @@ fun ListScreen(worker: CoreWorker) {
         if (dragging) {
             InboxTarget(Modifier.align(Alignment.BottomStart).padding(20.dp), over = drop == Drop.Inbox) { inboxBounds = it }
         }
-        if (screen?.addHint != null) {
+        if (screen?.addHint != null && !selecting) {
             PlusButton(
                 Modifier.align(Alignment.BottomEnd).padding(20.dp),
                 dropAt = { at -> if (inboxBounds?.contains(at) == true) Drop.Inbox else Drop.Gap(gapAt(list, listTop, rows.size, at.y)) },
@@ -169,6 +224,20 @@ fun ListScreen(worker: CoreWorker) {
         }
     }
 
+    whenFor?.let { ids -> WhenChooser(worker, ids, onSet = { if (selecting) worker.select(false) }) { whenFor = null } }
+    moveFor?.let { ids ->
+        MoveChooser(worker, ids, projects = false) { moved ->
+            moveFor = null
+            if (moved) worker.select(false)
+        }
+    }
+    tagsFor?.let { (ids, given) ->
+        TagsChooser(worker, ids, given) {
+            tagsFor = null
+            worker.select(false)
+        }
+    }
+
     closing?.let { (id, question) ->
         AlertDialog(
             onDismissRequest = { closing = null },
@@ -185,7 +254,7 @@ fun ListScreen(worker: CoreWorker) {
 }
 
 @Composable
-private fun ListRow(row: RowView, onTap: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle: (Boolean) -> Unit) {
     val colors = LocalColors.current
     val tap = Modifier.clickable(interactionSource = null, indication = null, onClick = onTap)
     when (row.kind) {
@@ -196,7 +265,7 @@ private fun ListRow(row: RowView, onTap: () -> Unit, onToggle: (Boolean) -> Unit
         RowKind.EMPTY -> Text(row.title, color = colors.dim, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
         RowKind.INFO -> Text(row.title, color = colors.dim, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp))
         RowKind.TASK -> Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().background(if (selected) colors.selection else colors.background).padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val verb = if (row.done) "Reopen" else "Complete"

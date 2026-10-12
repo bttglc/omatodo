@@ -740,6 +740,12 @@ impl Omagtd {
         self.change(|store, _, _| ids.iter().try_for_each(|id| store.move_task(*id, destination, at.seconds())), at)
     }
 
+    /// Completes several to-dos at once (projects with their contents), or reopens them when all
+    /// were done: the selection bar's Complete, one undo step.
+    pub fn complete(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
+        self.change(|store, world, ctx| actions::set_status_all(store, world, &ids, Status::Completed, ctx.today, at.seconds()), at)
+    }
+
     pub fn trash(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
         self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_trashed(*id, true, at.seconds())), at)
     }

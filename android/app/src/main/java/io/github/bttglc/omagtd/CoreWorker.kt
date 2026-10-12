@@ -53,6 +53,9 @@ class CoreWorker(
     val atHome = MutableStateFlow(true)
     /** The row being typed in the open list, if one is open. */
     val typing = MutableStateFlow<Typing?>(null)
+    /** Selecting (after a swipe left, or Select in the list's menu), and what is selected. */
+    val selecting = MutableStateFlow(false)
+    val selected = MutableStateFlow<Set<Long>>(emptySet())
     /** The to-do opened in place, and everything about it. */
     val opened = MutableStateFlow<Long?>(null)
     val detail = MutableStateFlow<uniffi.omagtd_ffi.TaskDetail?>(null)
@@ -96,6 +99,7 @@ class CoreWorker(
         atHome.value = false
         typing.value = null
         opened.value = null
+        select(false)
         refresh()
     }
 
@@ -104,7 +108,23 @@ class CoreWorker(
         atHome.value = true
         typing.value = null
         opened.value = null
+        select(false)
         refresh()
+    }
+
+    /** Starts selecting (with `id` selected), or stops. */
+    fun select(on: Boolean, id: Long? = null) {
+        selecting.value = on
+        selected.value = if (on && id != null) setOf(id) else emptySet()
+        if (on) {
+            typing.value = null
+            opened.value = null
+        }
+    }
+
+    /** Adds a to-do to the selection, or takes it out. */
+    fun toggle(id: Long) {
+        selected.value = if (id in selected.value) selected.value - id else selected.value + id
     }
 
     /** Opens a to-do in place (closing the typed row), or closes it (`null`). */
