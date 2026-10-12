@@ -7,6 +7,7 @@ use chrono::{DateTime, Local};
 use crate::domain::day::Day;
 use crate::domain::parse::DateOrder;
 use crate::domain::repeat;
+use crate::domain::sections::SectionKey;
 use crate::domain::task::{Kind, Start};
 use crate::domain::title::{self, NewName, ParsedTitle, Places, Schedule, SpanKind};
 use crate::domain::when::{placement, When};
@@ -281,7 +282,18 @@ pub enum Added {
 /// today; Upcoming: tomorrow; Someday: later; a project or area: inside it) unless the line names
 /// a project or area; it comes last in its list. A line naming something new is asked about first
 /// (`create_new`: `None` asks, `Some(true)` creates it, `Some(false)` keeps the words as text).
-pub fn add_in(store: &Store, place: Place, line: &str, create_new: Option<bool>, today: Day, now: i64, order: DateOrder) -> Result<Added> {
+/// Where in a list a line is typed, beyond the list itself: under a section (a project or an area in
+/// Anytime and Someday, a heading in a project), on a day (Upcoming), and in a list narrowed to a
+/// tag, that tag (so what is added stays in view).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Spot {
+    pub section: Option<SectionKey>,
+    pub day: Option<Day>,
+    pub tag: Option<i64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn add_in(store: &Store, place: Place, spot: &Spot, line: &str, create_new: Option<bool>, today: Day, now: i64, order: DateOrder) -> Result<Added> {
     if matches!(place, Place::List(ListId::Logbook | ListId::Trash)) {
         return Ok(Added::Nothing);
     }
@@ -303,14 +315,36 @@ pub fn add_in(store: &Store, place: Place, line: &str, create_new: Option<bool>,
     }
     let parsed = &plan.parsed;
     let mut new = NewTask { title: parsed.title.clone(), now: ts, ..NewTask::default() };
+    let in_section = |new: &mut NewTask| match spot.section {
+        Some(SectionKey::Project(p)) => new.project = Some(p),
+        Some(SectionKey::Area(a)) => new.area = Some(a),
+        _ => {}
+    };
     match place {
         Place::List(ListId::Inbox) => new.start = Start::Inbox,
         Place::List(ListId::Today) => (new.start, new.start_date) = (Start::Anytime, Some(today)),
-        Place::List(ListId::Anytime) => new.start = Start::Anytime,
-        Place::List(ListId::Someday) => new.start = Start::Later,
-        Place::List(ListId::Upcoming) => (new.start, new.start_date) = (Start::Later, Some(today + chrono::Duration::days(1))),
+        Place::List(ListId::Anytime) => {
+            new.start = Start::Anytime;
+            in_section(&mut new);
+        }
+        Place::List(ListId::Someday) => {
+            new.start = Start::Later;
+            in_section(&mut new);
+        }
+        Place::List(ListId::Upcoming) => {
+            let day = spot.day.or(match spot.section {
+                Some(SectionKey::Day(d) | SectionKey::Range(d, _)) => Some(d),
+                _ => None,
+            });
+            (new.start, new.start_date) = (Start::Later, Some(day.unwrap_or(today + chrono::Duration::days(1))));
+        }
         Place::List(ListId::Logbook | ListId::Trash) => return Ok(Added::Nothing),
-        Place::Project(project) => (new.start, new.project) = (Start::Anytime, Some(project)),
+        Place::Project(project) => {
+            (new.start, new.project) = (Start::Anytime, Some(project));
+            if let Some(SectionKey::Heading(h)) = spot.section {
+                new.heading = Some(h);
+            }
+        }
         Place::Area(area) => (new.start, new.area) = (Start::Anytime, Some(area)),
     }
     // Markers name the container outright; leaving the Inbox makes it Anytime.
@@ -326,8 +360,14 @@ pub fn add_in(store: &Store, place: Place, line: &str, create_new: Option<bool>,
     new.index = last(&|t| (t.project == project && t.area == area && t.kind == Kind::Todo).then_some(t.index));
     new.today_index = last(&|t| Some(t.today_index));
     let id = store.insert(new)?;
-    if !plan.tags.is_empty() {
-        store.set_task_tags(id, &plan.tags)?;
+    let mut tags = plan.tags.clone();
+    if let Some(tag) = spot.tag.and_then(|t| store.all_tags().ok()?.into_iter().find(|g| g.id == t))
+        && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag.title))
+    {
+        tags.push(tag.title);
+    }
+    if !tags.is_empty() {
+        store.set_task_tags(id, &tags)?;
     }
     if let Some(when) = parsed.schedule.when {
         store.apply_placement(id, &placement(when, today), ts)?;
@@ -354,7 +394,40 @@ mod tests {
     }
 
     fn add(store: &Store, place: Place, line: &str, create_new: Option<bool>) -> Added {
-        add_in(store, place, line, create_new, now().date_naive(), now().timestamp(), DateOrder::YearMonthDay).unwrap()
+        add_at(store, place, &Spot::default(), line, create_new)
+    }
+
+    fn add_at(store: &Store, place: Place, spot: &Spot, line: &str, create_new: Option<bool>) -> Added {
+        add_in(store, place, spot, line, create_new, now().date_naive(), now().timestamp(), DateOrder::YearMonthDay).unwrap()
+    }
+
+    fn task(store: &Store, added: Added) -> crate::domain::task::Task {
+        let Added::Task { id, .. } = added else { panic!("{added:?}") };
+        store.all_tasks().unwrap().into_iter().find(|t| t.id == id).unwrap()
+    }
+
+    #[test]
+    fn a_line_typed_under_a_section_joins_it() {
+        let store = Store::in_memory().unwrap();
+        let home = store.insert_area("Home").unwrap();
+        let kitchen = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let later = store.insert(NewTask { title: "Later".into(), kind: Kind::Heading, project: Some(kitchen), start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let errand = store.all_tags().unwrap().len();
+        assert_eq!(errand, 0);
+        let in_area = task(&store, add_at(&store, Place::List(ListId::Anytime), &Spot { section: Some(SectionKey::Area(home)), ..Spot::default() }, "Fix door", None));
+        assert_eq!(in_area.area, Some(home));
+        let in_project = task(&store, add_at(&store, Place::List(ListId::Someday), &Spot { section: Some(SectionKey::Project(kitchen)), ..Spot::default() }, "Paint", None));
+        assert_eq!(in_project.project, Some(kitchen));
+        let under = task(&store, add_at(&store, Place::Project(kitchen), &Spot { section: Some(SectionKey::Heading(later)), ..Spot::default() }, "Tiles", None));
+        assert_eq!(under.heading, Some(later));
+        let day = now().date_naive() + chrono::Duration::days(5);
+        let on_day = task(&store, add_at(&store, Place::List(ListId::Upcoming), &Spot { day: Some(day), ..Spot::default() }, "Dentist", None));
+        assert_eq!(on_day.start_date, Some(day));
+        store.set_task_tags(on_day.id, &["errand".to_string()]).unwrap();
+        let tag = store.all_tags().unwrap()[0].id;
+        let tagged = task(&store, add_at(&store, Place::List(ListId::Anytime), &Spot { tag: Some(tag), ..Spot::default() }, "Stamps", None));
+        let world = World::new(store.all_tasks().unwrap(), store.all_areas().unwrap()).with_tags(store.all_tags().unwrap(), store.task_tag_links().unwrap());
+        assert!(world.has_tag(&tagged, tag), "a list narrowed to a tag keeps what is added in view");
     }
 
     #[test]

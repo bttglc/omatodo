@@ -87,7 +87,7 @@ class ShareInTest {
         val now = java.time.LocalDateTime.now()
         val title = "Project ${System.nanoTime()}"
         val project = core.addProject(title, null, moment())
-        core.insert("Still open", "project:$project", uniffi.omagtd_ffi.Insert.End, null, moment())
+        core.insert("Still open", "project:$project", uniffi.omagtd_ffi.Insert.End, null, null, moment())
         core.setWhen(listOf(project), "today %02d:%02d".format(now.hour, now.minute), moment())
         Reminders.ring(context, core, moment())
         val notifications = context.getSystemService(android.app.NotificationManager::class.java)

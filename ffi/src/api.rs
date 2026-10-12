@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{FixedOffset, TimeZone};
 use omagtd_core::actions;
-use omagtd_core::capture::{add_in, day_words, describe, meaning, Added};
+use omagtd_core::capture::{add_in, day_words, describe, meaning, Added, Spot};
 use omagtd_core::domain::day;
 use omagtd_core::domain::repeat;
 use omagtd_core::domain::sidebar::place_title;
@@ -550,7 +550,7 @@ impl Omagtd {
         let mut inner = self.lock();
         let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
         let snapshot = inner.store.snapshot()?;
-        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
+        let added = add_in(&inner.store, place, &Spot::default(), &line, create_new, at.today(), at.seconds(), inner.date_order())?;
         Ok(match added {
             Added::Task { id, destination } => {
                 inner.keep(snapshot);
@@ -898,12 +898,14 @@ impl Omagtd {
         self.change(|store, world, ctx| actions::trash_all(store, world, &ids, ctx.today, at.seconds()), at)
     }
 
-    /// Adds a to-do from a line where the + button was dropped (see `add` for the line).
-    pub fn insert(&self, line: String, place: String, position: Insert, create_new: Option<bool>, at: Moment) -> Outcome<AddResult> {
+    /// Adds a to-do from a line where the + button was dropped (see `add` for the line). In a list
+    /// narrowed to `tag`, the new to-do takes it, so it stays in view.
+    pub fn insert(&self, line: String, place: String, position: Insert, create_new: Option<bool>, tag: Option<i64>, at: Moment) -> Outcome<AddResult> {
         let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;
         let mut inner = self.lock();
         let snapshot = inner.store.snapshot()?;
-        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
+        let spot = Spot { tag, ..Spot::default() };
+        let added = add_in(&inner.store, place, &spot, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
         let Added::Task { id, destination } = added else {
             return Ok(match added {
                 Added::Ask(question) => AddResult::Ask { question },

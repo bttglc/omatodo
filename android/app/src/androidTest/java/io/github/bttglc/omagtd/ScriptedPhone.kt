@@ -52,7 +52,7 @@ class ScriptedPhone {
     fun structure() {
         val core = core()
         val project = core.addProject("Phone project", null, moment())
-        val added = core.insert("Phone task", "project:$project", uniffi.omagtd_ffi.Insert.End, null, moment())
+        val added = core.insert("Phone task", "project:$project", uniffi.omagtd_ffi.Insert.End, null, null, moment())
         val task = (added as uniffi.omagtd_ffi.AddResult.Added).id
         val item = core.addCheck(task, "Phone item", null, moment())
         core.setCheck(item, true, moment())

@@ -1943,10 +1943,11 @@ impl App {
         Ok(())
     }
 
-    /// Creates a to-do from a typed line next to `anchor` (below, or `above`), in the container
-    /// that `selected` and `key` stand for unless the line names one. What the line names new is
-    /// created first with `create_new`, or else read as text. Returns its id and whether it joined
-    /// the anchor's ordering group, or `None` when nothing was created.
+    /// Creates a to-do from a typed line next to `anchor` (below, or `above`), where the list puts
+    /// it (the core's `add_in`: the section `key` stands for, the selected day, the narrowing tag)
+    /// unless the line names a place. What the line names new is created first with `create_new`,
+    /// or else read as text. Returns its id and whether it joined the anchor's ordering group, or
+    /// `None` when nothing was created.
     #[allow(clippy::too_many_arguments)]
     fn create_at(
         &mut self,
@@ -1958,86 +1959,19 @@ impl App {
         create_new: bool,
         now: DateTime<Local>,
     ) -> Result<Option<(i64, bool)>> {
-        let today = self.ctx.today;
-        let mut parsed = self.parse_title(title);
-        if !parsed.new_names.is_empty() {
-            if create_new && !parsed.title.is_empty() {
-                crate::capture::create_names(&self.store, &parsed, now.timestamp())?;
-                self.reload_world()?;
-                parsed = self.parse_title(title);
-            } else {
-                parsed = title::parse_keeping_text(title, &Places::from_world(&self.world), today, self.config.date_order);
-            }
-        }
-        let title = parsed.title.as_str();
-        if title.is_empty() {
-            return Ok(None);
-        }
-        let mut new = NewTask { title: title.to_string(), now: now.timestamp(), ..NewTask::default() };
-        let container_from_key = |new: &mut NewTask| match key {
-            Some(SectionKey::Project(p)) => new.project = Some(*p),
-            Some(SectionKey::Area(a)) => new.area = Some(*a),
-            _ => {}
-        };
-        match self.place {
-            Place::List(ListId::Inbox) => new.start = Start::Inbox,
-            Place::List(ListId::Today) => {
-                new.start = Start::Anytime;
-                new.start_date = Some(today);
-            }
-            Place::List(ListId::Anytime) => {
-                new.start = Start::Anytime;
-                container_from_key(&mut new);
-            }
-            Place::List(ListId::Someday) => {
-                new.start = Start::Later;
-                container_from_key(&mut new);
-            }
-            Place::List(ListId::Upcoming) => {
-                let date = selected.and_then(|t| t.start_date).or(match key {
-                    Some(SectionKey::Day(d)) | Some(SectionKey::Range(d, _)) => Some(*d),
-                    _ => None,
-                });
-                new.start = Start::Later;
-                new.start_date = Some(date.unwrap_or(today + chrono::Duration::days(1)));
-            }
-            Place::List(ListId::Logbook | ListId::Trash) => return Ok(None),
-            Place::Project(project) => {
-                new.start = Start::Anytime;
-                new.project = Some(project);
-                if let Some(SectionKey::Heading(h)) = key {
-                    new.heading = Some(*h);
-                }
-            }
-            Place::Area(area) => {
-                new.start = Start::Anytime;
-                new.area = Some(area);
-            }
-        }
-        // Markers name the container outright; leaving the Inbox makes it Anytime (as `m` does).
-        let marked = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
-        if marked.is_some() {
-            (new.project, new.area, new.heading) = (parsed.project, parsed.area, None);
-            if new.start == Start::Inbox {
-                new.start = Start::Anytime;
-            }
-            let (project, area) = (new.project, new.area);
-            new.index = self.next_index(|t| t.project == project && t.area == area && t.kind == Kind::Todo);
-        }
-        let id = self.store.insert(new)?;
-        // In a tag-filtered list the new to-do takes the tag, so it stays in view.
-        let mut tags: Vec<String> = parsed.tags.iter().filter_map(|t| self.world.tag(*t)).map(|t| t.title.clone()).collect();
-        if let Some(tag) = self.tag_filter.and_then(|t| self.world.tag(t))
-            && !tags.contains(&tag.title)
-        {
-            tags.push(tag.title.clone());
-        }
-        if !tags.is_empty() {
-            self.store.set_task_tags(id, &tags)?;
-        }
-
-        // Position it next to the selection within its ordering group.
+        let spot = crate::capture::Spot { section: key.cloned(), day: selected.and_then(|t| t.start_date), tag: self.tag_filter };
+        let added = crate::capture::add_in(&self.store, self.place, &spot, title, Some(create_new), self.ctx.today, now.timestamp(), self.config.date_order)?;
+        let crate::capture::Added::Task { id, .. } = added else { return Ok(None) };
         self.reload_world()?;
+        // What the line said, for the status line (names it created are known now).
+        let parsed = self.parse_title(title);
+        let parsed = if parsed.new_names.is_empty() {
+            parsed
+        } else {
+            title::parse_keeping_text(title, &Places::from_world(&self.world), self.ctx.today, self.config.date_order)
+        };
+        // Position it next to the selection within its ordering group (a schedule may have taken
+        // it out of this list).
         let created = self.world.task(id).cloned().expect("just inserted");
         let group = self.order_group(&created);
         let in_view = group.contains(&id);
@@ -2054,19 +1988,11 @@ impl App {
         }
         self.select_id = Some(id);
         let mut notes = parsed.notes.clone();
-        if let Some(place) = marked {
+        if let Some(place) = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area)) {
             notes.insert(0, format!("Added to {}", self.place_title(place)));
         }
         if !notes.is_empty() {
             self.status = Some(notes.join(" · "));
-        }
-        // A schedule at the end of the title applies too ("Standup weekdays 9:30 by fri").
-        if parsed.schedule != title::Schedule::default() {
-            self.apply_schedule(id, &parsed.schedule, now)?;
-            // A schedule may take it out of this list.
-            self.reload_world()?;
-            let scheduled = self.world.task(id).cloned().expect("just inserted");
-            return Ok(Some((id, in_view && self.order_group(&scheduled).contains(&id))));
         }
         Ok(Some((id, in_view)))
     }

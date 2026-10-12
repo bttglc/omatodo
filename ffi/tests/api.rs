@@ -320,15 +320,15 @@ fn dropped_between_rows_lands_there() {
     let p = fresh();
     let first = added(&p.app, "First", "today");
     added(&p.app, "Third", "today");
-    p.app.insert("Second".into(), "today".into(), Insert::After { id: first }, Some(true), at(0)).unwrap();
+    p.app.insert("Second".into(), "today".into(), Insert::After { id: first }, Some(true), None, at(0)).unwrap();
     assert_eq!(titles(&p.app, "today"), ["First", "Second", "Third"]);
-    p.app.insert("Zero".into(), "today".into(), Insert::Top, Some(true), at(0)).unwrap();
+    p.app.insert("Zero".into(), "today".into(), Insert::Top, Some(true), None, at(0)).unwrap();
     assert_eq!(titles(&p.app, "today")[0], "Zero");
     // Under a heading in a project.
     added(&p.app, "Kitchen +Kitchen", "inbox");
     let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
     let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
-    p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), at(0)).unwrap();
+    p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), None, at(0)).unwrap();
     let rows = p.app.view(kitchen, at(0)).unwrap().rows;
     let buy = rows.iter().position(|r| r.title == "Buy").unwrap();
     assert_eq!(rows[buy + 1].title, "Tiles", "{rows:?}");
@@ -393,7 +393,7 @@ fn each_row_says_where_a_drop_below_it_goes() {
     added(&p.app, "Kitchen +Kitchen", "inbox");
     let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
     let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
-    let tiles = match p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), at(0)).unwrap() {
+    let tiles = match p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), None, at(0)).unwrap() {
         AddResult::Added { id, .. } => id,
         other => panic!("{other:?}"),
     };
@@ -414,7 +414,7 @@ fn a_drop_joins_the_heading_or_day_it_lands_in() {
     added(&p.app, "Kitchen +Kitchen", "inbox");
     let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
     let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
-    let insert = |line: &str, place: &str, position: Insert| match p.app.insert(line.into(), place.into(), position, Some(true), at(0)).unwrap() {
+    let insert = |line: &str, place: &str, position: Insert| match p.app.insert(line.into(), place.into(), position, Some(true), None, at(0)).unwrap() {
         AddResult::Added { id, .. } => id,
         other => panic!("{other:?}"),
     };
@@ -539,7 +539,7 @@ fn only_a_project_is_closed_as_one() {
 fn closing_a_project_asks_and_undoes() {
     let p = fresh();
     let kitchen = p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
-    let tiles = ok_id(p.app.insert("Tiles".into(), format!("project:{kitchen}"), Insert::End, None, at(0)).unwrap());
+    let tiles = ok_id(p.app.insert("Tiles".into(), format!("project:{kitchen}"), Insert::End, None, None, at(0)).unwrap());
     match p.app.close_project(kitchen, false, false, at(0)).unwrap() {
         DoneResult::Ask { question } => assert!(question.contains("Kitchen"), "{question}"),
         other => panic!("{other:?}"),
@@ -701,7 +701,7 @@ fn a_heading_lands_where_it_was_dropped() {
     let kitchen = format!("project:{}", p.app.add_project("Kitchen".into(), None, at(0)).unwrap());
     let buy = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
     let build = p.app.add_heading(kitchen.clone(), "Build".into(), at(0)).unwrap();
-    let tiles = ok_id(p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: buy }, Some(true), at(0)).unwrap());
+    let tiles = ok_id(p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: buy }, Some(true), None, at(0)).unwrap());
     let headings = |p: &Phone| {
         p.app.view(kitchen.clone(), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Header && !r.title.is_empty()).map(|r| r.title).collect::<Vec<_>>()
     };
@@ -756,4 +756,14 @@ fn a_selection_follows_the_computers_rules() {
     p.app.set_when_choice(vec![water, milk], WhenChoice::Today, at(0)).unwrap();
     assert_eq!(p.app.detail(water, at(0)).unwrap().when, before);
     assert_eq!(p.app.detail(milk, at(0)).unwrap().when, "Today");
+}
+
+#[test]
+fn a_to_do_added_in_a_list_narrowed_to_a_tag_stays_in_view() {
+    let p = fresh();
+    added(&p.app, "Stamps #errand", "anytime");
+    let tag = p.app.search("errand".into(), false, at(0)).unwrap().into_iter().find_map(|r| r.target.strip_prefix("tag:").and_then(|t| t.parse::<i64>().ok())).expect("the tag");
+    p.app.insert("Bread".into(), "anytime".into(), Insert::End, Some(true), Some(tag), at(0)).unwrap();
+    let shown: Vec<String> = p.app.view_tagged("anytime".into(), Some(tag), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Task).map(|r| r.title).collect();
+    assert!(shown.contains(&"Bread".to_string()), "{shown:?}");
 }

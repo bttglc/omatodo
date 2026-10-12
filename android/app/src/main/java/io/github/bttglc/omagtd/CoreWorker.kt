@@ -216,9 +216,10 @@ class CoreWorker(
         }) { if (it != null) preview.value = it }
     }
 
-    /** Adds a typed line where the + button was dropped (or at the end). */
+    /** Adds a typed line where the + button was dropped (or at the end); in a list narrowed to a tag, with that tag. */
     fun insert(line: String, into: String, position: Insert, createNew: Boolean?, done: (AddResult) -> Unit) {
-        run({ core -> core.insert(line, into, position, createNew, clock.now()) }) { result ->
+        val narrowed = tag.value.takeIf { into == place.value }
+        run({ core -> core.insert(line, into, position, createNew, narrowed, clock.now()) }) { result ->
             done(result)
             if (result is AddResult.Added) {
                 refresh()

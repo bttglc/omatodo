@@ -99,7 +99,7 @@ class StructureTest {
     fun dropFarLeftMakesAHeading() {
         val w = worker()
         val kitchen = w.core.addProject("Kitchen", null, clock.now())
-        w.core.insert("Tiles", "project:$kitchen", Insert.End, null, clock.now())
+        w.core.insert("Tiles", "project:$kitchen", Insert.End, null, null, clock.now())
         w.core.addHeading("project:$kitchen", "Build", clock.now())
         show(w, "project:$kitchen")
         dragPlusTo(Offset(12f, bounds("Tiles").bottom + 4f))
@@ -145,7 +145,7 @@ class StructureTest {
     fun completeProjectAsksFirst() {
         val w = worker()
         val kitchen = w.core.addProject("Kitchen", null, clock.now())
-        w.core.insert("Tiles", "project:$kitchen", Insert.End, null, clock.now())
+        w.core.insert("Tiles", "project:$kitchen", Insert.End, null, null, clock.now())
         show(w, "project:$kitchen")
         rule.onNodeWithContentDescription("List menu").performClick()
         rule.onNodeWithText("Complete project").performClick()
