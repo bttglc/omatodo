@@ -16,6 +16,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -277,7 +279,10 @@ fun PaletteList(names: List<String>, current: String?, onClose: () -> Unit, onCh
 @Composable
 private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
     val colors = LocalColors.current
-    Row(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onChoose), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
         if (chosen) Text("✓", color = colors.accent)
     }

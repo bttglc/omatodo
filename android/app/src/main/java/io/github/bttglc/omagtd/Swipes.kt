@@ -1,5 +1,8 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -65,6 +68,13 @@ fun SwipeRow(
     val letGo by rememberUpdatedState(onLetGo)
     Box(
         modifier
+            // TalkBack can't swipe a row: the same actions, offered as its actions.
+            .semantics {
+                customActions = listOfNotNull(
+                    right?.let { act -> CustomAccessibilityAction("When") { act(); true } },
+                    left?.let { act -> CustomAccessibilityAction("Select") { act(); true } },
+                )
+            }
             .onGloballyPositioned { top = it.positionInRoot().y }
             .pointerInput(onRight != null || onLeft != null) {
                 if (onRight == null && onLeft == null) return@pointerInput

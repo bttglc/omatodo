@@ -1,6 +1,9 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +96,10 @@ private fun Heading(text: String) {
 @Composable
 private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
     val colors = LocalColors.current
-    Row(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onChoose), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
         if (chosen) Text("✓", color = colors.accent)
     }
@@ -101,8 +107,12 @@ private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
 
 @Composable
 private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(48.dp).clickable { onChange(!on) }, verticalAlignment = Alignment.CenterVertically) {
+    // One control for TalkBack: the label, a switch, and whether it is on.
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, color = LocalColors.current.foreground, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = onChange)
+        Switch(checked = on, onCheckedChange = null)
     }
 }
