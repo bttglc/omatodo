@@ -109,18 +109,26 @@ class ShareInTest {
         assertTrue(core.detail(project, moment()).done)
     }
 
+    /** Starts omagtd and waits until it shows something (home or a list). */
+    private fun launchAnywhere(intent: Intent) {
+        ActivityScenario.launch<MainActivity>(intent.setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        rule.waitUntil(10_000) {
+            listOf("list-title", "home").any { tag -> runCatching { rule.onNodeWithTag(tag).assertExists() }.isSuccess }
+        }
+    }
+
     /** Another app can't complete anything: the action sent straight to omagtd is ignored. */
     @Test
     fun anotherAppCantCompleteAProject() {
         val title = "Outside ${System.nanoTime()}"
         val project = core.addProject(title, null, moment())
-        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, project))
+        launchAnywhere(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, project))
         rule.waitForIdle()
         Thread.sleep(1_000)
         assertFalse("still open", core.detail(project, moment()).done)
         val milk = core.add("Milk ${System.nanoTime()}", "inbox", true, moment())
         val id = (milk as uniffi.omagtd_ffi.AddResult.Added).id
-        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, id))
+        launchAnywhere(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, id))
         rule.waitForIdle()
         Thread.sleep(1_000)
         assertFalse("a to-do neither", core.detail(id, moment()).done)
