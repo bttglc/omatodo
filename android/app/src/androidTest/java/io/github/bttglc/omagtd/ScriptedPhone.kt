@@ -84,7 +84,7 @@ class ScriptedFromComputer {
         val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "scripted-phone", DocumentFolder(Folders.context, tree), FileSafe(dir))
         core.syncRound(moment())
         val title = args.getString("title") ?: error("title")
-        val next = core.nextAlarm(moment()) ?: error("no alarm waiting")
+        val next = core.nextAlarm(moment())?.let { Reminders.alarmMs(it) } ?: error("no alarm waiting")
         val rang = core.ring(moment(next + 1_000)).map { it.title }
         assertTrue("at its alarm the phone rings $rang, not $title", title in rang)
     }

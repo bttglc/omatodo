@@ -31,13 +31,20 @@ object Reminders {
         val ring = PendingIntent.getBroadcast(
             context, 0, Intent(context, AlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val next = runCatching { core.nextAlarm(at) }.getOrNull()
+        val next = runCatching { core.nextAlarm(at) }.getOrNull()?.let { alarmMs(it) }
         when {
             next == null -> alarms.cancel(ring)
             Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms() -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, ring)
             else -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, ring)
         }
     }
+
+    /**
+     * The moment of a local date and time (`YYYY-MM-DDTHH:MM`, as the core says when the next
+     * notice is) in the phone's time zone, DST included: 9:00 stays 9:00 across a clock change.
+     */
+    fun alarmMs(local: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long =
+        java.time.LocalDateTime.parse(local).atZone(zone).toInstant().toEpochMilli()
 
     /**
      * What is due now, posted and the next alarm set: when an alarm goes off, after a reboot (a
@@ -141,7 +148,10 @@ class DoneReceiver : BroadcastReceiver() {
     }
 }
 
-/** After a reboot or an update, alarms are gone: ring what was missed, and set the next one again. */
+/**
+ * After a reboot or an update, alarms are gone; after the clock or the time zone changes, they are
+ * at the wrong moment: ring what was missed, and set the next one again.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext

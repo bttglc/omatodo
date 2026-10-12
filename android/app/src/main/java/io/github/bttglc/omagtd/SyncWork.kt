@@ -8,13 +8,13 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
-/** A sync round every 15 minutes while the app isn't open (WorkManager: no Google services needed). */
+/** Every 15 minutes while the app isn't open: a sync round, the next alarm, the widget (WorkManager: no Google services needed). */
 class SyncWork(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val core = Core.attempt(applicationContext).getOrNull() ?: return Result.success()
-        if (core.syncSetup() !is uniffi.omagtd_ffi.SyncSetup.On) return Result.success()
         core.places(moment())
-        core.syncRound(moment())
+        if (core.syncSetup() is uniffi.omagtd_ffi.SyncSetup.On) core.syncRound(moment())
+        // Even without sync: the alarm is set again, so a reminder never waits on a stale moment.
         Reminders.schedule(applicationContext, core)
         TodayWidget.update(applicationContext, core, moment())
         return Result.success()

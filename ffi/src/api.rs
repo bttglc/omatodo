@@ -1013,11 +1013,13 @@ impl Omagtd {
         Ok(found.into_iter().take(50).map(|(_, row)| row).collect())
     }
 
-    /// When the phone should next wake to give a notice (Unix ms); none when nothing waits.
-    pub fn next_alarm(&self, at: Moment) -> Outcome<Option<i64>> {
+    /// When the phone should next wake to give a notice, as local date and time
+    /// (`YYYY-MM-DDTHH:MM`); none when nothing waits. The phone places it with its own time zone
+    /// rules: the offset now may not be the offset then (a DST change, a flight).
+    pub fn next_alarm(&self, at: Moment) -> Outcome<Option<String>> {
         let inner = self.lock();
         let next = notify::next_due(&inner.store, &inner.notices(), at.local())?;
-        Ok(next.and_then(|local| at.offset().from_local_datetime(&local).single()).map(|t| t.timestamp_millis()))
+        Ok(next.map(|local| local.format("%Y-%m-%dT%H:%M").to_string()))
     }
 
     /// The notices due now, each given once (marked as given).

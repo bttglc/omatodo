@@ -365,8 +365,11 @@ fn search_lights_the_right_letters() {
 fn notices_ring_once() {
     let p = fresh();
     let id = added(&p.app, "Call mom today 11:30", "inbox");
-    let next = p.app.next_alarm(at(0)).unwrap().unwrap_or_else(|| panic!("a reminder waits: {:?}", p.app.detail(id, at(0)).unwrap()));
-    assert_eq!(next, MS + 90 * 60_000, "11:30 local (UTC+2) is 09:30 UTC, 90 minutes after 08:00 UTC");
+    let local = p.app.next_alarm(at(0)).unwrap().unwrap_or_else(|| panic!("a reminder waits: {:?}", p.app.detail(id, at(0)).unwrap()));
+    // The local time, for the phone to place with its own time zone rules (a DST change between
+    // now and then, or a flight, moves the moment; the reminder stays at 11:30 where the phone is).
+    assert_eq!(local, "2026-10-12T11:30");
+    let next = MS + 90 * 60_000; // 11:30 at UTC+2 is 09:30 UTC, 90 minutes after 08:00 UTC
     let rang = p.app.ring(Moment { ms: next + 1000, offset_minutes: 120 }).unwrap();
     assert_eq!(rang.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Call mom"]);
     assert_eq!(rang[0].id, Some(id), "Done on the notification needs the to-do");

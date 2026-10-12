@@ -15,6 +15,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import java.time.LocalDateTime
 import java.util.regex.Pattern
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -55,6 +56,15 @@ class RemindersTest {
             Thread.sleep(500)
         }
         return null
+    }
+
+    /** A reminder at 9:00 after the spring clock change rings at 9:00, not an hour off. */
+    @Test
+    fun anAlarmAfterAClockChangeKeepsItsHour() {
+        val rome = java.time.ZoneId.of("Europe/Rome")
+        // Europe moves its clocks on 29 March 2026: 9:00 that day is 07:00 UTC (it was 08:00 the day before).
+        assertEquals(java.time.Instant.parse("2026-03-29T07:00:00Z").toEpochMilli(), Reminders.alarmMs("2026-03-29T09:00", rome))
+        assertEquals(java.time.Instant.parse("2026-03-28T08:00:00Z").toEpochMilli(), Reminders.alarmMs("2026-03-28T09:00", rome))
     }
 
     @Test
