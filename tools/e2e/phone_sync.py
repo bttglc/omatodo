@@ -12,7 +12,8 @@ adb, late and out of order. The phone's side runs the real core over the real fo
 Checks: the phone joins what the computer started; an add on each side reaches the other; a file
 that arrives before the one it follows waits for it; a phone killed during a round loses nothing
 and sends nothing twice; both end with the same list; a reminder set on the computer is the
-phone's next alarm and rings then; the computer's palettes reach the phone, chosen exactly.
+phone's next alarm and rings then; the computer's palettes reach the phone, chosen exactly; a
+project and a checklist made on the phone reach the computer.
 """
 import datetime
 import json
@@ -167,6 +168,14 @@ print("== both end with the same list", flush=True)
 push_mac()
 everything = titles()
 check(f"the phone has all {len(everything)}", phone("expect", titles="|".join(everything)))
+
+print("== a project and a checklist made on the phone", flush=True)
+check("the phone made them", phone("structure"))
+pull_phone()
+mac("sync")
+exported = mac("export", "--markdown")
+check("the computer has the project, its to-do and the ticked item",
+      "### Phone project" in exported and "- [ ] Phone task" in exported and "  - [x] Phone item" in exported)
 
 print("== a reminder set on the computer rings on the phone", flush=True)
 soon = datetime.datetime.now() + datetime.timedelta(minutes=3)

@@ -35,34 +35,40 @@ class RobustnessTest {
         rule.waitUntil(10_000) { shown("Add to Today") }
     }
 
-    /** Every to-do title in every list (projects and areas included). */
-    private fun everything(): Set<String> {
-        val core = Core.get(Folders.context)
-        return core.places(moment()).flatMap { core.view(it.id, moment()).rows }.filter { it.id != 0L }.map { it.title }.toSet()
-    }
-
     @Test
     fun rotationAndRecreationKeepEverything() {
         ready()
-        for (n in 1..3) {
-            rule.onNode(hasSetTextAction()).performTextInput("Robust $n")
+        // Titles of this run only (to-dos from earlier runs may still be there).
+        val run = System.currentTimeMillis() % 100_000
+        val titles = (1..3).map { "Robust $run-$it" }
+        for (title in titles) {
+            rule.onNode(hasSetTextAction()).performTextInput(title)
             rule.onNode(hasSetTextAction()).performImeAction()
-            rule.waitUntil(5_000) { shown("Robust $n") }
+            rule.waitUntil(5_000) { shown(title) }
         }
         Folders.device.setOrientationLeft()
         rule.waitForIdle()
         rule.activityRule.scenario.recreate()
-        rule.waitUntil(10_000) { shown("Robust 3") }
+        rule.waitUntil(10_000) { shown(titles[2]) }
         Folders.device.setOrientationNatural()
-        rule.waitUntil(10_000) { shown("Robust 1") && shown("Robust 3") }
+        rule.waitUntil(10_000) { shown(titles[0]) && shown(titles[2]) }
+        // Kept by id for the check after the monkey (it may edit titles, as a person may).
+        val core = Core.get(Folders.context)
+        val ids = core.view("today", moment()).rows.filter { it.title in titles }.map { it.id }
+        robustIds.writeText(ids.joinToString(","))
     }
 
-    /** After `adb shell monkey` (tools: Task 10): nothing it did removed a to-do. */
+    private val robustIds get() = Folders.context.filesDir.resolve("robust-ids")
+
+    /** After `adb shell monkey`: every to-do kept before it is still there (even if renamed or trashed). */
     @ScriptOnly
     @Test
     fun stillThereAfterMonkey() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("monkey") == "1")
-        val all = everything()
-        assertTrue("the to-dos added before the monkey: $all", (1..3).all { "Robust $it" in all })
+        val core = Core.get(Folders.context)
+        val ids = robustIds.readText().split(",").filter { it.isNotEmpty() }.map { it.toLong() }
+        assertTrue("three to-dos were kept before the monkey: $ids", ids.size >= 3)
+        val missing = ids.filter { id -> runCatching { core.detail(id, moment()) }.isFailure }
+        assertTrue("to-dos gone after the monkey: $missing", missing.isEmpty())
     }
 }

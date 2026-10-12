@@ -102,7 +102,9 @@ tools/android/setup.sh
 - **Reminders:** `RemindersTest` waits for a real alarm (about a minute); the notification
   permission is granted to the tests, so the system's own prompt is checked by hand on a fresh
   install.
-- **Robustness:** `adb shell monkey -p io.github.bttglc.omagtd --throttle 50 -v 5000`, then
+- **Robustness:** on a fresh app (`adb shell pm clear io.github.bttglc.omagtd`), run
+  `RobustnessTest#rotationAndRecreationKeepEverything` (it keeps three to-dos), then
+  `adb shell monkey -p io.github.bttglc.omagtd --throttle 50 -v 5000`, then
   `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omagtd.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner`.
 
 ## Keeping documents current
