@@ -38,8 +38,22 @@ object Reminders {
         }
     }
 
-    /** Posts what is due now (each once), and returns it. */
+    /**
+     * What is due now, posted and the next alarm set: when an alarm goes off, after a reboot (a
+     * reminder missed while the phone was off rings late, as the computer's would) and once
+     * notifications are allowed. A sync round first, so the computer's changes count.
+     */
+    fun catchUp(context: Context) {
+        val core = Core.get(context)
+        if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
+        ring(context, core, moment())
+        schedule(context, core)
+        Workers.running()?.refresh()
+    }
+
+    /** Posts what is due now (each once), and returns it. Nothing is taken while notifications aren't allowed. */
     fun ring(context: Context, core: Omagtd, at: Moment): List<NoticeView> {
+        if (!SystemNotices(context).granted()) return emptyList()
         val due = core.ring(at)
         due.forEach { post(context, it) }
         return due
@@ -74,18 +88,14 @@ object Reminders {
     fun dismiss(context: Context, id: Long) = context.getSystemService(NotificationManager::class.java).cancel(id.toInt())
 }
 
-/** The alarm went off: a sync round (so the computer's changes count), what is due, the next alarm. */
+/** The alarm went off: what is due, and the next alarm. */
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val result = goAsync()
         Thread {
             try {
-                val core = Core.get(app)
-                if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
-                Reminders.ring(app, core, moment())
-                Reminders.schedule(app, core)
-                Workers.running()?.refresh()
+                Reminders.catchUp(app)
             } finally {
                 result.finish()
             }
@@ -117,14 +127,14 @@ class DoneReceiver : BroadcastReceiver() {
     }
 }
 
-/** After a reboot or an update, alarms are gone: set the next one again. */
+/** After a reboot or an update, alarms are gone: ring what was missed, and set the next one again. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val result = goAsync()
         Thread {
             try {
-                Reminders.schedule(app)
+                Reminders.catchUp(app)
             } finally {
                 result.finish()
             }

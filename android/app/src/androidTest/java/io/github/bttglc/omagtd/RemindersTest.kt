@@ -67,6 +67,15 @@ class RemindersTest {
         assertNotNull("the alarm rang and posted it", posted(title, within = 100_000))
     }
 
+    /** A reminder whose time passed while the phone was off rings when it starts again (late, as the computer would). */
+    @Test
+    fun missedWhileOffRingsAtStart() {
+        val title = "Missed ${System.nanoTime()}"
+        remindAt(title, LocalDateTime.now())
+        Reminders.catchUp(context)
+        assertNotNull("rang at start", posted(title, within = 5_000))
+    }
+
     @Test
     fun doneFromTheNotification() {
         val title = "Done ${System.nanoTime()}"

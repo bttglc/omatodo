@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 /** A settings screen opened from the home screen's menu. */
@@ -40,7 +41,11 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
     var settingUp by remember { mutableStateOf(false) }
     val noticeWaiting by worker.noticeWaiting.collectAsState()
     var asking by remember { mutableStateOf(false) }
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val context = LocalContext.current.applicationContext
+    // Allowed: what was waiting rings now.
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && notices is SystemNotices) Thread { Reminders.catchUp(context) }.start()
+    }
     LaunchedEffect(noticeWaiting) {
         if (noticeWaiting && !notices.granted() && !notices.asked()) asking = true
     }
