@@ -109,7 +109,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 onValueChange = { notes = it },
                 textStyle = field,
                 cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("open-notes"),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("open-notes").semantics { contentDescription = "Notes" },
             )
         }
         Column(Modifier.padding(start = 48.dp)) {

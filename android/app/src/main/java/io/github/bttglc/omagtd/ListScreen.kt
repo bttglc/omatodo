@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -262,6 +263,8 @@ fun ListScreen(worker: CoreWorker) {
                 item {
                     Spacer(
                         gapLine(rows.size).fillMaxWidth().height(96.dp).testTag("list-end")
+                            // Empty space (a tap there closes what is open): nothing for TalkBack to stop on.
+                            .clearAndSetSemantics {}
                             .clickable(interactionSource = null, indication = null) {
                                 worker.openTodo(null)
                                 worker.typing.value = null
