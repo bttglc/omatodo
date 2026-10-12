@@ -113,7 +113,7 @@ impl<'a> Here<'a> {
         let key = FolderKey::generate();
         layout.write(&layout.key(), &key.lock(passphrase)?)?;
         let history = ids::new_uid();
-        layout.write(&layout.history(), history.as_bytes())?;
+        super::engine::seal_history(&layout, &key, &history)?;
         layout.write(&layout.readme(), README.as_bytes())?;
         layout.make_dir(&layout.devices())?;
         let mut engine = self.become_device(layout, key, &history, name)?;
@@ -155,7 +155,7 @@ impl<'a> Here<'a> {
             }
             JoinChoice::KeepMine => {
                 let history = ids::new_uid();
-                layout.write(&layout.history(), history.as_bytes())?;
+                super::engine::seal_history(&layout, &key, &history)?;
                 let engine = self.become_device(layout, key, &history, name)?;
                 self.send_everything(&engine, now_ms, &HashSet::new())?;
                 engine
@@ -184,7 +184,7 @@ impl<'a> Here<'a> {
     }
 
     pub fn resolve_return(&self, engine: Engine, choice: ReturnChoice, now_ms: i64) -> Result<Engine> {
-        let history = engine.layout.read_text(&engine.layout.history()).context("The sync folder has no history file")?.trim().to_string();
+        let history = shared_history(&engine.layout, &engine.key)?;
         let (layout, key, name) = (engine.layout, engine.key, engine.name);
         let mut engine = match choice {
             ReturnChoice::CatchUp => {
@@ -209,8 +209,7 @@ impl<'a> Here<'a> {
 
     /// Removes another device (everywhere): its changes stop being waited for.
     pub fn remove(&self, engine: &Engine, device: &str, now_ms: i64) -> Result<()> {
-        engine.layout.write(&engine.layout.removed_dir(&engine.device).join(device), now_ms.to_string().as_bytes())?;
-        Ok(())
+        engine.mark_removed(device, now_ms)
     }
 
     /// Stops syncing on this device: its folder is deleted and its key forgotten.
@@ -291,9 +290,17 @@ impl Here<'_> {
         let layout = self.layout_in(folder);
         let locked = layout.read(&layout.key()).context("There is no omagtd sync in that folder")?;
         let key = FolderKey::unlock(&locked, passphrase)?;
-        let history = layout.read_text(&layout.history()).context("The sync folder has no history file")?.trim().to_string();
+        let history = shared_history(&layout, &key)?;
         Ok((layout, key, history))
     }
+}
+
+/// The folder's history: the sealed one, or the plain note in a folder made before it was sealed.
+fn shared_history(layout: &Layout, key: &FolderKey) -> Result<String> {
+    if let Some(history) = super::engine::sealed_history(layout, key) {
+        return Ok(history);
+    }
+    Ok(layout.read_text(&layout.history()).context("The sync folder has no history file")?.trim().to_string())
 }
 
 /// The shared list, applied to a scratch database.

@@ -338,18 +338,50 @@ impl Engine {
 
     /// Why this device can't simply catch up, if it can't.
     fn returning(&self) -> Result<Option<ReturnReason>> {
-        for (by, removed) in self.layout.removals()? {
+        for (by, removed, at_ms) in self.removals()? {
             if removed == self.device {
-                let mark = self.layout.removed_dir(&by).join(&removed);
-                let at_ms = self.layout.read_text(&mark).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
                 return Ok(Some(ReturnReason::Removed { by, at_ms }));
             }
         }
-        let history = self.layout.read_text(&self.layout.history()).unwrap_or_default();
-        if !history.trim().is_empty() && history.trim() != self.history {
-            return Ok(Some(ReturnReason::NewHistory));
+        match sealed_history(&self.layout, &self.key) {
+            Some(history) if history != self.history => return Ok(Some(ReturnReason::NewHistory)),
+            Some(_) => {}
+            // A folder from before the history was sealed (or its sealed copy went missing): seal
+            // this one when the plain note agrees. A plain note that differs is never taken on trust.
+            None => {
+                let plain = self.layout.read_text(&self.layout.history()).unwrap_or_default();
+                if plain.trim().is_empty() || plain.trim() == self.history {
+                    let _ = seal_history(&self.layout, &self.key, &self.history);
+                }
+            }
         }
         Ok(None)
+    }
+
+    /// Marks `device` as removed from the folder (everywhere): encrypted, so only a device with
+    /// the folder's key can remove another.
+    pub fn mark_removed(&self, device: &str, now_ms: i64) -> Result<()> {
+        let mark = RemovalMark { version: VERSION, history: self.history.clone(), removed: device.to_string(), at_ms: now_ms };
+        let path = self.layout.removed_dir(&self.device).join(format!("{device}.age"));
+        self.layout.write(&path, &self.key.encrypt(&serde_json::to_vec(&mark)?)?)?;
+        Ok(())
+    }
+
+    /// `(remover, removed, when)` for every removal mark that opens with the folder's key and is
+    /// about this history; anything else in a `removed` folder is ignored.
+    fn removals(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut marks = Vec::new();
+        for (by, name) in self.layout.removals()? {
+            let Some(id) = name.strip_suffix(".age") else { continue };
+            let Ok(bytes) = self.layout.read(&self.layout.removed_dir(&by).join(&name)) else { continue };
+            let Some(mark) = self.key.decrypt(&bytes).ok().and_then(|plain| serde_json::from_slice::<RemovalMark>(&plain).ok()) else {
+                continue;
+            };
+            if mark.removed == id && mark.history == self.history {
+                marks.push((by, mark.removed, mark.at_ms));
+            }
+        }
+        Ok(marks)
     }
 
     fn read_others(&self, store: &Store, hlc: &mut Hlc, now_ms: i64, report: &mut Report) -> Result<()> {
@@ -434,7 +466,7 @@ impl Engine {
     }
 
     fn removed_devices(&self) -> Result<HashSet<String>> {
-        Ok(self.layout.removals()?.into_iter().map(|(_, removed)| removed).collect())
+        Ok(self.removals()?.into_iter().map(|(_, removed, _)| removed).collect())
     }
 
     /// The first device to see a removal mark deletes the removed device's folder.
@@ -496,6 +528,29 @@ impl Engine {
         self.layout.write(&self.layout.checkpoint(&self.device), &self.key.encrypt(&checkpoint.to_bytes())?)?;
         Ok(())
     }
+}
+
+/// A removal mark's contents (`devices/<remover>/removed/<removed>.age`).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RemovalMark {
+    version: u32,
+    history: String,
+    removed: String,
+    at_ms: i64,
+}
+
+/// The shared history's id as sealed with the folder's key (`history.age`), if it is there.
+pub fn sealed_history(layout: &Layout, key: &FolderKey) -> Option<String> {
+    let plain = key.decrypt(&layout.read(&layout.sealed_history()).ok()?).ok()?;
+    Some(String::from_utf8(plain).ok()?.trim().to_string())
+}
+
+/// Writes the shared history's id: sealed with the folder's key (the one trusted), and in plain
+/// text as a note for people and tools.
+pub fn seal_history(layout: &Layout, key: &FolderKey, history: &str) -> Result<()> {
+    layout.write(&layout.sealed_history(), &key.encrypt(history.as_bytes())?)?;
+    layout.write(&layout.history(), history.as_bytes())?;
+    Ok(())
 }
 
 /// This device's clock, continuing from the last stamp it saved.
@@ -1110,8 +1165,37 @@ mod tests {
     fn removed_device_is_told() {
         let f = folder();
         let (b, mut eb) = device(&f, "B");
-        write_atomic(&f.layout.removed_dir("A").join("B"), b"1791676800000").unwrap();
+        let (_, ea) = device(&f, "A");
+        ea.mark_removed("B", 1_791_676_800_000).unwrap();
         let report = eb.sync_once(&b, T).unwrap();
         assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::Removed { by: "A".into(), at_ms: 1_791_676_800_000 })));
+    }
+
+    #[test]
+    fn a_removal_without_the_folder_key_changes_nothing() {
+        // Anyone who can write in the synced folder could drop a plain file; only a device with
+        // the folder's key can remove another.
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        ea.sync_once(&a, T).unwrap();
+        eb.sync_once(&b, T).unwrap();
+        write_atomic(&f.layout.removed_dir("A").join("B"), b"1791676800000").unwrap();
+        write_atomic(&f.layout.removed_dir("A").join("B.age"), b"not encrypted").unwrap();
+        assert_eq!(eb.sync_once(&b, T + 1000).unwrap().paused, None);
+        ea.sync_once(&a, T + 1000).unwrap();
+        assert!(f.layout.is_dir(&f.layout.device_dir("B")), "B's folder stays");
+    }
+
+    #[test]
+    fn only_a_sealed_history_says_another_list_is_shared() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        ea.sync_once(&a, T).unwrap();
+        write_atomic(&f.layout.history(), b"Forged").unwrap();
+        assert_eq!(ea.sync_once(&a, T + 1000).unwrap().paused, None, "the plain file is only a note");
+        let key = FolderKey::from_secret(&f.secret).unwrap();
+        write_atomic(&f.layout.sealed_history(), &key.encrypt(b"H2").unwrap()).unwrap();
+        assert_eq!(ea.sync_once(&a, T + 2000).unwrap().paused, Some(Pause::Returning(ReturnReason::NewHistory)));
     }
 }

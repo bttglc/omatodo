@@ -10,13 +10,14 @@ passphrase) can read and write it. Code: `src/sync/format.rs`, `src/sync/crypto.
 omagtd-sync/
   README.txt                    a short note on what this folder is
   key.age                       the folder key, encrypted with the passphrase
-  history                       the id of the shared history (plain text, one line)
+  history.age                   the id of the shared history, encrypted (the one trusted)
+  history                       the same id as plain text, a note for people and tools
   devices/<device-id>/          written only by that device
     device.age                  its device file
     changes-000124.age          change files, numbered from 1 without gaps; never edited
     checkpoint.age              its checkpoint
     theme.age                   a computer's colors (for the phone)
-    removed/<device-id>         empty files: devices this device removed
+    removed/<device-id>.age     devices this device removed (encrypted, see below)
 ```
 
 A file is written under a temporary name (`.tmp-…`) and renamed when complete; readers ignore names
@@ -25,6 +26,12 @@ cut off; that device removes it during its next round. A phone can't replace a f
 rewritten file (`device.age`, `checkpoint.age`, `theme.age`) can be missing for a moment, never
 partial; readers take that as not there yet. Only the device a folder belongs to writes in it (a remover also deletes the removed
 device's folder).
+
+Only what opens with the folder key is acted on: someone who can write in the synced folder but
+has no passphrase can't remove a device or start another list. A removal mark is JSON,
+`{"version":1,"history":"8Kq…","removed":"3fJ…","at_ms":1791676800000}`, and counts only for its
+history and the device its name says. A folder made before the history was sealed gets
+`history.age` from the first device whose history matches the plain note.
 
 ## Encryption
 
@@ -69,7 +76,7 @@ UTF-8 text: a header line, then one change per line, each a JSON object.
 - Never synced: `reminded_on` (each device shows its own reminders), settings.
 
 A file whose header `version` is higher than the reader's is not applied ("update omagtd").
-A file whose `history` differs from the folder's `history` file is ignored.
+A file whose `history` differs from the folder's history (`history.age`) is ignored.
 
 ## Ids
 

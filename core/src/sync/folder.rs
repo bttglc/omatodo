@@ -78,6 +78,11 @@ impl Layout {
         self.root.join("history")
     }
 
+    /// The history's id sealed with the folder's key (the plain `history` is only a note).
+    pub fn sealed_history(&self) -> PathBuf {
+        self.root.join("history.age")
+    }
+
     pub fn readme(&self) -> PathBuf {
         self.root.join("README.txt")
     }
