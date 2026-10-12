@@ -131,8 +131,12 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
         }
         BasicTextField(
             value = words,
-            onValueChange = { words = it.replace("\n", " ") },
-            singleLine = true,
+            // Enter from a keyboard saves, as Done does; a long item wraps instead of being cut off.
+            onValueChange = { typed ->
+                words = typed.replace("\n", " ")
+                if ('\n' in typed) save()
+            },
+            singleLine = false,
             textStyle = TextStyle(
                 color = if (item.done) colors.dim else colors.foreground,
                 fontSize = 15.sp,
