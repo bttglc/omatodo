@@ -12,7 +12,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::Config;
 use crate::domain::day::Day;
-use crate::domain::parse::{format_date, parse_when};
+use crate::domain::parse::format_date;
 use crate::domain::title::{self, Places};
 use crate::domain::repeat;
 use crate::domain::rules::{open_count, Ctx};
@@ -1163,23 +1163,10 @@ impl App {
                 }
                 EditOutcome::Cancel => Ok(()),
                 EditOutcome::Submit(text) => {
-                    let trimmed = text.trim().to_lowercase();
-                    if trimmed.is_empty() || trimmed == "none" {
-                        for target in self.targets(id) {
-                            self.store.set_deadline(target, None, now.timestamp())?;
-                        }
-                        return Ok(());
-                    }
-                    let day = match parse_when(&text, self.ctx.today, self.config.date_order) {
-                        Ok(When::Date(d)) => Ok(d),
-                        Ok(When::Today) => Ok(self.ctx.today),
-                        Ok(_) => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
-                        Err(e) => Err(e),
-                    };
-                    match day {
-                        Ok(d) => {
+                    match crate::actions::deadline_day(&text, self.ctx.today, self.config.date_order) {
+                        Ok(day) => {
                             for target in self.targets(id) {
-                                self.store.set_deadline(target, Some(d), now.timestamp())?;
+                                self.store.set_deadline(target, day, now.timestamp())?;
                             }
                             Ok(())
                         }

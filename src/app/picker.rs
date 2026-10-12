@@ -51,21 +51,7 @@ pub struct Match<'a> {
 /// How an item matches the query: each word through its label (full weight, highlighted), else its
 /// hint (half), else its hidden text such as notes (a quarter).
 fn match_item(query: &str, item: &PickItem) -> Option<(i32, Vec<usize>)> {
-    let mut total = 0;
-    let mut highlights = Vec::new();
-    for word in query.split_whitespace() {
-        if let Some((score, positions)) = crate::fuzzy::find(word, &item.label) {
-            total += score;
-            highlights.extend(positions);
-        } else if let Some((score, _)) = crate::fuzzy::find(word, &item.hint) {
-            total += score / 2;
-        } else {
-            total += crate::fuzzy::find(word, &item.search)?.0 / 4;
-        }
-    }
-    highlights.sort_unstable();
-    highlights.dedup();
-    Some((total, highlights))
+    crate::fuzzy::rank(query, &item.label, &item.hint, &item.search)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

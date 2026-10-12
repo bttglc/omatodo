@@ -6,7 +6,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{FixedOffset, TimeZone};
-use omagtd_core::capture::{add_in, meaning, Added};
+use omagtd_core::actions;
+use omagtd_core::capture::{add_in, day_words, describe, meaning, Added};
+use omagtd_core::domain::day;
+use omagtd_core::domain::sidebar::place_title;
+use omagtd_core::domain::task::{Kind, Start};
+use omagtd_core::domain::title::Schedule;
+use omagtd_core::domain::when::When;
+use omagtd_core::find;
+use omagtd_core::fuzzy;
+use omagtd_core::notify::{self, NoticeSettings};
+use omagtd_core::store::{Destination, NewTask, INDEX_STEP};
+use omagtd_core::view::{order_field, order_group};
 use omagtd_core::domain::day::Day;
 use omagtd_core::domain::parse::DateOrder;
 use omagtd_core::domain::rules::{Ctx, LogbookMode};
@@ -65,6 +76,10 @@ impl Moment {
 
     fn today(&self) -> Day {
         self.offset().timestamp_millis_opt(self.ms).single().map_or_else(|| chrono::Utc::now().date_naive(), |t| t.date_naive())
+    }
+
+    fn local(&self) -> chrono::NaiveDateTime {
+        self.offset().timestamp_millis_opt(self.ms).single().map_or_else(|| chrono::Utc::now().naive_utc(), |t| t.naive_local())
     }
 
     fn seconds(&self) -> i64 {
@@ -168,6 +183,79 @@ pub struct PaletteView {
     pub name: String,
     /// `colors.toml`'s keys to `#rrggbb`, exactly as the computer has them.
     pub colors: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChecklistRow {
+    pub id: i64,
+    pub title: String,
+    pub done: bool,
+}
+
+/// Everything about one to-do, for its opened card.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskDetail {
+    pub id: i64,
+    pub title: String,
+    pub notes: String,
+    /// When, said as everywhere ("Tomorrow at 09:00", "Someday"); empty when it has none.
+    pub when: String,
+    /// The deadline, said as a day ("Friday"); none without one.
+    pub deadline: Option<String>,
+    pub tags: Vec<String>,
+    pub checklist: Vec<ChecklistRow>,
+    /// Where it lives (a place id) and that place's name.
+    pub place: String,
+    pub place_title: String,
+    pub is_project: bool,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum WhenChoice {
+    Today,
+    Tomorrow,
+    Anytime,
+    Someday,
+    /// A day as `YYYY-MM-DD`.
+    Date { day: String },
+}
+
+/// Where a new to-do goes in its list (where the + button was dropped).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Insert {
+    End,
+    Top,
+    After { id: i64 },
+    /// Last under this heading.
+    Heading { id: i64 },
+    /// On this day (Upcoming), as `YYYY-MM-DD`.
+    Day { day: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MoveRow {
+    pub label: String,
+    pub hint: String,
+    /// What `move_to` takes: `inbox`, `noarea`, `area:<id>`, `project:<id>`, `heading:<id>`.
+    pub destination: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindRow {
+    pub label: String,
+    pub hint: String,
+    /// The place it opens (a place id, or `tag:<id>`), and the to-do to show there.
+    pub target: String,
+    pub select: Option<i64>,
+    /// The label's matched letters, as UTF-16 positions.
+    pub lit: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeView {
+    pub title: String,
+    pub body: String,
 }
 
 struct Inner {
@@ -552,6 +640,254 @@ impl Omagtd {
     pub fn choose_palette(&self, name: Option<String>) -> Outcome<()> {
         let inner = self.lock();
         inner.store.set_setting(PALETTE_KEY, name.as_deref().unwrap_or(""))?;
+        Ok(())
+    }
+
+    /// Everything about a to-do, for its opened card.
+    pub fn detail(&self, id: i64, at: Moment) -> Outcome<TaskDetail> {
+        let inner = self.lock();
+        let (world, ctx) = inner.now(at)?;
+        let task = world.task(id).ok_or_else(|| failed("that to-do is gone"))?;
+        let today = ctx.today;
+        let when = match (task.start_date, task.start) {
+            (Some(day), _) if day <= today => Some(When::Today),
+            (Some(day), _) => Some(When::Date(day)),
+            (None, Start::Later) => Some(When::Someday),
+            _ => None,
+        };
+        let when = describe(&Schedule { when, time: when.and(task.reminder), deadline: None, repeat: None }, today);
+        let home = find::home_of(&world, &ctx, task);
+        Ok(TaskDetail {
+            id,
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            when,
+            deadline: task.deadline.map(|d| day_words(d, today)),
+            tags: world.tags_of(id).into_iter().map(|t| t.title.clone()).collect(),
+            checklist: world.checklist(id).into_iter().map(|c| ChecklistRow { id: c.id, title: c.title.clone(), done: c.done }).collect(),
+            place: rows::place_id(home),
+            place_title: place_title(&world, home),
+            is_project: task.kind == Kind::Project,
+            done: task.status != Status::Open,
+        })
+    }
+
+    pub fn set_title(&self, id: i64, title: String, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| store.update_title(id, title.trim(), at.seconds()), at)
+    }
+
+    pub fn set_notes(&self, id: i64, notes: String, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| store.update_notes(id, &notes, at.seconds()), at)
+    }
+
+    /// What a typed When means ("fri 9am" → "Friday at 09:00"); none when it can't be read.
+    pub fn when_preview(&self, text: String, at: Moment) -> Option<String> {
+        let schedule = title::schedule(&text, at.today(), DateOrder::default()).ok()?;
+        let words = describe(&schedule, at.today());
+        (!words.is_empty()).then_some(words)
+    }
+
+    /// Schedules with anything the computer's When takes ("fri 9am", "every monday", "by fri").
+    pub fn set_when(&self, ids: Vec<i64>, text: String, at: Moment) -> Outcome<()> {
+        let schedule = title::schedule(&text, at.today(), DateOrder::default()).map_err(failed)?;
+        self.change(|store, world, ctx| ids.iter().try_for_each(|id| actions::apply_schedule(store, world, ctx, *id, &schedule, at.seconds())), at)
+    }
+
+    pub fn set_when_choice(&self, ids: Vec<i64>, choice: WhenChoice, at: Moment) -> Outcome<()> {
+        let when = match choice {
+            WhenChoice::Today => When::Today,
+            WhenChoice::Tomorrow => When::Date(at.today() + chrono::Duration::days(1)),
+            WhenChoice::Anytime => When::Anytime,
+            WhenChoice::Someday => When::Someday,
+            WhenChoice::Date { day } => When::Date(day::from_text(&day).ok_or_else(|| failed("not a day"))?),
+        };
+        self.change(|store, world, ctx| ids.iter().try_for_each(|id| actions::apply_when(store, world, ctx, *id, when, at.seconds())), at)
+    }
+
+    /// Sets a deadline typed as on the computer ("fri", "oct 20"), or clears it (`None`).
+    pub fn set_deadline(&self, ids: Vec<i64>, text: Option<String>, at: Moment) -> Outcome<()> {
+        let day = actions::deadline_day(text.as_deref().unwrap_or(""), at.today(), DateOrder::default()).map_err(failed)?;
+        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_deadline(*id, day, at.seconds())), at)
+    }
+
+    /// Every tag's name.
+    pub fn tags(&self) -> Outcome<Vec<String>> {
+        Ok(self.lock().store.all_tags()?.into_iter().map(|t| t.title).collect())
+    }
+
+    /// Gives these to-dos exactly these tags (new names become tags).
+    pub fn set_tags(&self, ids: Vec<i64>, tags: Vec<String>, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_task_tags(*id, &tags)), at)
+    }
+
+    /// Where a to-do (or a project) can be moved.
+    pub fn move_targets(&self, project: bool, at: Moment) -> Outcome<Vec<MoveRow>> {
+        let inner = self.lock();
+        let (world, ctx) = inner.now(at)?;
+        Ok(find::move_targets(&world, &ctx, project)
+            .into_iter()
+            .map(|t| MoveRow {
+                label: t.label,
+                hint: t.hint,
+                destination: match t.destination {
+                    Destination::Inbox => "inbox".to_string(),
+                    Destination::NoArea => "noarea".to_string(),
+                    Destination::Area(id) => format!("area:{id}"),
+                    Destination::Project(id) => format!("project:{id}"),
+                    Destination::Heading(id) => format!("heading:{id}"),
+                },
+            })
+            .collect())
+    }
+
+    pub fn move_to(&self, ids: Vec<i64>, destination: String, at: Moment) -> Outcome<()> {
+        let destination = match destination.split_once(':') {
+            None if destination == "inbox" => Destination::Inbox,
+            None if destination == "noarea" => Destination::NoArea,
+            Some(("area", id)) => Destination::Area(number(id)?),
+            Some(("project", id)) => Destination::Project(number(id)?),
+            Some(("heading", id)) => Destination::Heading(number(id)?),
+            _ => return Err(failed("no such place")),
+        };
+        self.change(|store, _, _| ids.iter().try_for_each(|id| store.move_task(*id, destination, at.seconds())), at)
+    }
+
+    pub fn trash(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
+        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_trashed(*id, true, at.seconds())), at)
+    }
+
+    /// Adds a to-do from a line where the + button was dropped (see `add` for the line).
+    pub fn insert(&self, line: String, place: String, position: Insert, create_new: Option<bool>, at: Moment) -> Outcome<AddResult> {
+        let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let added = add_in(&inner.store, place, &line, create_new, at.today(), at.seconds(), DateOrder::default())?;
+        let Added::Task { id, destination } = added else {
+            return Ok(match added {
+                Added::Ask(question) => AddResult::Ask { question },
+                _ => AddResult::Nothing,
+            });
+        };
+        let (store, now) = (&inner.store, at.seconds());
+        match &position {
+            Insert::Heading { id: heading } => store.move_task(id, Destination::Heading(*heading), now)?,
+            Insert::Day { day } => {
+                let day = day::from_text(day).ok_or_else(|| failed("not a day"))?;
+                let (world, ctx) = inner.now(at)?;
+                actions::apply_when(store, &world, &ctx, id, When::Date(day), now)?;
+            }
+            _ => {}
+        }
+        let (world, ctx) = inner.now(at)?;
+        if let Some(task) = world.task(id) {
+            let mut group: Vec<i64> = order_group(&world, &ctx, place, task).into_iter().filter(|other| *other != id).collect();
+            let at_index = match position {
+                Insert::Top => 0,
+                Insert::After { id: anchor } => group.iter().position(|g| *g == anchor).map_or(group.len(), |p| p + 1),
+                _ => group.len(),
+            };
+            group.insert(at_index.min(group.len()), id);
+            inner.store.reorder(&group, order_field(place))?;
+        }
+        inner.keep(snapshot);
+        Ok(AddResult::Added { id, destination })
+    }
+
+    /// A new heading at the end of a project; returns its id.
+    pub fn add_heading(&self, project: String, title: String, at: Moment) -> Outcome<i64> {
+        let Some(Place::Project(project)) = rows::parse_place(&project) else { return Err(failed("headings live in projects")) };
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let last = inner.store.all_tasks()?.iter().filter(|t| t.project == Some(project)).map(|t| t.index).max();
+        let id = inner.store.insert(NewTask {
+            title: title.trim().to_string(),
+            kind: Kind::Heading,
+            project: Some(project),
+            start: Start::Anytime,
+            index: last.map_or(0, |i| i + INDEX_STEP),
+            now: at.seconds(),
+            ..NewTask::default()
+        })?;
+        inner.keep(snapshot);
+        Ok(id)
+    }
+
+    /// Puts these to-dos in this order in a list (a drag).
+    pub fn reorder(&self, place: String, ids: Vec<i64>, at: Moment) -> Outcome<()> {
+        let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;
+        self.change(|store, _, _| store.reorder(&ids, order_field(place)), at)
+    }
+
+    /// Moves a to-do to another day (a drag in Upcoming), as `YYYY-MM-DD`.
+    pub fn reschedule(&self, id: i64, day: String, at: Moment) -> Outcome<()> {
+        let day = day::from_text(&day).ok_or_else(|| failed("not a day"))?;
+        self.change(|store, world, ctx| actions::apply_when(store, world, ctx, id, When::Date(day), at.seconds()), at)
+    }
+
+    /// Everything matching what was typed, best first, as the computer's Find ranks it; `further`
+    /// also searches notes.
+    pub fn search(&self, query: String, further: bool, at: Moment) -> Outcome<Vec<FindRow>> {
+        let inner = self.lock();
+        let (world, ctx) = inner.now(at)?;
+        let mut found: Vec<(i32, FindRow)> = find::items(&world, &ctx)
+            .into_iter()
+            .filter_map(|item| {
+                let hidden = if further { item.search.as_str() } else { "" };
+                let (score, lit) = fuzzy::rank(&query, &item.label, &item.hint, hidden)?;
+                let utf16 = |n: usize| item.label.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
+                let (target, select) = match item.target {
+                    find::Target::Place(place, select) => (rows::place_id(place), select),
+                    find::Target::Tag(tag) => (format!("tag:{tag}"), None),
+                };
+                Some((score, FindRow { lit: lit.into_iter().map(utf16).collect(), label: item.label, hint: item.hint, target, select }))
+            })
+            .collect();
+        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        Ok(found.into_iter().take(50).map(|(_, row)| row).collect())
+    }
+
+    /// When the phone should next wake to give a notice (Unix ms); none when nothing waits.
+    pub fn next_alarm(&self, at: Moment) -> Outcome<Option<i64>> {
+        let inner = self.lock();
+        let next = notify::next_due(&inner.store, &notices(), at.local())?;
+        Ok(next.and_then(|local| at.offset().from_local_datetime(&local).single()).map(|t| t.timestamp_millis()))
+    }
+
+    /// The notices due now, each given once (marked as given).
+    pub fn ring(&self, at: Moment) -> Outcome<Vec<NoticeView>> {
+        let inner = self.lock();
+        let due = notify::due(&inner.store, &notices(), at.local())?;
+        let mut views = Vec::new();
+        for notice in due {
+            notify::mark_sent(&inner.store, notice.sent, at.today())?;
+            views.push(NoticeView { title: notice.title, body: notice.body });
+        }
+        Ok(views)
+    }
+}
+
+/// The phone's notices: reminders, and the day's deadline notice at 09:00 (as the computer's
+/// defaults) until settings reach the phone.
+fn notices() -> NoticeSettings {
+    NoticeSettings { reminders: true, deadlines: true, deadline_time: chrono::NaiveTime::from_hms_opt(9, 0, 0).expect("09:00") }
+}
+
+fn failed(reason: impl Into<String>) -> OmagtdError {
+    OmagtdError::Failed { reason: reason.into() }
+}
+
+fn number(text: &str) -> Outcome<i64> {
+    text.parse().map_err(|_| failed("no such place"))
+}
+
+impl Omagtd {
+    /// Runs a change with the lists as they are now, keeping the list as it was for undo.
+    fn change(&self, work: impl FnOnce(&Store, &World, &Ctx) -> anyhow::Result<()>, at: Moment) -> Outcome<()> {
+        let mut inner = self.lock();
+        let (world, ctx) = inner.now(at)?;
+        let snapshot = inner.store.snapshot()?;
+        work(&inner.store, &world, &ctx)?;
+        inner.keep(snapshot);
         Ok(())
     }
 }

@@ -2,6 +2,26 @@
 //! together; case and accents don't matter (a capital you type only breaks ties); matches
 //! at word starts and letters that run together score higher.
 
+/// How an item matches the query: each word through its label (full weight; its positions are
+/// lit), else its hint (half), else its hidden text such as notes (a quarter).
+pub fn rank(query: &str, label: &str, hint: &str, hidden: &str) -> Option<(i32, Vec<usize>)> {
+    let mut total = 0;
+    let mut lit = Vec::new();
+    for word in query.split_whitespace() {
+        if let Some((score, positions)) = find(word, label) {
+            total += score;
+            lit.extend(positions);
+        } else if let Some((score, _)) = find(word, hint) {
+            total += score / 2;
+        } else {
+            total += find(word, hidden)?.0 / 4;
+        }
+    }
+    lit.sort_unstable();
+    lit.dedup();
+    Some((total, lit))
+}
+
 /// How `query` matches `text`: a score (higher is better) and the character positions matched, for
 /// highlighting. Each word of the query must match on its own; nothing typed matches everything.
 pub fn find(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {

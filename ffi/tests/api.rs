@@ -59,7 +59,7 @@ impl KeySafe for Safe {
     }
 }
 
-const MS: i64 = 1_791_799_200_000; // 2026-10-12 08:00 UTC
+const MS: i64 = 1_791_792_000_000; // 2026-10-12 08:00 UTC
 
 fn at(minutes: i64) -> Moment {
     Moment { ms: MS + minutes * 60_000, offset_minutes: 120 }
@@ -238,4 +238,136 @@ fn a_lost_key_still_opens_the_list() {
     assert_eq!(titles(&app, "inbox"), ["Call mom"]);
     assert_eq!(app.sync_setup(), SyncSetup::KeyLost);
     assert_eq!(app.sync_round(at(2)).unwrap().problem, None, "no round runs without the key");
+}
+
+// ----- step 2: organizing -----
+
+fn added(app: &Omagtd, line: &str, place: &str) -> i64 {
+    match app.add(line.into(), place.into(), Some(true), at(0)).unwrap() {
+        AddResult::Added { id, .. } => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn detail_shows_everything() {
+    let p = fresh();
+    let id = added(&p.app, "Pay rent +Home tomorrow by fri #bills", "inbox");
+    p.app.set_notes(id, "IBAN in the drawer".into(), at(1)).unwrap();
+    let d = p.app.detail(id, at(1)).unwrap();
+    assert_eq!((d.title.as_str(), d.notes.as_str(), d.place_title.as_str()), ("Pay rent", "IBAN in the drawer", "Home"));
+    assert_eq!(d.tags, ["bills"]);
+    assert!(d.when.starts_with("Tomorrow"), "{}", d.when);
+    assert!(d.deadline.as_deref().is_some_and(|w| w.contains("Fri")), "{:?}", d.deadline);
+}
+
+#[test]
+fn when_text_and_choices() {
+    let p = fresh();
+    let id = added(&p.app, "Dentist", "inbox");
+    assert_eq!(p.app.when_preview("fri 9am".into(), at(0)).as_deref(), Some("Friday at 09:00"));
+    assert_eq!(p.app.when_preview("blorp".into(), at(0)), None, "not understood: no meaning");
+    p.app.set_when(vec![id], "tomorrow".into(), at(0)).unwrap();
+    assert_eq!(titles(&p.app, "upcoming"), ["Dentist"]);
+    p.app.set_when_choice(vec![id], WhenChoice::Today, at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["Dentist"]);
+    p.app.set_when_choice(vec![id], WhenChoice::Someday, at(0)).unwrap();
+    assert_eq!(titles(&p.app, "someday"), ["Dentist"]);
+    assert!(p.app.set_when(vec![id], "blorp".into(), at(0)).is_err(), "a line it can't read changes nothing");
+    p.app.set_deadline(vec![id], Some("fri".into()), at(0)).unwrap();
+    assert!(p.app.detail(id, at(0)).unwrap().deadline.is_some());
+    p.app.set_deadline(vec![id], None, at(0)).unwrap();
+    assert!(p.app.detail(id, at(0)).unwrap().deadline.is_none());
+}
+
+#[test]
+fn move_and_trash_and_undo() {
+    let p = fresh();
+    added(&p.app, "Kitchen +Kitchen", "inbox"); // makes the project
+    let id = added(&p.app, "Buy tiles", "inbox");
+    let target = p.app.move_targets(false, at(0)).unwrap().into_iter().find(|t| t.label == "Kitchen").unwrap();
+    p.app.move_to(vec![id], target.destination.clone(), at(0)).unwrap();
+    assert_eq!(p.app.detail(id, at(0)).unwrap().place_title, "Kitchen");
+    p.app.trash(vec![id], at(0)).unwrap();
+    assert_eq!(titles(&p.app, "trash"), ["Buy tiles"]);
+    assert!(p.app.undo(at(1)).unwrap());
+    assert!(titles(&p.app, "trash").is_empty());
+}
+
+#[test]
+fn every_action_undoes() {
+    let p = fresh();
+    let id = added(&p.app, "Call mom", "today");
+    let before = p.app.detail(id, at(0)).unwrap();
+    type Act = Box<dyn Fn(&Omagtd)>;
+    let actions: Vec<(&str, Act)> = vec![
+        ("title", Box::new(move |a: &Omagtd| a.set_title(id, "Call dad".into(), at(0)).unwrap())),
+        ("notes", Box::new(move |a: &Omagtd| a.set_notes(id, "about Sunday".into(), at(0)).unwrap())),
+        ("when", Box::new(move |a: &Omagtd| a.set_when(vec![id], "someday".into(), at(0)).unwrap())),
+        ("tags", Box::new(move |a: &Omagtd| a.set_tags(vec![id], vec!["calls".into()], at(0)).unwrap())),
+        ("deadline", Box::new(move |a: &Omagtd| a.set_deadline(vec![id], Some("fri".into()), at(0)).unwrap())),
+        ("trash", Box::new(move |a: &Omagtd| a.trash(vec![id], at(0)).unwrap())),
+    ];
+    for (name, act) in actions {
+        act(&p.app);
+        assert!(p.app.undo(at(1)).unwrap(), "{name} can be undone");
+        assert_eq!(p.app.detail(id, at(1)).unwrap(), before, "{name} undone exactly");
+    }
+}
+
+#[test]
+fn dropped_between_rows_lands_there() {
+    let p = fresh();
+    let first = added(&p.app, "First", "today");
+    added(&p.app, "Third", "today");
+    p.app.insert("Second".into(), "today".into(), Insert::After { id: first }, Some(true), at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["First", "Second", "Third"]);
+    p.app.insert("Zero".into(), "today".into(), Insert::Top, Some(true), at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today")[0], "Zero");
+    // Under a heading in a project.
+    added(&p.app, "Kitchen +Kitchen", "inbox");
+    let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
+    let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
+    p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), at(0)).unwrap();
+    let rows = p.app.view(kitchen, at(0)).unwrap().rows;
+    let buy = rows.iter().position(|r| r.title == "Buy").unwrap();
+    assert_eq!(rows[buy + 1].title, "Tiles", "{rows:?}");
+}
+
+#[test]
+fn reorder_keeps_the_order() {
+    let p = fresh();
+    let ids: Vec<i64> = ["A", "B", "C"].iter().map(|t| added(&p.app, t, "today")).collect();
+    p.app.reorder("today".into(), vec![ids[2], ids[0], ids[1]], at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["C", "A", "B"]);
+}
+
+#[test]
+fn reschedule_moves_the_day() {
+    let p = fresh();
+    let id = added(&p.app, "Dentist tomorrow", "inbox");
+    p.app.reschedule(id, "2026-10-15".into(), at(0)).unwrap();
+    assert!(p.app.detail(id, at(0)).unwrap().when.contains("Thursday"), "{}", p.app.detail(id, at(0)).unwrap().when);
+}
+
+#[test]
+fn search_lights_the_right_letters() {
+    let p = fresh();
+    added(&p.app, "Café ☕ with Léa", "inbox");
+    let found = p.app.search("lea".into(), false, at(0)).unwrap();
+    let row = found.iter().find(|r| r.label == "Café ☕ with Léa").expect("found despite the accent");
+    let lit: Vec<u32> = row.lit.clone();
+    assert_eq!(lit, [12, 13, 14], "UTF-16 positions of L, é, a");
+    assert!(p.app.search("today".into(), false, at(0)).unwrap().iter().any(|r| r.label == "Today" && r.hint == "List"));
+}
+
+#[test]
+fn notices_ring_once() {
+    let p = fresh();
+    let id = added(&p.app, "Call mom today 11:30", "inbox");
+    let next = p.app.next_alarm(at(0)).unwrap().unwrap_or_else(|| panic!("a reminder waits: {:?}", p.app.detail(id, at(0)).unwrap()));
+    assert_eq!(next, MS + 90 * 60_000, "11:30 local (UTC+2) is 09:30 UTC, 90 minutes after 08:00 UTC");
+    let rang = p.app.ring(Moment { ms: next + 1000, offset_minutes: 120 }).unwrap();
+    assert_eq!(rang.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Call mom"]);
+    assert!(p.app.ring(Moment { ms: next + 2000, offset_minutes: 120 }).unwrap().is_empty(), "once");
 }

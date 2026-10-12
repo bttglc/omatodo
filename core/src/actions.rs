@@ -59,6 +59,20 @@ pub fn apply_schedule(store: &Store, world: &World, ctx: &Ctx, id: i64, schedule
     crate::capture::apply_schedule_extras(store, id, schedule, ctx.today, now)
 }
 
+/// A deadline typed like the computer's Deadline prompt: a day ("fri", "oct 20", "+3d", "today"),
+/// or nothing / "none" to clear it.
+pub fn deadline_day(text: &str, today: Day, order: crate::domain::parse::DateOrder) -> Result<Option<Day>, String> {
+    let trimmed = text.trim().to_lowercase();
+    if trimmed.is_empty() || trimmed == "none" {
+        return Ok(None);
+    }
+    match crate::domain::parse::parse_when(text, today, order)? {
+        When::Date(day) => Ok(Some(day)),
+        When::Today => Ok(Some(today)),
+        _ => Err("A deadline needs a date (e.g. fri, oct 20, +3d)".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
