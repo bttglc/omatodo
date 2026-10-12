@@ -80,7 +80,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `v` | Mark / unmark the row |
 | `Shift+↓` / `Shift+↑` | Mark this row and the next |
 | `Esc` | Clear the marks |
-| `x X t e a s I w ! d r m T` | With marks: act on all of them (one u undoes it) |
+| `x X t a s I w ! d r m T` | With marks: act on all of them (one u undoes it) |
 
 ## Finish and tidy
 
@@ -226,6 +226,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `daily, weekly, monthly, yearly` | On a fixed schedule |
 | `every 2 weeks, every 3 months` | Every few days, weeks, months or years |
 | `every mon,thu, every monday and friday` | On those weekdays |
+| `every month on the 1st, every 2 months on 15` | On that day of the month |
 | `weekdays` | Monday to Friday |
 | `after 3 days` | 3 days after you complete the last one |
 | `none, stop` | Stop repeating |

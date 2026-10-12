@@ -89,6 +89,13 @@ pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
     if let [.., "on", "day", n] = words.as_slice() {
         day = Some(n.parse::<u32>().ok().filter(|d| (1..=31).contains(d)).ok_or_else(error)?);
         words.truncate(words.len() - 3);
+    } else if let [.., "on", "the", n] | [.., "on", n] = words.as_slice()
+        && let Some(n) = day_of_month(n)
+    {
+        // As people write it: "every month on the 1st", "every 2 months on 15".
+        day = Some(n.filter(|d| (1..=31).contains(d)).ok_or_else(error)?);
+        let used = if words[words.len() - 2] == "the" { 3 } else { 2 };
+        words.truncate(words.len() - used);
     }
     // "every mon,thu" / "every monday and friday"
     if mode == RepeatMode::Schedule && !words.is_empty() && words.iter().all(|w| weekday_of(w).is_some()) {
@@ -106,6 +113,13 @@ pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
         return Err(error());
     }
     Ok(Some(Rule { every, unit, weekdays: Vec::new(), mode, day }))
+}
+
+/// "1st", "15th", "31": a day of the month (`Some(None)` when it is a number but no day).
+fn day_of_month(word: &str) -> Option<Option<u32>> {
+    let digits = ["st", "nd", "rd", "th"].iter().find_map(|s| word.strip_suffix(s)).unwrap_or(word);
+    let n: u32 = digits.parse().ok()?;
+    Some(Some(n).filter(|d| (1..=31).contains(d)))
 }
 
 fn unit_name(unit: Unit, plural: bool) -> &'static str {
@@ -208,6 +222,17 @@ pub fn next_after(rule: &Rule, from: Day) -> Day {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_of_the_month_reads_as_people_write_it() {
+        let monthly = |every, day| Some(Rule { every, unit: Unit::Month, weekdays: Vec::new(), mode: RepeatMode::Schedule, day: Some(day) });
+        assert_eq!(parse_rule("every month on the 1st").unwrap(), monthly(1, 1));
+        assert_eq!(parse_rule("every 2 months on the 15th").unwrap(), monthly(2, 15));
+        assert_eq!(parse_rule("every month on 31").unwrap(), monthly(1, 31));
+        assert_eq!(parse_rule("every year on the 3rd").unwrap().unwrap().day, Some(3));
+        assert!(parse_rule("every week on the 1st").is_err(), "a week has no day of the month");
+        assert!(parse_rule("every month on the 32nd").is_err());
+    }
 
     #[test]
     fn huge_intervals_are_refused_and_never_overflow() {

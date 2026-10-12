@@ -660,7 +660,8 @@ fn item_at(words: &[String], today: Day, order: DateOrder) -> Option<(Item, usiz
         }
         "every" | "after" => {
             let rest = &words[1..];
-            for take in (1..=rest.len().min(4)).rev() {
+            // Up to "2 months on the 15th".
+            for take in (1..=rest.len().min(5)).rev() {
                 if let Ok(Some(rule)) = super::repeat::parse_rule(&format!("{first} {}", rest[..take].join(" "))) {
                     return Some((Item::Repeat(rule), 1 + take, false));
                 }
@@ -847,6 +848,9 @@ mod tests {
             ("Sand floors +home improvement fri", YMD, "Sand floors fri | +Home improvement | - | - | - | - | -"),
             ("File return +taxes in 2 weeks", YMD, "File return | +Taxes 2026 | - | 2026-10-24 | - | - | -"),
             ("Plan +Kitchen +Kids party", YMD, "Plan | +Kids party | - | - | - | - | -"),
+            // a day of the month, as people write it
+            ("Pay rent every month on the 1st", YMD, "Pay rent | - | - | Today | - | - | every 1 month on day 1"),
+            ("Water bill every 2 months on the 15th", YMD, "Water bill | - | - | Today | - | - | every 2 months on day 15"),
             ("Draft +Next week prep", YMD, "Draft | +Next week prep | - | - | - | - | -"),
             ("Draft +Next week", YMD, "Draft | +Next week prep | - | - | - | - | -"),
             ("Note +Monday tomorrow", YMD, "Note | +Monday | - | 2026-10-11 | - | - | -"),
