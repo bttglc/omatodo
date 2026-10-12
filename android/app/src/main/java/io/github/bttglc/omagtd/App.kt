@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,13 +53,17 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
     LaunchedEffect(noticeWaiting) {
         if (noticeWaiting && !notices.granted() && !notices.asked()) asking = true
     }
-    LaunchedEffect(worker) {
-        worker.refresh()
-        worker.sync()
-        while (true) {
-            delay(30_000)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(worker, lifecycle) {
+        // Only while omagtd is on screen: in the background, the 15-minute work and alarms take over.
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             worker.refresh()
             worker.sync()
+            while (true) {
+                delay(30_000)
+                worker.refresh()
+                worker.sync()
+            }
         }
     }
     BackHandler(enabled = setUp && !settingUp && (settings != null || searching || !atHome)) {
