@@ -228,6 +228,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   anything the computer's When takes, such as "fri 9am", its meaning shown as you type). Swipe left
   to select it, tap more to add them, and act on all from the bar: When, Move, Tags, Complete,
   Trash. Without swiping: When in the opened to-do, Select in the list's ⋮ menu.
+- **Ordering:** long-press a to-do and drag it to reorder; in Upcoming, drop it under another day
+  to move it there.
 - **Completing:** tap a circle; Undo is right there.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.

@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -77,6 +78,7 @@ fun ListScreen(worker: CoreWorker) {
     var inboxBounds by remember { mutableStateOf<Rect?>(null) }
     var dragging by remember { mutableStateOf(false) }
     var drop by remember { mutableStateOf<Drop?>(null) }
+    var lifting by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(offer) {
         val message = offer ?: return@LaunchedEffect
@@ -149,9 +151,24 @@ fun ListScreen(worker: CoreWorker) {
                         }
                         if (row.kind == RowKind.TASK) {
                             SwipeRow(
-                                gapLine(index).testTag("row-${row.id}"),
+                                gapLine(index).zIndex(if (lifting == row.id) 1f else 0f).testTag("row-${row.id}"),
                                 onRight = { whenFor = listOf(row.id) },
                                 onLeft = { if (selecting) worker.toggle(row.id) else worker.select(true, row.id) },
+                                onLift = {
+                                    worker.openTodo(null)
+                                    worker.typing.value = null
+                                    lifting = row.id
+                                },
+                                onDragTo = { y -> drop = Drop.Gap(gapAt(list, listTop, rows.size, y)) },
+                                onLetGo = { dropped ->
+                                    val gapNow = (drop as? Drop.Gap)?.index
+                                    lifting = null
+                                    drop = null
+                                    if (dropped && gapNow != null) {
+                                        val position = insertAt(rows, gapNow)
+                                        worker.change { core, at -> core.moveRow(place, row.id, position, at) }
+                                    }
+                                },
                                 content = drawn,
                             )
                         } else {

@@ -1,6 +1,7 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -21,44 +23,89 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * A to-do row that can be swiped: right for When, left to select. What shows under it says which;
- * the row's own id is captured, so a swipe never acts on another row.
+ * A to-do row that can be swiped (right for When, left to select) and, after a long press, dragged
+ * up or down: [onDragTo] follows the finger (a y in root coordinates) and [onLetGo] says whether it
+ * was dropped. What shows under a swipe says which; the row's own id is captured by its caller, so
+ * a gesture never acts on another row.
  */
 @Composable
-fun SwipeRow(modifier: Modifier = Modifier, onRight: () -> Unit, onLeft: () -> Unit, content: @Composable () -> Unit) {
+fun SwipeRow(
+    modifier: Modifier = Modifier,
+    onRight: () -> Unit,
+    onLeft: () -> Unit,
+    onLift: () -> Unit = {},
+    onDragTo: (Float) -> Unit = {},
+    onLetGo: (Boolean) -> Unit = {},
+    content: @Composable () -> Unit,
+) {
     val colors = LocalColors.current
     val far = with(LocalDensity.current) { 72.dp.toPx() }
     var moved by remember { mutableFloatStateOf(0f) }
+    var lifted by remember { mutableFloatStateOf(0f) }
+    var holding by remember { mutableStateOf(false) }
+    var top by remember { mutableFloatStateOf(0f) }
     val right by rememberUpdatedState(onRight)
     val left by rememberUpdatedState(onLeft)
+    val lift by rememberUpdatedState(onLift)
+    val dragTo by rememberUpdatedState(onDragTo)
+    val letGo by rememberUpdatedState(onLetGo)
     Box(
-        modifier.pointerInput(Unit) {
-            detectHorizontalDragGestures(
-                onDragEnd = {
-                    when {
-                        moved > far -> right()
-                        moved < -far -> left()
-                    }
-                    moved = 0f
-                },
-                onDragCancel = { moved = 0f },
-            ) { change, amount ->
-                change.consume()
-                moved += amount
+        modifier
+            .onGloballyPositioned { top = it.positionInRoot().y }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            moved > far -> right()
+                            moved < -far -> left()
+                        }
+                        moved = 0f
+                    },
+                    onDragCancel = { moved = 0f },
+                ) { change, amount ->
+                    change.consume()
+                    moved += amount
+                }
             }
-        },
+            // Inside the swipe, so a long press claims the gesture before it.
+            .pointerInput(Unit) {
+                var from = 0f
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { at ->
+                        from = top + at.y
+                        lifted = 0f
+                        holding = true
+                        lift()
+                        dragTo(from)
+                    },
+                    onDragEnd = { holding = false; lifted = 0f; letGo(true) },
+                    onDragCancel = { holding = false; lifted = 0f; letGo(false) },
+                ) { change, amount ->
+                    change.consume()
+                    lifted += amount.y
+                    dragTo(from + lifted)
+                }
+            },
     ) {
         if (moved != 0f) {
             Box(Modifier.matchParentSize().background(colors.selection).padding(horizontal = 24.dp), contentAlignment = if (moved > 0) Alignment.CenterStart else Alignment.CenterEnd) {
                 Text(if (moved > 0) "When" else "Select", color = colors.accent, fontWeight = FontWeight.Bold)
             }
         }
-        Box(Modifier.graphicsLayer { translationX = moved }.background(colors.background)) { content() }
+        Box(
+            Modifier.graphicsLayer {
+                translationX = moved
+                translationY = lifted
+                shadowElevation = if (holding) 8.dp.toPx() else 0f
+            }.background(if (holding) colors.raised else colors.background),
+        ) { content() }
     }
 }
 

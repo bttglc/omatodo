@@ -262,6 +262,47 @@ struct Inner {
 }
 
 impl Inner {
+    /// Puts a to-do where it was dropped in `place`: after a to-do (joining its heading in a
+    /// project, its day in Upcoming), first under a heading or on a day, or at the top or end.
+    fn place_at(&self, place: Place, id: i64, position: &Insert, at: Moment) -> Outcome<()> {
+        let (store, now) = (&self.store, at.seconds());
+        let task = |id: i64| -> Outcome<Option<omagtd_core::domain::task::Task>> { Ok(store.all_tasks()?.into_iter().find(|t| t.id == id)) };
+        let Some(moving) = task(id)? else { return Ok(()) };
+        if matches!(position, Insert::After { id: anchor } if *anchor == id) {
+            return Ok(());
+        }
+        // Where it goes: a heading (in a project) and a day (in Upcoming).
+        let (heading, day) = match (position, place) {
+            (Insert::Heading { id: heading }, _) => (Some(Some(*heading)), None),
+            (Insert::Day { day }, _) => (None, Some(day::from_text(day).ok_or_else(|| failed("not a day"))?)),
+            (Insert::After { id: anchor }, Place::Project(_)) => (task(*anchor)?.map(|a| a.heading), None),
+            (Insert::After { id: anchor }, Place::List(omagtd_core::domain::task::ListId::Upcoming)) => (None, task(*anchor)?.and_then(|a| a.start_date)),
+            (Insert::Top, Place::Project(_)) => (Some(None), None),
+            _ => (None, None),
+        };
+        match (heading, place) {
+            (Some(Some(h)), _) if moving.heading != Some(h) => store.move_task(id, Destination::Heading(h), now)?,
+            (Some(None), Place::Project(project)) if moving.heading.is_some() => store.move_task(id, Destination::Project(project), now)?,
+            _ => {}
+        }
+        if let Some(day) = day.filter(|d| moving.start_date != Some(*d)) {
+            let (world, ctx) = self.now(at)?;
+            actions::apply_when(store, &world, &ctx, id, When::Date(day), now)?;
+        }
+        let (world, ctx) = self.now(at)?;
+        if let Some(task) = world.task(id) {
+            let mut group: Vec<i64> = order_group(&world, &ctx, place, task).into_iter().filter(|other| *other != id).collect();
+            let at_index = match position {
+                Insert::Top | Insert::Heading { .. } | Insert::Day { .. } => 0,
+                Insert::After { id: anchor } => group.iter().position(|g| g == anchor).map_or(group.len(), |p| p + 1),
+                Insert::End => group.len(),
+            };
+            group.insert(at_index.min(group.len()), id);
+            store.reorder(&group, order_field(place))?;
+        }
+        Ok(())
+    }
+
     fn here(&self) -> Here<'_> {
         Here::new(&self.store, &self.data_dir, &self.fingerprint).with_storage(self.storage.clone(), self.key_safe.clone())
     }
@@ -762,39 +803,7 @@ impl Omagtd {
                 _ => AddResult::Nothing,
             });
         };
-        let (store, now) = (&inner.store, at.seconds());
-        // Dropped after a to-do: the new one joins its heading (a project) or its day (Upcoming).
-        let (heading, day) = match &position {
-            Insert::Heading { id: heading } => (Some(*heading), None),
-            Insert::Day { day } => (None, Some(day::from_text(day).ok_or_else(|| failed("not a day"))?)),
-            Insert::After { id: anchor } => {
-                let anchor = store.all_tasks()?.into_iter().find(|t| t.id == *anchor);
-                match (place, anchor) {
-                    (Place::Project(_), Some(a)) => (a.heading, None),
-                    (Place::List(omagtd_core::domain::task::ListId::Upcoming), Some(a)) => (None, a.start_date),
-                    _ => (None, None),
-                }
-            }
-            _ => (None, None),
-        };
-        if let Some(heading) = heading {
-            store.move_task(id, Destination::Heading(heading), now)?;
-        }
-        if let Some(day) = day {
-            let (world, ctx) = inner.now(at)?;
-            actions::apply_when(store, &world, &ctx, id, When::Date(day), now)?;
-        }
-        let (world, ctx) = inner.now(at)?;
-        if let Some(task) = world.task(id) {
-            let mut group: Vec<i64> = order_group(&world, &ctx, place, task).into_iter().filter(|other| *other != id).collect();
-            let at_index = match position {
-                Insert::Top | Insert::Heading { .. } | Insert::Day { .. } => 0,
-                Insert::After { id: anchor } => group.iter().position(|g| *g == anchor).map_or(group.len(), |p| p + 1),
-                Insert::End => group.len(),
-            };
-            group.insert(at_index.min(group.len()), id);
-            inner.store.reorder(&group, order_field(place))?;
-        }
+        inner.place_at(place, id, &position, at)?;
         inner.keep(snapshot);
         Ok(AddResult::Added { id, destination })
     }
@@ -816,6 +825,20 @@ impl Omagtd {
         })?;
         inner.keep(snapshot);
         Ok(id)
+    }
+
+    /// Moves a to-do to where it was dragged in a list (see `RowView::drop_below`): reordered, and
+    /// in Upcoming onto another day. One undo step.
+    pub fn move_row(&self, place: String, id: i64, position: Insert, at: Moment) -> Outcome<()> {
+        let place = rows::parse_place(&place).ok_or_else(|| failed("no such place"))?;
+        if position == (Insert::After { id }) {
+            return Ok(()); // dropped where it was
+        }
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        inner.place_at(place, id, &position, at)?;
+        inner.keep(snapshot);
+        Ok(())
     }
 
     /// Puts these to-dos in this order in a list (a drag).

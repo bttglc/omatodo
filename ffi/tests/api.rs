@@ -440,3 +440,26 @@ fn the_bar_completes_all_and_one_undo_restores_them() {
     p.app.undo(at(0)).unwrap();
     assert!(!p.app.detail(a, at(0)).unwrap().done && !p.app.detail(b, at(0)).unwrap().done);
 }
+
+#[test]
+fn a_dragged_row_lands_where_it_was_dropped() {
+    let p = fresh();
+    let [a, b, c] = ["A", "B", "C"].map(|t| added(&p.app, t, "today"));
+    p.app.move_row("today".into(), c, Insert::After { id: a }, at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["A", "C", "B"]);
+    p.app.move_row("today".into(), b, Insert::Top, at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["B", "A", "C"]);
+    p.app.move_row("today".into(), a, Insert::After { id: a }, at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["B", "A", "C"], "dropped where it was");
+    p.app.undo(at(0)).unwrap();
+    assert_eq!(titles(&p.app, "today"), ["A", "C", "B"], "one drag, one undo");
+
+    let dentist = added(&p.app, "Dentist tomorrow", "inbox");
+    let haircut = added(&p.app, "Haircut", "inbox");
+    p.app.reschedule(haircut, "2026-10-15".into(), at(0)).unwrap();
+    p.app.move_row("upcoming".into(), haircut, Insert::After { id: dentist }, at(0)).unwrap();
+    assert!(p.app.detail(haircut, at(0)).unwrap().when.starts_with("Tomorrow"), "{}", p.app.detail(haircut, at(0)).unwrap().when);
+    p.app.move_row("upcoming".into(), dentist, Insert::Day { day: "2026-10-15".into() }, at(0)).unwrap();
+    assert!(p.app.detail(dentist, at(0)).unwrap().when.contains("Thursday"), "{}", p.app.detail(dentist, at(0)).unwrap().when);
+    let _ = b;
+}
