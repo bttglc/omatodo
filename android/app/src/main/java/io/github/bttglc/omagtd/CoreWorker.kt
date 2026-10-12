@@ -53,6 +53,9 @@ class CoreWorker(
     val atHome = MutableStateFlow(true)
     /** The row being typed in the open list, if one is open. */
     val typing = MutableStateFlow<Typing?>(null)
+    /** The to-do opened in place, and everything about it. */
+    val opened = MutableStateFlow<Long?>(null)
+    val detail = MutableStateFlow<uniffi.omagtd_ffi.TaskDetail?>(null)
     val screen = MutableStateFlow<ListScreen?>(null)
     val places = MutableStateFlow<List<PlaceRow>>(emptyList())
     val palette = MutableStateFlow<PaletteView?>(null)
@@ -92,6 +95,7 @@ class CoreWorker(
         place.value = id
         atHome.value = false
         typing.value = null
+        opened.value = null
         refresh()
     }
 
@@ -99,11 +103,38 @@ class CoreWorker(
     fun home() {
         atHome.value = true
         typing.value = null
+        opened.value = null
         refresh()
+    }
+
+    /** Opens a to-do in place (closing the typed row), or closes it (`null`). */
+    fun openTodo(id: Long?) {
+        opened.value = id
+        detail.value = null
+        if (id != null) typing.value = null
+        loadDetail()
+    }
+
+    private fun loadDetail() {
+        val id = opened.value ?: return
+        run({ core -> runCatching { core.detail(id, clock.now()) }.getOrNull() }) { shown ->
+            if (opened.value != id) return@run
+            if (shown == null) opened.value = null else detail.value = shown
+        }
+    }
+
+    /** Changes the list through the core, then shows it again; `said` ("Trashed") offers Undo. */
+    fun change(said: String? = null, work: (Omagtd, Moment) -> Unit) {
+        run({ core -> work(core, clock.now()) }) {
+            if (said != null) offer.value = said
+            refresh()
+            soon()
+        }
     }
 
     /** Reads the open list, the places and the colors again (the day may have changed). */
     fun refresh() {
+        loadDetail()
         val id = place.value
         run({ core ->
             val at = clock.now()

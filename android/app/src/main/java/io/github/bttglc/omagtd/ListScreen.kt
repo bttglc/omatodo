@@ -60,6 +60,8 @@ fun ListScreen(worker: CoreWorker) {
     val offer by worker.offer.collectAsState()
     val problem by worker.problem.collectAsState()
     val typing by worker.typing.collectAsState()
+    val opened by worker.opened.collectAsState()
+    val detail by worker.detail.collectAsState()
     var closing by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val list = rememberLazyListState()
@@ -75,6 +77,7 @@ fun ListScreen(worker: CoreWorker) {
         worker.offer.value = null
     }
     BackHandler(enabled = typing != null) { worker.typing.value = null }
+    BackHandler(enabled = opened != null) { worker.openTodo(null) }
 
     val rows = screen?.rows ?: emptyList()
     val place = screen?.place ?: ""
@@ -109,9 +112,12 @@ fun ListScreen(worker: CoreWorker) {
                 itemsIndexed(shown) { index, row ->
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
+                    } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
+                        OpenTodo(worker, detail!!, onWhen = {})
                     } else {
                         Box(gapLine(index)) {
-                            ListRow(row) { done ->
+                            // With a to-do open, a tap anywhere else closes it.
+                            ListRow(row, onTap = { worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null) }) { done ->
                                 worker.setDone(row.id, done, confirmed = false) { result ->
                                     if (result is DoneResult.Ask) closing = row.id to result.question
                                 }
@@ -120,7 +126,12 @@ fun ListScreen(worker: CoreWorker) {
                     }
                 }
                 elsewhere?.let { item { TypedRow(worker, it, "Add to Inbox") } }
-                item { Spacer(gapLine(rows.size).fillMaxWidth().height(96.dp)) }
+                item {
+                    Spacer(
+                        gapLine(rows.size).fillMaxWidth().height(96.dp).testTag("list-end")
+                            .clickable(interactionSource = null, indication = null) { worker.openTodo(null); worker.typing.value = null },
+                    )
+                }
             }
         }
         // Clear of the + button, so Undo is never under it.
@@ -132,9 +143,15 @@ fun ListScreen(worker: CoreWorker) {
             PlusButton(
                 Modifier.align(Alignment.BottomEnd).padding(20.dp),
                 dropAt = { at -> if (inboxBounds?.contains(at) == true) Drop.Inbox else Drop.Gap(gapAt(list, listTop, rows.size, at.y)) },
-                onTap = { worker.typing.value = Typing(place, Insert.End) },
+                onTap = {
+                    worker.openTodo(null)
+                    worker.typing.value = Typing(place, Insert.End)
+                },
                 onDrag = { over ->
-                    if (!dragging) worker.typing.value = null
+                    if (!dragging) {
+                        worker.typing.value = null
+                        worker.openTodo(null)
+                    }
                     dragging = true
                     drop = over
                 },
@@ -168,15 +185,16 @@ fun ListScreen(worker: CoreWorker) {
 }
 
 @Composable
-private fun ListRow(row: RowView, onToggle: (Boolean) -> Unit) {
+private fun ListRow(row: RowView, onTap: () -> Unit, onToggle: (Boolean) -> Unit) {
     val colors = LocalColors.current
+    val tap = Modifier.clickable(interactionSource = null, indication = null, onClick = onTap)
     when (row.kind) {
         RowKind.HEADER -> Text(
             row.title, color = colors.accent, fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth().then(tap).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
         )
-        RowKind.EMPTY -> Text(row.title, color = colors.dim, modifier = Modifier.fillMaxWidth().padding(32.dp))
-        RowKind.INFO -> Text(row.title, color = colors.dim, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        RowKind.EMPTY -> Text(row.title, color = colors.dim, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
+        RowKind.INFO -> Text(row.title, color = colors.dim, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp))
         RowKind.TASK -> Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +210,7 @@ private fun ListRow(row: RowView, onToggle: (Boolean) -> Unit) {
                         .background(if (row.done) colors.dim else colors.background, CircleShape),
                 )
             }
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Column(Modifier.weight(1f).clickable(onClick = onTap).padding(vertical = 8.dp)) {
                 Row {
                     row.timed?.let { Text("$it ", color = colors.accent) }
                     Text(

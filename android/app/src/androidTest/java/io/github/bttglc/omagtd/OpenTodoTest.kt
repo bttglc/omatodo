@@ -1,0 +1,144 @@
+package io.github.bttglc.omagtd
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.AddResult
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.Omagtd
+import uniffi.omagtd_ffi.RowKind
+
+@RunWith(AndroidJUnit4::class)
+class OpenTodoTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val clock = Clock { Moment(1_791_788_400_000, 120) }
+
+    private fun worker(): CoreWorker {
+        val dir = Folders.context.cacheDir.resolve("open-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        return CoreWorker(core, clock)
+    }
+
+    private fun show(worker: CoreWorker, place: String = "today") {
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        worker.open(place)
+        rule.setContent { OmagtdApp(worker) }
+        rule.waitForIdle()
+    }
+
+    private fun CoreWorker.added(line: String, place: String = "today"): Long =
+        (core.add(line, place, true, clock.now()) as AddResult.Added).id
+
+    private fun today(w: CoreWorker) = w.core.view("today", clock.now()).rows.filter { it.kind == RowKind.TASK }.map { it.title }
+
+    private fun openRow(title: String) {
+        rule.onNodeWithText(title).performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun tapOpensInPlace() {
+        val w = worker()
+        w.added("Alpha", "inbox")
+        w.added("Beta", "inbox")
+        show(w, "inbox")
+        openRow("Alpha")
+        rule.onNodeWithTag("open-todo").assertIsDisplayed()
+        rule.onNodeWithText("Notes").assertIsDisplayed()
+        for (button in listOf("When", "Deadline", "Tags", "Move", "Trash")) rule.onNodeWithText(button).assertIsDisplayed()
+        rule.onNodeWithText("Beta").assertIsDisplayed()
+    }
+
+    @Test
+    fun notesAndTitleSave() {
+        val w = worker()
+        val id = w.added("Alpha")
+        w.added("Beta")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("open-title").performTextReplacement("Alpha two")
+        rule.onNodeWithTag("open-notes").performTextInput("Bring the list")
+        openRow("Beta") // outside the card: closes it
+        rule.onNodeWithTag("open-todo").assertDoesNotExist()
+        val detail = w.core.detail(id, clock.now())
+        assertEquals("Alpha two", detail.title)
+        assertEquals("Bring the list", detail.notes)
+    }
+
+    @Test
+    fun addDeadlineAndTags() {
+        val w = worker()
+        val id = w.added("Alpha")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithText("Deadline").performClick()
+        rule.onNodeWithTag("deadline-field").performTextInput("fri")
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        assertNotNull(w.core.detail(id, clock.now()).deadline)
+        rule.onNodeWithTag("open-deadline").assertIsDisplayed()
+
+        rule.onNodeWithText("Tags").performClick()
+        rule.onNodeWithTag("new-tag").performTextInput("errands")
+        rule.onNodeWithText("Set").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("errands"), w.core.detail(id, clock.now()).tags)
+        rule.onNodeWithText("#errands").assertIsDisplayed()
+    }
+
+    @Test
+    fun moveAndTrashFromTheCard() {
+        val w = worker()
+        w.added("Tiles +Kitchen", "inbox")
+        val alpha = w.added("Alpha")
+        w.added("Beta")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithText("Move").performClick()
+        rule.onNodeWithText("Kitchen").performClick()
+        rule.waitForIdle()
+        assertTrue(w.core.detail(alpha, clock.now()).place.startsWith("project:"))
+
+        openRow("Beta")
+        rule.onNodeWithText("Trash").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Alpha"), today(w))
+        rule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Alpha", "Beta"), today(w))
+    }
+
+    @Test
+    fun tapOutsideCloses() {
+        val w = worker()
+        w.added("Alpha")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("list-end").performClick()
+        rule.onNodeWithTag("open-todo").assertDoesNotExist()
+        openRow("Alpha")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("open-todo").assertDoesNotExist()
+        rule.onNodeWithTag("list-title").assertIsDisplayed()
+        rule.onNodeWithContentDescription("New to-do").assertIsDisplayed()
+    }
+}

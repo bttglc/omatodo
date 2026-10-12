@@ -221,6 +221,9 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   the bottom left. It is a row you type in place, read as the computer reads a line: the line under
   it says what it will do, and a new project, area or tag is asked about first. Done adds it and
   opens the next row; ✕ or Back closes it.
+- **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
+  checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
+  else, or Back, to close it; what you typed is kept.
 - **Completing:** tap a circle; Undo is right there.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.

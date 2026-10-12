@@ -186,7 +186,8 @@ the app keeps no rule of its own.
   `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists,
   areas, projects with their progress) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
   button and where a drag would drop (each row says where a to-do dropped below it goes,
-  `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place; `SyncScreen.kt` setup and Settings › Sync;
+  `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place;
+  `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes); `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager). `DocumentFolder` reaches the picked
   folder through Android's document API (only the phone's own storage: whole files, renames);
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep
