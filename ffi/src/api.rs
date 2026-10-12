@@ -26,7 +26,7 @@ use omagtd_core::domain::sidebar::Place;
 use omagtd_core::domain::task::Status;
 use omagtd_core::domain::title::{self, Places, SpanKind};
 use omagtd_core::domain::world::World;
-use omagtd_core::store::{Snapshot, Store};
+use omagtd_core::store::{Delta, Snapshot, Store};
 use omagtd_core::sync::engine::{Engine, Pause, ReturnReason};
 use omagtd_core::sync::setup::{Here, JoinChoice, Joined, ReturnChoice, DIR};
 use omagtd_core::sync::storage::{KeySafe as CoreKeySafe, Storage};
@@ -318,7 +318,8 @@ struct Inner {
     key_lost: bool,
     /// The pause the last round reported (what `sync_answer` answers).
     paused: Option<Pause>,
-    undo: Vec<Snapshot>,
+    /// Each step back: only the rows it changed.
+    undo: Vec<Delta>,
     /// The palette to draw with, kept until a sync round, a choice or a setup change (reading it
     /// means opening every computer's theme file in the folder).
     palette: Option<Option<PaletteView>>,
@@ -451,7 +452,9 @@ impl Inner {
 
     /// Keeps the list as it was before an action, for undo.
     fn keep(&mut self, before: Snapshot) {
-        self.undo.push(before);
+        // Only what the action changed is kept (a whole copy each step would grow with the list).
+        let Ok(after) = self.store.snapshot() else { return };
+        self.undo.push(before.delta_to(&after));
         if self.undo.len() > UNDO_LEVELS {
             self.undo.remove(0);
         }
@@ -639,8 +642,9 @@ impl Omagtd {
     /// Undoes the last action; false when there is none.
     pub fn undo(&self, _at: Moment) -> Outcome<bool> {
         let mut inner = self.lock();
-        let Some(snapshot) = inner.undo.pop() else { return Ok(false) };
-        inner.store.restore(&snapshot)?;
+        let Some(step) = inner.undo.pop() else { return Ok(false) };
+        let current = inner.store.snapshot()?;
+        inner.store.restore(&current.with(&step))?;
         Ok(true)
     }
 

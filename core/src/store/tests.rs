@@ -905,3 +905,20 @@ fn a_change_takes_the_write_lock_before_it_reads() {
     drop(tx);
     other.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
 }
+
+#[test]
+fn an_undo_step_keeps_only_what_the_step_changed() {
+    let store = Store::in_memory().unwrap();
+    let ids: Vec<i64> = (0..500).map(|n| new(&store, &format!("To-do {n}"))).collect();
+    let before = store.snapshot().unwrap();
+    store.update_title(ids[7], "Renamed", 200).unwrap();
+    let added = new(&store, "Brand new");
+    store.set_task_tags(ids[9], &["errand".to_string()]).unwrap();
+    let after = store.snapshot().unwrap();
+    let step = before.delta_to(&after);
+    assert!(step.rows() <= 4, "a few rows, not 500: {}", step.rows());
+    store.restore(&store.snapshot().unwrap().with(&step)).unwrap();
+    assert_eq!(get(&store, ids[7]).title, "To-do 7");
+    assert!(store.all_tasks().unwrap().iter().all(|t| t.id != added));
+    assert_eq!(store.snapshot().unwrap().sorted(), before.sorted(), "back exactly as it was");
+}

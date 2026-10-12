@@ -59,6 +59,75 @@ pub struct Snapshot {
     tables: Vec<(&'static str, Vec<Vec<rusqlite::types::Value>>)>,
 }
 
+/// What undoing one step needs: the rows the step changed or removed, as they were, and the keys
+/// of the rows it added. Small where a snapshot holds every row (undo keeps many of these).
+#[derive(Debug, Clone, Default)]
+pub struct Delta {
+    tables: Vec<TableStep>,
+}
+
+/// One table's part of a step back: `(table, rows to put back, keys of rows to take out)`.
+type TableStep = (&'static str, Vec<Vec<rusqlite::types::Value>>, Vec<String>);
+
+impl Delta {
+    /// How many rows it holds or takes out.
+    pub fn rows(&self) -> usize {
+        self.tables.iter().map(|(_, put, out)| put.len() + out.len()).sum()
+    }
+}
+
+/// A row's identity in its table: its id (a setting's key), or both ids for a tag on a to-do.
+fn row_key(table: &str, row: &[rusqlite::types::Value]) -> String {
+    let n = if table == "task_tag" { 2 } else { 1 };
+    format!("{:?}", &row[..n.min(row.len())])
+}
+
+impl Snapshot {
+    /// The step back from `after` to this snapshot.
+    pub fn delta_to(&self, after: &Snapshot) -> Delta {
+        let mut tables = Vec::new();
+        for (table, rows) in &self.tables {
+            let later: HashMap<String, &Vec<rusqlite::types::Value>> = after
+                .tables
+                .iter()
+                .find(|(t, _)| t == table)
+                .map(|(_, rows)| rows.iter().map(|r| (row_key(table, r), r)).collect())
+                .unwrap_or_default();
+            let earlier: HashSet<String> = rows.iter().map(|r| row_key(table, r)).collect();
+            let put: Vec<_> = rows.iter().filter(|r| later.get(&row_key(table, r)) != Some(r)).cloned().collect();
+            let out: Vec<String> = later.keys().filter(|k| !earlier.contains(*k)).cloned().collect();
+            if !put.is_empty() || !out.is_empty() {
+                tables.push((*table, put, out));
+            }
+        }
+        Delta { tables }
+    }
+
+    /// This snapshot with a step taken back (`delta` from `delta_to`).
+    pub fn with(&self, delta: &Delta) -> Snapshot {
+        let mut tables = self.tables.clone();
+        for (table, put, out) in &delta.tables {
+            let Some((_, rows)) = tables.iter_mut().find(|(t, _)| t == table) else { continue };
+            let gone: HashSet<String> = out.iter().cloned().chain(put.iter().map(|r| row_key(table, r))).collect();
+            rows.retain(|r| !gone.contains(&row_key(table, r)));
+            rows.extend(put.iter().cloned());
+        }
+        Snapshot { tables }
+    }
+
+    /// Every table's rows in key order (to compare two snapshots).
+    pub fn sorted(&self) -> Vec<(&'static str, Vec<String>)> {
+        self.tables
+            .iter()
+            .map(|(table, rows)| {
+                let mut keyed: Vec<String> = rows.iter().map(|r| format!("{r:?}")).collect();
+                keyed.sort();
+                (*table, keyed)
+            })
+            .collect()
+    }
+}
+
 /// The `setting` key recording the day the deadline notice went out (kept across undo).
 pub const NOTICE_SENT_KEY: &str = "deadline_notified_on";
 

@@ -22,7 +22,7 @@ use crate::domain::task::{Kind, ListId, Start, Status, Task};
 use crate::domain::when::When;
 use crate::domain::world::World;
 use crate::keymap::{action_for, Action};
-use crate::store::{NewTask, OrderField, Snapshot, Store};
+use crate::store::{Delta, NewTask, OrderField, Store};
 use crate::theme::Theme;
 use editor::{EditOutcome, LineEditor, TextArea};
 use picker::{PickItem, PickOutcome, PickValue, Picker};
@@ -199,10 +199,11 @@ pub struct App {
     select_id: Option<i64>,
     /// Delivers due reminders (title, body); none in tests unless set.
     notifier: Option<Notifier>,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
-    /// `Store::data_version` the undo/redo snapshots belong to. Snapshots hold the whole database,
-    /// so once another window has written, restoring one would erase that window's change.
+    /// Each step back (and forward): only the rows it changed (`Store::Delta`).
+    undo: Vec<Delta>,
+    redo: Vec<Delta>,
+    /// `Store::data_version` the undo/redo steps belong to: once another window has written, a step
+    /// could undo that window's change to the same row.
     undo_version: i64,
     /// Tab completion in progress: where the marker starts, the choices, which one is shown.
     tab_cycle: Option<(usize, Vec<String>, usize)>,
@@ -390,7 +391,7 @@ impl App {
                 self.undo.clear();
                 self.undo_version = version;
             }
-            self.undo.push(snapshot);
+            self.undo.push(snapshot.delta_to(&self.store.snapshot()?));
             if self.undo.len() > UNDO_LEVELS {
                 self.undo.remove(0);
             }
@@ -413,15 +414,17 @@ impl App {
             }
         }
         let (from, label) = if undo { (&mut self.undo, "undo") } else { (&mut self.redo, "redo") };
-        let Some(target) = from.pop() else {
+        let Some(step) = from.pop() else {
             self.status = Some(format!("Nothing to {label}"));
             return Ok(());
         };
         let current = self.store.snapshot()?;
+        let target = current.with(&step);
         let before = self.store.all_tasks()?;
         self.store.restore(&target)?;
         let after = self.store.all_tasks()?;
-        if undo { self.redo.push(current) } else { self.undo.push(current) }
+        let back = current.delta_to(&target);
+        if undo { self.redo.push(back) } else { self.undo.push(back) }
         // Undo reverses the step that led from `after` to `before`; redo replays `before` to `after`.
         let step = if undo { describe_change(&after, &before) } else { describe_change(&before, &after) };
         let done = if undo { "Undone" } else { "Redone" };

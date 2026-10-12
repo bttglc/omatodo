@@ -88,8 +88,9 @@ to their editor or picker first. The `?` list runs the same `perform`, so a key 
 can never behave differently.
 
 **Undo/redo** (`App::recording`): before each action the whole user data is snapshotted
-(`Store::snapshot`); if the action changed anything, the snapshot is pushed (50 levels). Undo
-restores it. If another process wrote since (`data_version` moved), older steps are dropped: only
+(`Store::snapshot`); if the action changed anything, only what it changed is kept as the step
+(`Snapshot::delta_to`, 50 levels), so undo's memory doesn't grow with the list. Undo puts those rows
+back on the current state (`Snapshot::with`) and restores that. If another process wrote since (`data_version` moved), older steps are dropped: only
 what is still safe to undo is kept. Fetched data (holidays) and "reminder already sent" survive undo.
 
 **Time** is always passed in (`now`), never read inside `app` or `domain`; `clock.rs` honours
