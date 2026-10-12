@@ -6,6 +6,8 @@ description = "A keyboard-only GTD to-do list for the terminal, themed by Omarch
 
 [workspace]
 members = ["core", "ffi"]
+# `cargo test` and `cargo clippy` cover the core and the phone's API too.
+default-members = [".", "core", "ffi"]
 
 [dependencies]
 omagtd-core = { path = "core" }
