@@ -51,7 +51,7 @@ private enum class Chooser { Deadline, Tags, Move, Repeat }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
+fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onWhen: () -> Unit) {
     val colors = LocalColors.current
     val id = detail.id
     var title by remember(id) { mutableStateOf(detail.title) }
@@ -123,9 +123,16 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action("Move") { chooser = Chooser.Move }
                 Spacer(Modifier.weight(1f))
-                Action("Trash") {
-                    worker.openTodo(null)
-                    worker.change("Trashed") { core, at -> core.trash(listOf(id), at) }
+                if (inTrash) {
+                    Action("Put back") {
+                        worker.openTodo(null)
+                        worker.change { core, at -> core.putBack(listOf(id), at) }
+                    }
+                } else {
+                    Action("Trash") {
+                        worker.openTodo(null)
+                        worker.change("Trashed") { core, at -> core.trash(listOf(id), at) }
+                    }
                 }
             }
         }

@@ -43,6 +43,7 @@ fun SwipeRow(
     onLift: () -> Unit = {},
     onDragTo: (Float) -> Unit = {},
     onLetGo: (Boolean) -> Unit = {},
+    draggable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalColors.current
@@ -76,7 +77,8 @@ fun SwipeRow(
                 }
             }
             // Inside the swipe, so a long press claims the gesture before it.
-            .pointerInput(Unit) {
+            .pointerInput(draggable) {
+                if (!draggable) return@pointerInput
                 var from = 0f
                 detectDragGesturesAfterLongPress(
                     onDragStart = { at ->
@@ -112,7 +114,16 @@ fun SwipeRow(
 
 /** The bar shown while selecting: how many, and what can be done to all of them. */
 @Composable
-fun SelectionBar(count: Int, onWhen: () -> Unit, onMove: () -> Unit, onTags: () -> Unit, onComplete: () -> Unit, onTrash: () -> Unit, onDone: () -> Unit) {
+fun SelectionBar(
+    count: Int,
+    onWhen: () -> Unit,
+    onMove: () -> Unit,
+    onTags: () -> Unit,
+    onComplete: () -> Unit,
+    onTrash: () -> Unit,
+    onDone: () -> Unit,
+    onPutBack: (() -> Unit)? = null,
+) {
     val colors = LocalColors.current
     Column(Modifier.fillMaxWidth().background(colors.raised).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -122,7 +133,9 @@ fun SelectionBar(count: Int, onWhen: () -> Unit, onMove: () -> Unit, onTags: () 
         }
         if (count > 0) {
             Row {
-                for ((label, action) in listOf("When" to onWhen, "Move" to onMove, "Tags" to onTags, "Complete" to onComplete, "Trash" to onTrash)) {
+                val actions = if (onPutBack != null) listOf("Put back" to onPutBack)
+                else listOf("When" to onWhen, "Move" to onMove, "Tags" to onTags, "Complete" to onComplete, "Trash" to onTrash)
+                for ((label, action) in actions) {
                     TextButton(onClick = action, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) {
                         Text(label, maxLines = 1, softWrap = false)
                     }

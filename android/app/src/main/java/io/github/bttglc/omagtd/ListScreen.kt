@@ -83,6 +83,7 @@ fun ListScreen(worker: CoreWorker) {
     var naming by remember { mutableStateOf<Naming?>(null) }
     var headingMenu by remember { mutableStateOf<Long?>(null) }
     var deletingArea by remember { mutableStateOf(false) }
+    var emptying by remember { mutableStateOf<Int?>(null) }
 
     BackHandler(enabled = typing != null) { worker.typing.value = null }
     BackHandler(enabled = opened != null) { worker.openTodo(null) }
@@ -94,6 +95,9 @@ fun ListScreen(worker: CoreWorker) {
     val elsewhere = typing?.takeIf { it.place != place }
     val shown = withTyped(rows, here?.position)
     val gap = (drop as? Drop.Gap)?.index ?: (drop as? Drop.Heading)?.index
+    // The Logbook and the Trash keep their own order and take no When.
+    val inTrash = place == "trash"
+    val archive = inTrash || place == "logbook"
     val farLeft = with(LocalDensity.current) { 56.dp.toPx() }
     val gapLine = { at: Int ->
         Modifier.drawWithContent {
@@ -124,6 +128,12 @@ fun ListScreen(worker: CoreWorker) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
+                        if (inTrash) {
+                            DropdownMenuItem(text = { Text("Empty Trash") }, onClick = {
+                                menu = false
+                                worker.run({ core -> core.trashCount(worker.clock.now()) }) { emptying = it.toInt() }
+                            })
+                        }
                         val project = place.removePrefix("project:").toLongOrNull()?.takeIf { place.startsWith("project:") }
                         val area = place.removePrefix("area:").toLongOrNull()?.takeIf { place.startsWith("area:") }
                         if (project != null) {
@@ -166,7 +176,7 @@ fun ListScreen(worker: CoreWorker) {
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
                     } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
-                        OpenTodo(worker, detail!!, onWhen = { whenFor = listOf(row.id) })
+                        OpenTodo(worker, detail!!, inTrash = inTrash, onWhen = { whenFor = listOf(row.id) })
                     } else {
                         val drawn = @Composable {
                             // Selecting, a tap adds or takes out; with a to-do open, a tap anywhere else closes it.
@@ -187,7 +197,8 @@ fun ListScreen(worker: CoreWorker) {
                         if (row.kind == RowKind.TASK) {
                             SwipeRow(
                                 gapLine(index).zIndex(if (lifting == row.id) 1f else 0f).testTag("row-${row.id}"),
-                                onRight = { whenFor = listOf(row.id) },
+                                onRight = if (archive) null else { -> whenFor = listOf(row.id) },
+                                draggable = !archive,
                                 onLeft = { if (selecting) worker.toggle(row.id) else worker.select(true, row.id) },
                                 onLift = {
                                     worker.openTodo(null)
@@ -239,6 +250,10 @@ fun ListScreen(worker: CoreWorker) {
                         worker.change("Trashed") { core, at -> core.trash(ids, at) }
                     },
                     onDone = { worker.select(false) },
+                    onPutBack = if (!inTrash) null else { ->
+                        worker.select(false)
+                        worker.change { core, at -> core.putBack(ids, at) }
+                    },
                 )
             }
         }
@@ -328,6 +343,19 @@ fun ListScreen(worker: CoreWorker) {
                     worker.change("Heading deleted") { core, at -> core.deletePlace("heading:$heading", at) }
                 }) { Text("Delete heading") }
             },
+        )
+    }
+    emptying?.let { count ->
+        AlertDialog(
+            onDismissRequest = { emptying = null },
+            text = { Text("Delete $count to-do${if (count == 1) "" else "s"} for good? Other devices delete them too.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    emptying = null
+                    worker.change("Trash emptied") { core, at -> core.emptyTrash(at) }
+                }) { Text("Empty") }
+            },
+            dismissButton = { TextButton(onClick = { emptying = null }) { Text("Keep them") } },
         )
     }
     if (deletingArea) {

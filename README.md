@@ -245,6 +245,9 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   to move it there.
 - **Completing:** tap a circle; the to-do stays a moment, then leaves for the Logbook. Undo is
   right there.
+- **Logbook and Trash:** tap a logged to-do's circle to reopen it. In the Trash, open a to-do (or
+  select several) and Put back; ⋮ › Empty Trash deletes them for good, on every device, after
+  saying how many.
 - **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
   after, or at the end of the day as the computer does by default), how typed dates read, reminders,
   the deadline notice and its time.
