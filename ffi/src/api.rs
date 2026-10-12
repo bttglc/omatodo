@@ -825,7 +825,7 @@ impl Omagtd {
     pub fn set_when(&self, ids: Vec<i64>, text: String, at: Moment) -> Outcome<()> {
         let order = self.lock().date_order();
         let schedule = title::schedule(&text, at.today(), order).map_err(failed)?;
-        self.change(|store, world, ctx| ids.iter().try_for_each(|id| actions::apply_schedule(store, world, ctx, *id, &schedule, at.seconds())), at)
+        self.change(|store, world, ctx| actions::schedule_all(store, world, ctx, &ids, &schedule, at.seconds()), at)
     }
 
     pub fn set_when_choice(&self, ids: Vec<i64>, choice: WhenChoice, at: Moment) -> Outcome<()> {
@@ -836,14 +836,14 @@ impl Omagtd {
             WhenChoice::Someday => When::Someday,
             WhenChoice::Date { day } => When::Date(day::from_text(&day).ok_or_else(|| failed("not a day"))?),
         };
-        self.change(|store, world, ctx| ids.iter().try_for_each(|id| actions::apply_when(store, world, ctx, *id, when, at.seconds())), at)
+        self.change(|store, world, ctx| actions::when_all(store, world, ctx, &ids, when, at.seconds()), at)
     }
 
     /// Sets a deadline typed as on the computer ("fri", "oct 20"), or clears it (`None`).
     pub fn set_deadline(&self, ids: Vec<i64>, text: Option<String>, at: Moment) -> Outcome<()> {
         let order = self.lock().date_order();
         let day = actions::deadline_day(text.as_deref().unwrap_or(""), at.today(), order).map_err(failed)?;
-        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_deadline(*id, day, at.seconds())), at)
+        self.change(|store, world, _| actions::deadline_all(store, world, &ids, day, at.seconds()), at)
     }
 
     /// Every tag's name.
@@ -853,7 +853,7 @@ impl Omagtd {
 
     /// Gives these to-dos exactly these tags (new names become tags).
     pub fn set_tags(&self, ids: Vec<i64>, tags: Vec<String>, at: Moment) -> Outcome<()> {
-        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_task_tags(*id, &tags)), at)
+        self.change(|store, world, _| actions::tags_all(store, world, &ids, &tags), at)
     }
 
     /// Where a to-do (or a project) can be moved.
@@ -895,7 +895,7 @@ impl Omagtd {
     }
 
     pub fn trash(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
-        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_trashed(*id, true, at.seconds())), at)
+        self.change(|store, world, ctx| actions::trash_all(store, world, &ids, ctx.today, at.seconds()), at)
     }
 
     /// Adds a to-do from a line where the + button was dropped (see `add` for the line).
@@ -1221,7 +1221,7 @@ impl Omagtd {
 
     /// Takes to-dos out of the Trash, back where they were.
     pub fn put_back(&self, ids: Vec<i64>, at: Moment) -> Outcome<()> {
-        self.change(|store, _, _| ids.iter().try_for_each(|id| store.set_trashed(*id, false, at.seconds())), at)
+        self.change(|store, world, _| actions::put_back_all(store, world, &ids, at.seconds()), at)
     }
 
     /// How many to-dos are in the Trash.

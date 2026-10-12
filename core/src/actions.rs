@@ -41,6 +41,67 @@ pub fn set_status_all(store: &Store, world: &World, ids: &[i64], target: Status,
     Ok(())
 }
 
+/// What a selection's action leaves alone: headings take no When, tags or deadline, a repeat's own
+/// row takes only title, notes and rule edits, and a trashed to-do is put back first.
+fn takes_when(task: &Task) -> bool {
+    task.kind != Kind::Heading && !task.is_template() && !task.trashed
+}
+
+/// Moves a selection to the Trash: a repeat's own row stops repeating instead (its copies stay), a
+/// heading goes and its to-dos stay in the project.
+pub fn trash_all(store: &Store, world: &World, ids: &[i64], today: Day, now: i64) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| !t.trashed) {
+        if task.is_template() {
+            store.set_repeat(task.id, None, today, now)?;
+        } else if task.kind == Kind::Heading {
+            store.delete_heading(task.id, now)?;
+        } else {
+            store.set_trashed(task.id, true, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes a selection out of the Trash.
+pub fn put_back_all(store: &Store, world: &World, ids: &[i64], now: i64) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.trashed) {
+        store.set_trashed(task.id, false, now)?;
+    }
+    Ok(())
+}
+
+/// When for a selection (see `takes_when` for what it leaves alone).
+pub fn when_all(store: &Store, world: &World, ctx: &Ctx, ids: &[i64], when: When, now: i64) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| takes_when(t)) {
+        apply_when(store, world, ctx, task.id, when, now)?;
+    }
+    Ok(())
+}
+
+/// A typed schedule ("fri 9am", "every monday") for a selection.
+pub fn schedule_all(store: &Store, world: &World, ctx: &Ctx, ids: &[i64], schedule: &Schedule, now: i64) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| takes_when(t)) {
+        apply_schedule(store, world, ctx, task.id, schedule, now)?;
+    }
+    Ok(())
+}
+
+/// A deadline (or none) for a selection; headings and repeats' own rows have none.
+pub fn deadline_all(store: &Store, world: &World, ids: &[i64], day: Option<Day>, now: i64) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+        store.set_deadline(task.id, day, now)?;
+    }
+    Ok(())
+}
+
+/// Exactly these tags for a selection; headings and repeats' own rows have none.
+pub fn tags_all(store: &Store, world: &World, ids: &[i64], tags: &[String]) -> Result<()> {
+    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+        store.set_task_tags(task.id, tags)?;
+    }
+    Ok(())
+}
+
 /// Puts a to-do in When's place: Today, a day, Anytime, Someday or the Inbox. Taking a to-do whose
 /// deadline put it in Today out of Today keeps it out until the deadline changes; one already in
 /// Today keeps its place there.

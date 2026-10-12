@@ -677,25 +677,9 @@ impl App {
                 let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
                 crate::actions::set_status_all(&self.store, &self.world, &ids, target, self.ctx.today, ts)?;
             }
-            Action::When(when) => {
-                for task in tasks.iter().filter(|t| t.kind != Kind::Heading && !t.trashed && !t.is_template()) {
-                    self.apply_when(task.id, when, now)?;
-                }
-            }
-            Action::Trash => {
-                for task in tasks.iter().filter(|t| !t.trashed) {
-                    if task.is_template() {
-                        self.store.set_repeat(task.id, None, self.ctx.today, ts)?;
-                    } else {
-                        self.store.set_trashed(task.id, true, ts)?;
-                    }
-                }
-            }
-            Action::Restore => {
-                for task in tasks.iter().filter(|t| t.trashed) {
-                    self.store.set_trashed(task.id, false, ts)?;
-                }
-            }
+            Action::When(when) => crate::actions::when_all(&self.store, &self.world, &self.ctx, &ids_of(&tasks), when, ts)?,
+            Action::Trash => crate::actions::trash_all(&self.store, &self.world, &ids_of(&tasks), self.ctx.today, ts)?,
+            Action::Restore => crate::actions::put_back_all(&self.store, &self.world, &ids_of(&tasks), ts)?,
             Action::WhenPrompt => self.mode = Mode::When(LineEditor::new(""), first.id),
             Action::Deadline => self.mode = Mode::Deadline(LineEditor::new(""), first.id),
             Action::Move => self.mode = Mode::Move(self.move_picker(&first), first.id),
@@ -2086,6 +2070,10 @@ impl App {
         }
         Ok(Some((id, in_view)))
     }
+}
+
+fn ids_of(tasks: &[Task]) -> Vec<i64> {
+    tasks.iter().map(|t| t.id).collect()
 }
 
 /// What a step did, going from the tasks `from` to the tasks `to`: `added "Fix fence"`,

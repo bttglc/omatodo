@@ -730,3 +730,30 @@ fn a_new_passphrase_needs_ten_characters() {
     let p = fresh();
     assert!(p.app.sync_start("short".into(), "Pixel".into(), at(0)).is_err());
 }
+
+/// The repeating to-do's own row (in Upcoming, under Repeating).
+fn repeating_row(app: &Omagtd, title: &str) -> i64 {
+    let rows = app.view("upcoming".into(), at(0)).unwrap().rows;
+    let start = rows.iter().position(|r| r.kind == RowKind::Header && r.title == "Repeating").expect("a Repeating section");
+    rows[start..].iter().find(|r| r.title == title).expect("its repeating row").id
+}
+
+#[test]
+fn a_selection_follows_the_computers_rules() {
+    let p = fresh();
+    added(&p.app, "Pay rent every monday", "inbox");
+    let rent = repeating_row(&p.app, "Pay rent");
+    // Trashing a repeating to-do's own row stops it repeating, as on the computer; nothing is
+    // left hidden in the Trash.
+    p.app.trash(vec![rent], at(0)).unwrap();
+    assert!(p.app.detail(rent, at(0)).is_err(), "the repeat is gone, not trashed out of sight");
+    assert_eq!(p.app.trash_count(at(0)).unwrap(), 0);
+    // When for a selection leaves a repeating row as it is (its next date is the rule's).
+    added(&p.app, "Water plants every friday", "inbox");
+    let water = repeating_row(&p.app, "Water plants");
+    let milk = added(&p.app, "Buy milk", "inbox");
+    let before = p.app.detail(water, at(0)).unwrap().when;
+    p.app.set_when_choice(vec![water, milk], WhenChoice::Today, at(0)).unwrap();
+    assert_eq!(p.app.detail(water, at(0)).unwrap().when, before);
+    assert_eq!(p.app.detail(milk, at(0)).unwrap().when, "Today");
+}
