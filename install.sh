@@ -41,6 +41,16 @@ binary="$bin_dir/omagtd"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 icon_sizes=(16 32 48 64 128 256)
 
+# The binary's path goes into a launcher entry, a systemd unit, key bindings and a menu entry, which
+# split it at spaces (and sed reads & and |): refuse such a path before writing anything.
+case $binary in
+  *[[:space:]\&\|]*)
+    echo "install.sh: the binary would go to \"$binary\"; a path with a space, & or | breaks its launchers." >&2
+    echo "Set XDG_BIN_HOME to a folder without them (for example ~/.local/bin)." >&2
+    exit 1
+    ;;
+esac
+
 if (( build )); then
   if ! command -v cargo >/dev/null; then
     echo "cargo not found. On Omarchy: sudo pacman -S --needed rust" >&2

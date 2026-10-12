@@ -107,3 +107,22 @@ fn bar_widget_drops_from_every_section() {
     blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &missing);
     assert!(!missing.exists(), "a missing file stays missing");
 }
+
+#[test]
+fn install_refuses_a_path_its_launchers_would_break_on() {
+    // A space or & | in the binary's path would break the launcher entry, the timer, the bindings
+    // and the menu entry: install.sh says so before writing anything.
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("my bin");
+    let out = Command::new("bash")
+        .arg(format!("{}/install.sh", env!("CARGO_MANIFEST_DIR")))
+        .arg("--no-build")
+        .env("XDG_BIN_HOME", &bin)
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("space"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!bin.exists(), "nothing written");
+}
