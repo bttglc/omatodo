@@ -31,6 +31,18 @@ object Share {
 
     private fun folder(context: Context) = context.filesDir.resolve("share").apply { mkdirs() }
 
+    /** Files under `share/`, offered to the share sheet together (one is sent as one). */
+    fun files(context: Context, files: List<File>, type: String, subject: String): Intent {
+        if (files.size == 1) return file(context, files.single(), type, subject)
+        val uris = ArrayList(files.map { FileProvider.getUriForFile(context, "${context.packageName}.files", it) })
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE)
+            .setType(type)
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            .putExtra(Intent.EXTRA_SUBJECT, subject)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     /** A file under `share/`, offered to the share sheet. */
     fun file(context: Context, file: File, type: String, subject: String): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)

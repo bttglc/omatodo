@@ -64,4 +64,19 @@ class DamagedTest {
         val uri = send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: error("no file")
         assertEquals(bytes.size, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }.size)
     }
+
+    /** The latest changes may still be in the write-ahead log: it goes along with the file. */
+    @Test
+    fun sharingTakesTheLogAlong() {
+        val db = damaged()
+        val kept = Damage.setAside(context, db)
+        java.io.File(kept.path + "-wal").writeBytes(ByteArray(64) { 7 })
+        val share = Damage.share(context, kept)
+        @Suppress("DEPRECATION")
+        val send = share.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: error("no intent")
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
+        @Suppress("DEPRECATION")
+        val uris = send.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: error("no files")
+        assertEquals(2, uris.size)
+    }
 }

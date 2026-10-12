@@ -51,11 +51,17 @@ object Damage {
         return kept
     }
 
-    /** The damaged file offered to the share sheet (copied under `share/` when it isn't there). */
+    /**
+     * The damaged file offered to the share sheet (copied under `share/` when it isn't there), with
+     * its write-ahead log when it has one: the latest changes may still be there.
+     */
     fun share(context: Context, db: File): Intent {
         val dir = context.filesDir.resolve("share").apply { mkdirs() }
-        val file = if (db.parentFile == dir) db else db.copyTo(dir.resolve("omagtd-damaged.db"), overwrite = true)
-        return Share.file(context, file, "application/vnd.sqlite3", "omagtd damaged database")
+        val parts = listOf("", "-wal").map { File(db.path + it) }.filter { it.exists() && it.length() > 0 }
+        val shared = if (db.parentFile == dir) parts else parts.map { part ->
+            part.copyTo(dir.resolve("omagtd-damaged.db" + part.name.removePrefix(db.name)), overwrite = true)
+        }
+        return Share.files(context, shared, "application/vnd.sqlite3", "omagtd damaged database")
     }
 }
 
