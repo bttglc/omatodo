@@ -155,7 +155,21 @@ pub enum AppEvent {
     Resize,
     /// Something changed in the sync folder (another device's files arrived).
     SyncFolderChanged,
+    /// A sync round handed to the binary's sync thread (see `SyncRunner`) finished.
+    Synced(Result<crate::sync::engine::Report, String>),
 }
+
+/// A sync round to run off the window: when, and the colors to put in the folder for the phone.
+#[derive(Debug, Clone)]
+pub struct SyncRound {
+    pub now_ms: i64,
+    pub palettes: crate::sync::format::ThemeFile,
+}
+
+/// Runs a `SyncRound` on its own thread and connection (the binary's), so a slow sync folder never
+/// freezes the window; its report comes back as `AppEvent::Synced`. Without one (tests), a round
+/// runs in place.
+pub type SyncRunner = Box<dyn Fn(SyncRound) + Send>;
 
 /// Network work the app asks for; it runs off the UI thread and comes back as an `AppEvent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,6 +257,9 @@ pub struct App {
     /// Where settings changes are saved (none in tests that don't ask for it).
     config_path: Option<std::path::PathBuf>,
     jobs: Option<Jobs>,
+    sync_runner: Option<SyncRunner>,
+    /// While a handed-off round runs: `data_version` and the time (ms) when it started.
+    sync_running: Option<(i64, i64)>,
     /// The country list, once fetched (code, name).
     countries: Vec<(String, String)>,
     /// Holiday years asked for this session (fetched or failed; failures retry next start).
@@ -302,6 +319,8 @@ impl App {
             marked: Vec::new(),
             config_path: None,
             jobs: None,
+            sync_runner: None,
+            sync_running: None,
             countries: Vec::new(),
             requested: Vec::new(),
             holidays: Vec::new(),
@@ -363,6 +382,16 @@ impl App {
             AppEvent::SyncFolderChanged => {
                 self.sync_due = true;
                 return false;
+            }
+            AppEvent::Synced(result) => {
+                let started = self.sync_running.take().map(|(version, _)| version);
+                // The round's own writes (sending this window's changes) are not another window's:
+                // undo stays, unless other devices' changes came in.
+                if result.as_ref().is_ok_and(|r| r.applied == 0) && started == Some(self.undo_version) {
+                    self.undo_version = self.store.data_version().unwrap_or(self.undo_version);
+                }
+                self.after_round(result);
+                Ok(())
             }
             AppEvent::Tick if self.sync_round(now) => Ok(()),
             AppEvent::Tick => match self.store.data_version() {
@@ -470,6 +499,10 @@ impl App {
     }
 
     /// How the app starts network work (holidays); without it nothing is fetched.
+    pub fn set_sync_runner(&mut self, runner: SyncRunner) {
+        self.sync_runner = Some(runner);
+    }
+
     pub fn set_jobs(&mut self, jobs: Jobs) {
         self.jobs = Some(jobs);
     }
@@ -751,11 +784,26 @@ impl App {
         if !(waiting || self.sync_due || now_ms - self.last_sync_ms >= 60_000) {
             return false;
         }
+        if self.sync_running.is_some() {
+            return false;
+        }
         self.sync_due = false;
         self.last_sync_ms = now_ms;
         let palettes = self.palettes.get_or_insert_with(|| crate::theme::palettes(self.config.theme.as_deref()));
+        if let Some(runner) = &self.sync_runner {
+            self.sync_running = Some((self.store.data_version().unwrap_or_default(), now_ms));
+            runner(SyncRound { now_ms, palettes: palettes.clone() });
+            return false;
+        }
         let _ = engine.publish_theme(&self.store, palettes);
-        match engine.sync_once(&self.store, now_ms) {
+        let result = engine.sync_once(&self.store, now_ms).map_err(|e| e.to_string());
+        self.after_round(result)
+    }
+
+    /// What a finished round means here: its report and questions, undo steps that predate other
+    /// devices' changes forgotten, an error said once. Returns whether there is something to redraw.
+    fn after_round(&mut self, result: Result<crate::sync::engine::Report, String>) -> bool {
+        match result {
             Ok(report) => {
                 let applied = report.applied > 0;
                 let paused = report.paused.clone();
@@ -769,7 +817,6 @@ impl App {
                 applied || asked || recovered
             }
             Err(error) => {
-                let error = error.to_string();
                 let new = self.sync_error.as_ref() != Some(&error);
                 self.sync_error = Some(error);
                 new

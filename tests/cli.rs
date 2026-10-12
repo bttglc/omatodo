@@ -4,6 +4,10 @@ fn omagtd(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_omagtd")).args(args).output().unwrap()
 }
 
+fn omagtd_env(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_omagtd")).args(args).envs(env.iter().copied()).output().unwrap()
+}
+
 #[test]
 fn cli_version_prints() {
     let out = omagtd(&["--version"]);
@@ -317,4 +321,25 @@ fn add_is_sent_before_exit() {
     assert!(matches!(here.join(folder.path(), "correct horse battery", "phone", now_ms()).unwrap(), omagtd::sync::setup::Joined::Ready(_)));
     let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
     assert_eq!(titles, ["Call mom"]);
+}
+
+#[test]
+fn a_hung_sync_folder_never_stops_a_reminder_or_an_add() {
+    // A network share that stops answering: reading one of its files never returns.
+    let (dir, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = synced_db(dir.path(), folder.path());
+    let stuck = folder.path().join("omagtd-sync/devices/Stuck");
+    std::fs::create_dir_all(&stuck).unwrap();
+    assert!(Command::new("mkfifo").arg(stuck.join("device.age")).status().unwrap().success());
+    let started = std::time::Instant::now();
+    let out = omagtd_env(&["--db", db.to_str().unwrap(), "add", "Call mom today 9:00"], &[("OMAGTD_NOW", "2026-10-12T08:00"), ("OMAGTD_SYNC_PATIENCE_MS", "1500")]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(started.elapsed().as_secs() < 10, "add waited {:?}", started.elapsed());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("next time"), "{}", String::from_utf8_lossy(&out.stderr));
+    let started = std::time::Instant::now();
+    let out = omagtd_env(&["--db", db.to_str().unwrap(), "notify"], &[("OMAGTD_NOW", "2026-10-12T09:01"), ("OMAGTD_SYNC_PATIENCE_MS", "1500")]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(started.elapsed().as_secs() < 10, "notify waited {:?}", started.elapsed());
+    let store = omagtd::store::Store::open(&db).unwrap();
+    assert!(store.all_tasks().unwrap().iter().any(|t| t.title == "Call mom" && t.reminded_on.is_some()), "the reminder was given");
 }

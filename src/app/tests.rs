@@ -1586,3 +1586,37 @@ fn undo_survives_an_idle_sync_round_in_another_process() {
     assert_eq!(app.status(), Some("Undone: added \"Buy milk\""));
 }
 
+
+#[test]
+fn a_sync_round_runs_off_the_window_and_its_result_comes_back() {
+    // A sync folder on a slow network share must never freeze the window: the round is handed to
+    // the binary's sync thread and comes back as an event.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let folder = dir.path().join("Sync");
+    std::fs::create_dir_all(&folder).unwrap();
+    let now = at(12, 10);
+    {
+        let setup = Store::open(&db).unwrap();
+        let here = crate::sync::setup::Here::new(&setup, dir.path(), &crate::sync::fingerprint(&db));
+        here.start(&folder, "a long passphrase", "laptop", now.timestamp_millis()).unwrap();
+    }
+    let mut app = App::new(Store::open(&db).unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+    app.set_sync(crate::sync::open(app.store_for_sync(), &db).unwrap().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.set_sync_runner(Box::new(move |round| tx.send(round).unwrap()));
+    keys(&mut app, "2nBuy milk\n\x1b", now);
+    app.handle(AppEvent::Tick, now + Duration::seconds(1));
+    let round = rx.try_recv().expect("the round was handed off");
+    app.handle(AppEvent::Tick, now + Duration::seconds(2));
+    assert!(rx.try_recv().is_err(), "one round at a time");
+    app.handle(AppEvent::Tick, now + Duration::seconds(75));
+    assert!(app.sync_problem().is_some_and(|p| p.contains("isn't answering")), "{:?}", app.sync_problem());
+    // The sync thread's own connection does the round.
+    let thread_store = Store::open(&db).unwrap();
+    let report = crate::sync::run_once(&thread_store, &db, round.now_ms, Some(&round.palettes)).unwrap().unwrap();
+    assert_eq!(report.sent, 1, "the window's edit went out");
+    app.handle(AppEvent::Synced(Ok(report)), now + Duration::seconds(3));
+    keys(&mut app, "u", now);
+    assert_eq!(app.status(), Some("Undone: added \"Buy milk\""), "sending its own edit doesn't cost the window its undo");
+}

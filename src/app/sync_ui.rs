@@ -153,6 +153,11 @@ impl App {
         if let Some(error) = &self.sync_error {
             problems.push(format!("Sync failed: {error}"));
         }
+        if let Some((_, started)) = self.sync_running
+            && self.ctx.now * 1000 - started >= 30_000
+        {
+            problems.push("Waiting for the sync folder: it isn't answering".to_string());
+        }
         let Some(report) = &self.sync_report else { return (!problems.is_empty()).then(|| problems.join(" · ")) };
         match &report.paused {
             None => {}

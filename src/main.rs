@@ -285,9 +285,21 @@ fn palettes() -> omagtd::sync::format::ThemeFile {
 }
 
 /// A short-lived command sends what it changed before it exits (the window may be closed).
-fn send_before_exit(store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
-    if let Err(e) = omagtd::sync::run_once(store, path, now.timestamp_millis(), Some(&palettes())) {
-        eprintln!("omagtd: sync: {e:#}");
+/// It waits a while for the round, never for good: a sync folder that stops answering (a network
+/// share) must not hang a script, quick entry or the reminder timer. What wasn't sent goes next time.
+fn send_before_exit(_store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
+    let patience = std::env::var("OMAGTD_SYNC_PATIENCE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let (done, wait) = mpsc::channel();
+    let (db, now_ms, theme) = (path.to_path_buf(), now.timestamp_millis(), palettes());
+    // Its own connection: the round may still be running when this process exits.
+    thread::spawn(move || {
+        let result = Store::open(&db).and_then(|store| omagtd::sync::run_once(&store, &db, now_ms, Some(&theme)));
+        let _ = done.send(result);
+    });
+    match wait.recv_timeout(Duration::from_millis(patience)) {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => eprintln!("omagtd: sync: {e:#}"),
+        Err(_) => eprintln!("omagtd: sync: the sync folder isn't answering; this change goes out next time"),
     }
 }
 
@@ -431,6 +443,20 @@ fn run(db: Option<PathBuf>) -> Result<()> {
                 }
             };
             let _ = tx.send(event);
+        });
+    }));
+    // Sync rounds run on their own thread and connection: a slow sync folder (a network share)
+    // never freezes the window.
+    let rounds_tx = tx.clone();
+    let rounds_db = path.clone();
+    app.set_sync_runner(Box::new(move |round| {
+        let (tx, db) = (rounds_tx.clone(), rounds_db.clone());
+        thread::spawn(move || {
+            let result = Store::open(&db)
+                .and_then(|store| omagtd::sync::run_once(&store, &db, round.now_ms, Some(&round.palettes)))
+                .map(Option::unwrap_or_default)
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(AppEvent::Synced(result));
         });
     }));
     app.holidays_at_start();

@@ -21,8 +21,8 @@ omagtd is a single Rust binary (`src/main.rs` parses the command line). The same
 
 Because several processes write, nothing may assume it is the only writer: the window reloads when
 SQLite's `data_version` changes, and undo history is dropped when another process wrote (§4).
-With sync on, every one of them also syncs: the window live, `add` and quick entry before they exit,
-the timer every minute (§11).
+With sync on, every one of them also syncs: the window live (on its own thread), `add` and quick
+entry before they exit (waiting at most 20 s), the timer every minute (§11).
 
 ## 2. Layers
 
@@ -67,7 +67,10 @@ Threads feed one channel of `AppEvent`s:
 - **input**: terminal keys, paste and resize (paused while `$EDITOR` owns the terminal);
 - **ticker**: `Tick` every second (day change, other processes' writes);
 - **theme watcher** (`theme/watch.rs`): `ThemeChanged` when Omarchy switches theme;
-- **jobs**: network work (holiday lists via `curl`) comes back as events.
+- **jobs**: network work (holiday lists via `curl`) comes back as events;
+- **sync rounds**: each runs on its own thread and connection (`SyncRunner`) and comes back as
+  `Synced`, so a sync folder that stops answering never freezes the window (Settings › Sync says
+  so). Short commands (`add`, quick entry, the timer) wait a while for their round, never for good.
 
 The loop blocks on the channel, hands every queued event to `App::handle(event, now)`, and draws only
 when one of them returned `true`. An idle window writes nothing to the terminal (checked by
