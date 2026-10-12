@@ -71,6 +71,9 @@ pub fn due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) -> Resu
 /// Returns how many were sent.
 pub fn deliver(store: &Store, settings: &NoticeSettings, now: NaiveDateTime, mut send: impl FnMut(&str, &str) -> bool) -> Result<usize> {
     let today = now.date();
+    // Holding the write lock from reading what is due to recording it as sent: another process
+    // delivering at the same moment (the window and the timer) waits, then finds it sent.
+    let tx = store.write_tx()?;
     let mut count = 0;
     for notice in due(store, settings, now)? {
         if !send(&notice.title, &notice.body) {
@@ -82,6 +85,7 @@ pub fn deliver(store: &Store, settings: &NoticeSettings, now: NaiveDateTime, mut
         }
         count += 1;
     }
+    tx.commit()?;
     Ok(count)
 }
 
@@ -174,5 +178,26 @@ mod tests {
         assert_eq!(next_due(&store, &settings(), at("2026-10-12", 16, 0)).unwrap(), Some(at("2026-10-13", 18, 0)));
         let empty = Store::in_memory().unwrap();
         assert_eq!(next_due(&empty, &settings(), at("2026-10-12", 10, 0)).unwrap(), None);
+    }
+
+    #[test]
+    fn two_processes_delivering_at_once_send_a_reminder_once() {
+        // The window and the timer both deliver at the turn of the minute.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omagtd.db");
+        let window = Store::open(&path).unwrap();
+        reminder(&window, "Call mom", "2026-10-12", 8);
+        let timer = Store::open(&path).unwrap();
+        let now = at("2026-10-12", 9, 0);
+        let mut sent = 0;
+        let mut timer_sent = 0;
+        deliver(&window, &settings(), now, |_, _| {
+            // While the window is sending, the timer's minute comes.
+            timer_sent = deliver(&timer, &settings(), now, |_, _| true).unwrap_or(0);
+            sent += 1;
+            true
+        })
+        .unwrap();
+        assert_eq!(sent + timer_sent, 1);
     }
 }
