@@ -176,7 +176,15 @@ fun ListScreen(worker: CoreWorker) {
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
                     } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
-                        OpenTodo(worker, detail!!, inTrash = inTrash, onWhen = { whenFor = listOf(row.id) })
+                        OpenTodo(
+                            worker, detail!!, inTrash = inTrash,
+                            onToggle = { done ->
+                                worker.setDone(row.id, done, confirmed = false) { result ->
+                                    if (result is DoneResult.Ask) closing = row.id to result.question
+                                }
+                            },
+                            onWhen = { whenFor = listOf(row.id) },
+                        )
                     } else {
                         val drawn = @Composable {
                             // Selecting, a tap adds or takes out; with a to-do open, a tap anywhere else closes it.

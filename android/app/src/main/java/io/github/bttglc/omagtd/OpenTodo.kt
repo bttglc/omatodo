@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +53,7 @@ private enum class Chooser { Deadline, Tags, Move, Repeat }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onWhen: () -> Unit) {
+fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onToggle: (Boolean) -> Unit = {}, onWhen: () -> Unit) {
     val colors = LocalColors.current
     val id = detail.id
     var title by remember(id) { mutableStateOf(detail.title) }
@@ -81,8 +83,15 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             .testTag("open-todo"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(20.dp).border(1.5.dp, if (detail.isProject) colors.accent else colors.dim, CircleShape))
+            val verb = if (detail.done) "Reopen" else "Complete"
+            Box(
+                Modifier.size(48.dp).clickable { onToggle(!detail.done) }.semantics { contentDescription = "$verb ${detail.title}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(20.dp).border(1.5.dp, if (detail.isProject) colors.accent else colors.dim, CircleShape)
+                        .background(if (detail.done) colors.dim else colors.raised, CircleShape),
+                )
             }
             BasicTextField(
                 value = title,

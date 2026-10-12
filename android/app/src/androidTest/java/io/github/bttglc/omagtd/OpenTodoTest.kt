@@ -180,4 +180,18 @@ class OpenTodoTest {
         rule.waitForIdle()
         assertEquals("Every 3 days", w.core.detail(id, clock.now()).repeat)
     }
+
+    @Test
+    fun circleInTheCardCompletes() {
+        val w = worker()
+        val id = w.added("Alpha")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithContentDescription("Complete Alpha").performClick()
+        rule.waitForIdle()
+        assertTrue(w.core.detail(id, clock.now()).done)
+        rule.onNodeWithContentDescription("Reopen Alpha").performClick()
+        rule.waitForIdle()
+        assertTrue(!w.core.detail(id, clock.now()).done)
+    }
 }
