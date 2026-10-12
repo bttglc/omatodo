@@ -78,7 +78,11 @@ impl Hlc {
         let (ms, counter) = if wall_ms > self.last.ms {
             (wall_ms, 0)
         } else if self.last.counter == u32::MAX {
-            (self.last.ms + 1, 0)
+            // At the very end of time there is no later millisecond: stay on the last stamp.
+            match self.last.ms.checked_add(1) {
+                Some(ms) => (ms, 0),
+                None => (self.last.ms, u32::MAX),
+            }
         } else {
             (self.last.ms, self.last.counter + 1)
         };
@@ -120,6 +124,15 @@ mod tests {
         assert_eq!(d.to_string(), "1791676800000.3.Laptop1.d");
         assert_eq!(d.to_string().parse::<Stamp>(), Ok(d));
         assert!("nonsense".parse::<Stamp>().is_err());
+    }
+
+    #[test]
+    fn a_stamp_at_the_end_of_time_never_overflows() {
+        let mut clock = Hlc::new("A", None);
+        let last = Stamp { ms: i64::MAX, counter: u32::MAX, device: "Z".into(), derived: false };
+        clock.observe(&last);
+        let next = clock.next(OCT_11);
+        assert!((next.ms, next.counter) >= (last.ms, last.counter), "never lower than what was seen: {next}");
     }
 
     #[test]
