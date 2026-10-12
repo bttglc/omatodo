@@ -2,7 +2,8 @@
 //! order is the core's (`view::View::build`, the same as the terminal's); this only says it.
 
 use omagtd_core::capture::day_words;
-use omagtd_core::domain::day::Day;
+use omagtd_core::domain::day::{self, Day};
+use omagtd_core::domain::sections::SectionKey;
 use omagtd_core::domain::rules::{open_count, progress, Ctx};
 use omagtd_core::domain::sidebar::{place_title, sidebar_entries, Place, SidebarEntry};
 use omagtd_core::domain::task::{Kind, ListId, Status, Task};
@@ -44,6 +45,21 @@ pub struct RowView {
     /// A timed to-do's time ("09:30"), shown before its title.
     pub timed: Option<String>,
     pub is_project: bool,
+    /// Where a new to-do dropped just below this row goes.
+    pub drop_below: Insert,
+}
+
+/// Where a new to-do goes in its list (where the + button was dropped).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Insert {
+    End,
+    Top,
+    /// Right after this to-do, in its heading (a project) or on its day (Upcoming).
+    After { id: i64 },
+    /// First under this heading.
+    Heading { id: i64 },
+    /// First on this day (Upcoming), as `YYYY-MM-DD`.
+    Day { day: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -126,22 +142,46 @@ fn detail(task: &Task, place: Place, world: &World, today: Day) -> String {
 
 pub fn screen(place: Place, world: &World, ctx: &Ctx, offset: chrono::FixedOffset) -> ListScreen {
     let view = View::build(place, world, ctx, offset, "", None, &[]);
+    let mut below = Insert::Top;
     let rows = view
         .rows
         .into_iter()
-        .map(|row| match row {
-            Row::Header(title, _) => RowView { kind: RowKind::Header, id: 0, title, detail: String::new(), done: false, timed: None, is_project: false },
-            Row::Empty(text) => RowView { kind: RowKind::Empty, id: 0, title: text, detail: String::new(), done: false, timed: None, is_project: false },
-            Row::Info(text) => RowView { kind: RowKind::Info, id: 0, title: text, detail: String::new(), done: false, timed: None, is_project: false },
-            Row::Task(task, _) => RowView {
-                kind: RowKind::Task,
-                id: task.id,
-                detail: detail(&task, place, world, ctx.today),
-                done: task.status != Status::Open,
-                timed: task.reminder.map(|t| t.format("%H:%M").to_string()),
-                is_project: task.kind == Kind::Project,
-                title: task.title,
-            },
+        .map(|row| {
+            let plain = |kind, title, below: &Insert| RowView {
+                kind,
+                id: 0,
+                title,
+                detail: String::new(),
+                done: false,
+                timed: None,
+                is_project: false,
+                drop_below: below.clone(),
+            };
+            match row {
+                Row::Header(title, key) => {
+                    below = match key {
+                        SectionKey::Heading(id) => Insert::Heading { id },
+                        SectionKey::Day(d) | SectionKey::Range(d, _) => Insert::Day { day: day::to_text(d) },
+                        _ => below.clone(),
+                    };
+                    plain(RowKind::Header, title, &below)
+                }
+                Row::Empty(text) => plain(RowKind::Empty, text, &below),
+                Row::Info(text) => plain(RowKind::Info, text, &below),
+                Row::Task(task, _) => {
+                    below = Insert::After { id: task.id };
+                    RowView {
+                        kind: RowKind::Task,
+                        id: task.id,
+                        detail: detail(&task, place, world, ctx.today),
+                        done: task.status != Status::Open,
+                        timed: task.reminder.map(|t| t.format("%H:%M").to_string()),
+                        is_project: task.kind == Kind::Project,
+                        title: task.title,
+                        drop_below: below.clone(),
+                    }
+                }
+            }
         })
         .collect();
     ListScreen { place: place_id(place), title: place_title(world, place), add_hint: add_hint(place, world), rows }

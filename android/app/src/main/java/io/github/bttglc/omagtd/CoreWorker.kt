@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.omagtd_ffi.AddResult
 import uniffi.omagtd_ffi.DoneResult
+import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.LinePreview
 import uniffi.omagtd_ffi.ListScreen
 import uniffi.omagtd_ffi.Moment
@@ -22,6 +23,9 @@ fun interface Clock {
 }
 
 val systemClock = Clock { moment() }
+
+/** A new to-do being typed as a row: in which list, and where it goes there. */
+data class Typing(val place: String, val position: Insert)
 
 /** Where the app keeps the folder it was given and that setup was done (tests keep nothing). */
 interface Remember {
@@ -47,6 +51,8 @@ class CoreWorker(
     val place = MutableStateFlow("today")
     /** The home screen shows (the lists, areas and projects) instead of a list. */
     val atHome = MutableStateFlow(true)
+    /** The row being typed in the open list, if one is open. */
+    val typing = MutableStateFlow<Typing?>(null)
     val screen = MutableStateFlow<ListScreen?>(null)
     val places = MutableStateFlow<List<PlaceRow>>(emptyList())
     val palette = MutableStateFlow<PaletteView?>(null)
@@ -85,12 +91,14 @@ class CoreWorker(
     fun open(id: String) {
         place.value = id
         atHome.value = false
+        typing.value = null
         refresh()
     }
 
     /** Back to the home screen. */
     fun home() {
         atHome.value = true
+        typing.value = null
         refresh()
     }
 
@@ -112,20 +120,20 @@ class CoreWorker(
         }
     }
 
-    private val typed = AtomicReference<Pair<String, Int>?>(null)
+    private val typed = AtomicReference<Triple<String, Int, String>?>(null)
 
-    /** What the line being typed means; only the newest line is read. */
-    fun preview(line: String, cursor: Int) {
-        if (typed.getAndSet(line to cursor) != null) return
+    /** What the line being typed means (for `into`, the open list by default); only the newest line is read. */
+    fun preview(line: String, cursor: Int, into: String = place.value) {
+        if (typed.getAndSet(Triple(line, cursor, into)) != null) return
         run({ core ->
-            val (text, at) = typed.getAndSet(null) ?: return@run null
-            core.preview(text, at.toUInt(), place.value, clock.now())
+            val (text, at, list) = typed.getAndSet(null) ?: return@run null
+            core.preview(text, at.toUInt(), list, clock.now())
         }) { if (it != null) preview.value = it }
     }
 
-    fun add(line: String, createNew: Boolean?, done: (AddResult) -> Unit) {
-        val id = place.value
-        run({ core -> core.add(line, id, createNew, clock.now()) }) { result ->
+    /** Adds a typed line where the + button was dropped (or at the end). */
+    fun insert(line: String, into: String, position: Insert, createNew: Boolean?, done: (AddResult) -> Unit) {
+        run({ core -> core.insert(line, into, position, createNew, clock.now()) }) { result ->
             done(result)
             if (result is AddResult.Added) {
                 refresh()

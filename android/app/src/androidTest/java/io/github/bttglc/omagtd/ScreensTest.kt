@@ -12,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,6 +24,7 @@ import org.junit.runner.RunWith
 import uniffi.omagtd_ffi.Moment
 import uniffi.omagtd_ffi.Omagtd
 import uniffi.omagtd_ffi.PaletteView
+import uniffi.omagtd_ffi.RowKind
 
 @RunWith(AndroidJUnit4::class)
 class ScreensTest {
@@ -53,24 +56,86 @@ class ScreensTest {
         rule.waitForIdle()
     }
 
+    private fun today(w: CoreWorker) = w.core.view("today", w.clock.now()).rows.filter { it.kind == RowKind.TASK }.map { it.title }
+
+    private fun center(text: String) = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.center
+
+    /** Drags the + button to `target` (root coordinates; null: wherever the Inbox target shows) and lets go. */
+    private fun dragPlusTo(target: Offset?) {
+        val plus = rule.onNodeWithContentDescription("New to-do")
+        val from = plus.fetchSemanticsNode().boundsInRoot
+        plus.performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(-10f, -10f)) }
+        }
+        rule.waitForIdle()
+        val to = target ?: rule.onNodeWithContentDescription("Inbox target").fetchSemanticsNode().boundsInRoot.center
+        plus.performTouchInput {
+            val start = from.center + Offset(-50f, -50f)
+            repeat(10) { step -> moveTo(start + (to - start) * ((step + 1) / 10f) - from.topLeft) }
+            up()
+        }
+        rule.waitForIdle()
+    }
+
     @Test
-    fun captureShowsMeaningAndAdds() {
+    fun tapAddsAtTheEnd() {
         val w = worker()
+        w.core.add("Existing", "today", null, w.clock.now())
         show(w)
+        rule.onNodeWithContentDescription("New to-do").performClick()
+        rule.onNodeWithText("Add to Today").assertIsDisplayed()
         type("Call mom tomorrow")
         rule.onNodeWithTag("meaning").assertIsDisplayed()
         rule.onNode(hasText("→", substring = true)).assertExists()
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.waitForIdle()
+        assertEquals(listOf("Call mom"), w.core.view("upcoming", w.clock.now()).rows.filter { it.kind == RowKind.TASK }.map { it.title })
         rule.onNode(hasSetTextAction() and hasText("")).assertExists()
-        rule.onNodeWithText("Add to Today").assertExists()
-        assertEquals(listOf("Call mom"), w.core.view("upcoming", w.clock.now()).rows.filter { it.id != 0L }.map { it.title })
+        type("Last")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        type("After it")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        assertEquals(listOf("Existing", "Last", "After it"), today(w))
+        rule.onNodeWithContentDescription("Close the new to-do").performClick()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 
     @Test
-    fun newProjectAsksFirst() {
+    fun dragDropsBetweenRows() {
+        val w = worker()
+        w.core.add("First", "today", null, w.clock.now())
+        w.core.add("Third", "today", null, w.clock.now())
+        show(w)
+        val between = (center("First") + center("Third")) / 2f
+        dragPlusTo(between)
+        type("Second")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        assertEquals(listOf("First", "Second", "Third"), today(w))
+    }
+
+    @Test
+    fun dropOnInboxTarget() {
+        val w = worker()
+        w.core.add("Existing", "today", null, w.clock.now())
+        show(w)
+        dragPlusTo(null)
+        rule.onNodeWithText("Add to Inbox").assertIsDisplayed()
+        type("Idea")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        assertEquals(listOf("Idea"), w.core.view("inbox", w.clock.now()).rows.filter { it.kind == RowKind.TASK }.map { it.title })
+        assertEquals(listOf("Existing"), today(w))
+    }
+
+    @Test
+    fun newNameAsksFirst() {
         val w = worker()
         show(w, "inbox")
+        rule.onNodeWithContentDescription("New to-do").performClick()
         type("Plan trip +Holiday")
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.onNodeWithText("Create project \"Holiday\"?").assertIsDisplayed()

@@ -24,6 +24,6 @@ class SmokeTest {
         if (shown("Use omagtd on this phone")) rule.onNodeWithText("Use omagtd on this phone").performClick()
         rule.waitUntil(10_000) { shown("Inbox") }
         rule.onNodeWithTag("place-today").performClick()
-        rule.waitUntil(10_000) { shown("Add to Today") }
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("list-title").assertExists() }.isSuccess }
     }
 }

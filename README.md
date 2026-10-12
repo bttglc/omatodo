@@ -216,9 +216,12 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **Home:** every list with its count, then each area with its projects (a ring shows how far along
   a project is). Tap one to open it; Back (or the ‹ at the top) returns. The ⋮ menu holds Sync and
   Theme.
-- **Lists:** the capture bar at the bottom reads a line as the computer does: the line under it says
-  what it will do, and a new project, area or tag is asked about first. Tap a circle to complete a
-  to-do; Undo is right there.
+- **Adding:** tap + for a new to-do at the end of the list, or drag + to where it should go:
+  between two rows, under a heading, onto a day in Upcoming, or onto the Inbox target that shows at
+  the bottom left. It is a row you type in place, read as the computer reads a line: the line under
+  it says what it will do, and a new project, area or tag is asked about first. Done adds it and
+  opens the next row; ✕ or Back closes it.
+- **Completing:** tap a circle; Undo is right there.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.
 - **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,

@@ -184,8 +184,9 @@ the app keeps no rule of its own.
   `sync::storage` traits.
 - **`android/`:** `CoreWorker` is the one thread that calls the core (screens observe its state);
   `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists,
-  areas, projects with their progress) and Settings › Theme; `ListScreen.kt` a list and the capture
-  bar; `SyncScreen.kt` setup and Settings › Sync;
+  areas, projects with their progress) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
+  button and where a drag would drop (each row says where a to-do dropped below it goes,
+  `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place; `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager). `DocumentFolder` reaches the picked
   folder through Android's document API (only the phone's own storage: whole files, renames);
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep

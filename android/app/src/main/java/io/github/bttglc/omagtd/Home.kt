@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.PlaceRow
 
 /** Home: the lists with their counts, then each area with its projects. Tap one to open it. */
@@ -47,28 +48,41 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
     val problem by worker.problem.collectAsState()
     var menu by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("omagtd", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
-            Box {
-                Box(
-                    Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
-                    contentAlignment = Alignment.Center,
-                ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
-                    DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
+    Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("omagtd", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+                Box {
+                    Box(
+                        Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
+                        DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
+                    }
                 }
             }
-        }
-        problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("home")) {
-            items(places, key = { it.id }) { place ->
-                if (place.groupStart) Spacer(Modifier.height(16.dp))
-                HomeRow(place) { worker.open(place.id) }
+            problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("home")) {
+                items(places, key = { it.id }) { place ->
+                    if (place.groupStart) Spacer(Modifier.height(16.dp))
+                    HomeRow(place) { worker.open(place.id) }
+                }
+                item { Spacer(Modifier.height(96.dp)) }
             }
-            item { Spacer(Modifier.height(24.dp)) }
         }
+        // Tap: a new to-do in the Inbox.
+        PlusButton(
+            Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            dropAt = { null },
+            onTap = {
+                worker.open("inbox")
+                worker.typing.value = Typing("inbox", Insert.End)
+            },
+            onDrag = {},
+            onDrop = {},
+        )
     }
 }
 

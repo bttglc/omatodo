@@ -2,6 +2,7 @@ package io.github.bttglc.omagtd
 
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +30,8 @@ class RobustnessTest {
         if (shown("Use omagtd on this phone")) rule.onNodeWithText("Use omagtd on this phone").performClick()
         rule.waitUntil(10_000) { shown("Inbox") }
         rule.onNodeWithTag("place-today").performClick()
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("list-title").assertExists() }.isSuccess }
+        rule.onNodeWithContentDescription("New to-do").performClick()
         rule.waitUntil(10_000) { shown("Add to Today") }
     }
 
@@ -51,7 +54,7 @@ class RobustnessTest {
         rule.activityRule.scenario.recreate()
         rule.waitUntil(10_000) { shown("Robust 3") }
         Folders.device.setOrientationNatural()
-        rule.waitUntil(10_000) { shown("Robust 1") && shown("Add to Today") }
+        rule.waitUntil(10_000) { shown("Robust 1") && shown("Robust 3") }
     }
 
     /** After `adb shell monkey` (tools: Task 10): nothing it did removed a to-do. */

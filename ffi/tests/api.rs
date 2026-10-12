@@ -382,3 +382,50 @@ fn home_shows_how_far_a_project_is() {
     let holiday = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Holiday").expect("the project is listed");
     assert_eq!((holiday.done, holiday.count), (1, 2), "one of three done, two open");
 }
+
+#[test]
+fn each_row_says_where_a_drop_below_it_goes() {
+    let p = fresh();
+    added(&p.app, "Kitchen +Kitchen", "inbox");
+    let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
+    let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
+    let tiles = match p.app.insert("Tiles".into(), kitchen.clone(), Insert::Heading { id: heading }, Some(true), at(0)).unwrap() {
+        AddResult::Added { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    let rows = p.app.view(kitchen, at(0)).unwrap().rows;
+    let below = |title: &str| rows.iter().find(|r| r.title == title).unwrap().drop_below.clone();
+    assert_eq!(below("Buy"), Insert::Heading { id: heading });
+    assert_eq!(below("Tiles"), Insert::After { id: tiles });
+
+    let dentist = added(&p.app, "Dentist tomorrow", "inbox");
+    let rows = p.app.view("upcoming".into(), at(0)).unwrap().rows;
+    let day = rows.iter().take_while(|r| r.id != dentist).last().expect("a day header above").drop_below.clone();
+    assert_eq!(day, Insert::Day { day: "2026-10-13".into() });
+}
+
+#[test]
+fn a_drop_joins_the_heading_or_day_it_lands_in() {
+    let p = fresh();
+    added(&p.app, "Kitchen +Kitchen", "inbox");
+    let kitchen = p.app.places(at(0)).unwrap().into_iter().find(|r| r.title == "Kitchen").unwrap().id;
+    let heading = p.app.add_heading(kitchen.clone(), "Buy".into(), at(0)).unwrap();
+    let insert = |line: &str, place: &str, position: Insert| match p.app.insert(line.into(), place.into(), position, Some(true), at(0)).unwrap() {
+        AddResult::Added { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    let tiles = insert("Tiles", &kitchen, Insert::Heading { id: heading });
+    insert("Grout", &kitchen, Insert::After { id: tiles });
+    insert("Paint", &kitchen, Insert::Heading { id: heading });
+    let titles: Vec<String> = p.app.view(kitchen, at(0)).unwrap().rows.into_iter().map(|r| r.title).collect();
+    let buy = titles.iter().position(|t| t == "Buy").unwrap();
+    assert_eq!(titles[buy..], ["Buy", "Paint", "Tiles", "Grout"], "first under the heading, or after the row: {titles:?}");
+
+    let dentist = added(&p.app, "Dentist tomorrow", "inbox");
+    added(&p.app, "Haircut tomorrow", "inbox");
+    let floss = insert("Floss", "upcoming", Insert::After { id: dentist });
+    assert!(p.app.detail(floss, at(0)).unwrap().when.contains("Tomorrow"), "{}", p.app.detail(floss, at(0)).unwrap().when);
+    let early = insert("Early", "upcoming", Insert::Day { day: "2026-10-13".into() });
+    let day: Vec<i64> = p.app.view("upcoming".into(), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Task).map(|r| r.id).collect();
+    assert_eq!(day[..3], [early, dentist, floss]);
+}
