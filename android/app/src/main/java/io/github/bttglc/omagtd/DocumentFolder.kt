@@ -55,9 +55,12 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
     override fun list(dir: String): List<FolderEntry> = io {
         if (mime(dir) != Document.MIME_TYPE_DIR) return@io emptyList()
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id(dir))
-        query(children, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)?.use { cursor ->
+        query(children, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED)?.use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(FolderEntry(cursor.getString(0), cursor.getString(1) == Document.MIME_TYPE_DIR))
+                while (cursor.moveToNext()) {
+                    val modified = if (cursor.isNull(2)) null else cursor.getLong(2).takeIf { it > 0 }
+                    add(FolderEntry(cursor.getString(0), cursor.getString(1) == Document.MIME_TYPE_DIR, modified))
+                }
             }
         } ?: emptyList()
     }

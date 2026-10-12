@@ -20,7 +20,7 @@ fn failed(e: std::io::Error) -> StorageError {
 impl FolderStorage for Folder {
     fn list(&self, dir: String) -> Result<Vec<FolderEntry>, StorageError> {
         let entries = self.0.list(Path::new(&dir)).map_err(failed)?;
-        Ok(entries.into_iter().map(|e| FolderEntry { name: e.name, is_dir: e.is_dir }).collect())
+        Ok(entries.into_iter().map(|e| FolderEntry { name: e.name, is_dir: e.is_dir, modified_ms: e.modified_ms }).collect())
     }
     fn read(&self, path: String) -> Result<Vec<u8>, StorageError> {
         self.0.read(Path::new(&path)).map_err(failed)

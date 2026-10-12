@@ -151,6 +151,27 @@ impl Layout {
     }
 }
 
+/// How old a temporary file must be before it counts as a write that was cut off.
+const CUT_OFF_AFTER_MS: i64 = 60 * 60 * 1000;
+
+impl Layout {
+    /// Removes this device's temporary files left by writes cut off long ago (a crash between
+    /// writing and renaming). Recent ones may be another process's write in progress; files of
+    /// unknown age and other devices' files are left alone. Returns how many went.
+    pub fn clear_cut_off_writes(&self, device: &str) -> io::Result<usize> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        let dir = self.device_dir(device);
+        let mut cleared = 0;
+        for entry in self.storage.list(&dir)? {
+            if !entry.is_dir && entry.name.starts_with(".tmp-") && entry.modified_ms.is_some_and(|m| now - m > CUT_OFF_AFTER_MS) {
+                self.storage.remove(&dir.join(&entry.name))?;
+                cleared += 1;
+            }
+        }
+        Ok(cleared)
+    }
+}
+
 /// Writes `bytes` to `path` so that the file appears whole or not at all.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::other("no folder"))?;

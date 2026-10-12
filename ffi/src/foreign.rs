@@ -35,6 +35,8 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for StorageError {
 pub struct FolderEntry {
     pub name: String,
     pub is_dir: bool,
+    /// When it was last written (Unix ms), if the folder says.
+    pub modified_ms: Option<i64>,
 }
 
 /// The folder the person picked. Paths are relative to it (`omagtd-sync/devices/…`), `/`-separated.
@@ -78,7 +80,7 @@ pub(crate) struct ForeignStorage(pub Arc<dyn FolderStorage>);
 impl Storage for ForeignStorage {
     fn list(&self, dir: &Path) -> io::Result<Vec<Entry>> {
         let entries = self.0.list(text(dir)).map_err(io_error)?;
-        Ok(entries.into_iter().map(|e| Entry { name: e.name, is_dir: e.is_dir }).collect())
+        Ok(entries.into_iter().map(|e| Entry { name: e.name, is_dir: e.is_dir, modified_ms: e.modified_ms }).collect())
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

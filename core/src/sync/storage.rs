@@ -17,6 +17,8 @@ use super::folder::write_atomic;
 pub struct Entry {
     pub name: String,
     pub is_dir: bool,
+    /// When it was last written (Unix ms), where the storage knows.
+    pub modified_ms: Option<i64>,
 }
 
 /// The sync folder's files.
@@ -52,7 +54,13 @@ impl Storage for FsStorage {
             Ok(entries) => Ok(entries
                 .filter_map(|e| {
                     let e = e.ok()?;
-                    Some(Entry { name: e.file_name().into_string().ok()?, is_dir: e.file_type().ok()?.is_dir() })
+                    let modified_ms = e
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64);
+                    Some(Entry { name: e.file_name().into_string().ok()?, is_dir: e.file_type().ok()?.is_dir(), modified_ms })
                 })
                 .collect()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -114,8 +122,8 @@ impl Storage for MemStorage {
         let child = |p: &Path| p.parent() == Some(dir);
         let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut entries: Vec<Entry> =
-            self.dirs.lock().unwrap().iter().filter(|d| child(d)).map(|d| Entry { name: name(d), is_dir: true }).collect();
-        entries.extend(self.files.lock().unwrap().keys().filter(|f| child(f)).map(|f| Entry { name: name(f), is_dir: false }));
+            self.dirs.lock().unwrap().iter().filter(|d| child(d)).map(|d| Entry { name: name(d), is_dir: true, modified_ms: None }).collect();
+        entries.extend(self.files.lock().unwrap().keys().filter(|f| child(f)).map(|f| Entry { name: name(f), is_dir: false, modified_ms: None }));
         Ok(entries)
     }
 
@@ -219,8 +227,9 @@ mod tests {
         fs.make_dir(&dir.path().join("a/sub")).unwrap();
         let mut entries = fs.list(&dir.path().join("a")).unwrap();
         entries.sort_by(|x, y| x.name.cmp(&y.name));
-        assert_eq!(entries, [Entry { name: "b".into(), is_dir: true }, Entry { name: "sub".into(), is_dir: true }]);
-        assert_eq!(fs.list(&dir.path().join("a/b")).unwrap(), [Entry { name: "file.age".into(), is_dir: false }], "no temporary names left");
+        let names = |entries: Vec<Entry>| entries.into_iter().map(|e| (e.name, e.is_dir)).collect::<Vec<_>>();
+        assert_eq!(names(entries), [("b".to_string(), true), ("sub".to_string(), true)]);
+        assert_eq!(names(fs.list(&dir.path().join("a/b")).unwrap()), [("file.age".to_string(), false)], "no temporary names left");
         assert!(fs.list(&dir.path().join("missing")).unwrap().is_empty());
         fs.remove(&dir.path().join("missing.age")).unwrap();
         fs.remove_dir(&dir.path().join("a")).unwrap();

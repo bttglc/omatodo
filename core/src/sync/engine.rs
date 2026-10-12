@@ -116,6 +116,8 @@ impl Engine {
         store.set_sync_state("clock", &hlc.last.to_string())?;
         self.forget_removed()?;
         self.write_device_file(store, now_ms)?;
+        // Leftovers of writes cut off long ago (best effort: never fails a round).
+        let _ = self.layout.clear_cut_off_writes(&self.device);
         // Hourly, starting an hour after sync began on this device.
         match store.sync_state("last_trim")?.and_then(|s| s.parse::<i64>().ok()) {
             None => store.set_sync_state("last_trim", &now_ms.to_string())?,
@@ -947,6 +949,32 @@ mod tests {
         fs::rename(&f.layout.root, &moved).unwrap();
         assert!(!ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap());
         assert!(!f.layout.root.exists(), "an unmounted folder is not recreated");
+    }
+
+    #[test]
+    fn a_write_cut_off_long_ago_leaves_no_temporary_file() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        add(&a, "x");
+        ea.sync_once(&a, T).unwrap();
+        eb.sync_once(&b, T).unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+        let file = |dir: std::path::PathBuf, name: &str, old: bool| {
+            let path = dir.join(name);
+            fs::write(&path, b"half").unwrap();
+            if old {
+                fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
+            }
+            path
+        };
+        let stale = file(f.layout.device_dir("A"), ".tmp-changes-000009.age-123", true);
+        let writing = file(f.layout.device_dir("A"), ".tmp-changes-000010.age-456", false);
+        let theirs = file(f.layout.device_dir("B"), ".tmp-changes-000001.age-789", true);
+        ea.sync_once(&a, T + 1000).unwrap();
+        assert!(!stale.exists(), "its own, cut off hours ago: removed");
+        assert!(writing.exists(), "a recent one may be another process's write in progress");
+        assert!(theirs.exists(), "another device's files are its own to clean");
     }
 
     #[test]
