@@ -31,6 +31,12 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- Done on a project's reminder opens the project to complete it: only omagtd's own
+             notification reaches this (not exported), so no other app can complete anything. -->
+        <activity-alias
+            android:name=".CloseProject"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
         <receiver android:name=".TodayWidget" android:exported="false" android:label="@string/today_widget">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

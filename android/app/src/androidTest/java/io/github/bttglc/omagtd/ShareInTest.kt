@@ -101,11 +101,28 @@ class ShareInTest {
         posted ?: error("not posted")
         val done = posted.actions.single { it.title == "Done" }.actionIntent
         assertTrue("Done opens omagtd for a project", done.isActivity)
-        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, project))
-        rule.onNodeWithTag("list-title").assert(hasText(title))
+        context.startActivity(MainActivity.closeProject(context, project).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("list-title").assert(hasText(title)) }.isSuccess }
         rule.onNodeWithText("Complete \"$title\"", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Complete all").performClick()
         rule.waitForIdle()
         assertTrue(core.detail(project, moment()).done)
+    }
+
+    /** Another app can't complete anything: the action sent straight to omagtd is ignored. */
+    @Test
+    fun anotherAppCantCompleteAProject() {
+        val title = "Outside ${System.nanoTime()}"
+        val project = core.addProject(title, null, moment())
+        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, project))
+        rule.waitForIdle()
+        Thread.sleep(1_000)
+        assertFalse("still open", core.detail(project, moment()).done)
+        val milk = core.add("Milk ${System.nanoTime()}", "inbox", true, moment())
+        val id = (milk as uniffi.omagtd_ffi.AddResult.Added).id
+        launch(Intent(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, id))
+        rule.waitForIdle()
+        Thread.sleep(1_000)
+        assertFalse("a to-do neither", core.detail(id, moment()).done)
     }
 }

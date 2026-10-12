@@ -525,6 +525,14 @@ fn projects_areas_headings_made_and_renamed() {
 }
 
 #[test]
+fn only_a_project_is_closed_as_one() {
+    let p = fresh();
+    let milk = added(&p.app, "Buy milk", "inbox");
+    assert!(p.app.close_project(milk, false, true, at(0)).is_err(), "a to-do isn't a project");
+    assert!(!p.app.detail(milk, at(0)).unwrap().done);
+}
+
+#[test]
 fn closing_a_project_asks_and_undoes() {
     let p = fresh();
     let kitchen = p.app.add_project("Kitchen".into(), None, at(0)).unwrap();

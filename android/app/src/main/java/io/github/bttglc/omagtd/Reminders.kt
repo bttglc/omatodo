@@ -84,8 +84,7 @@ object Reminders {
             val done = if (project) {
                 PendingIntent.getActivity(
                     context, number,
-                    Intent(context, MainActivity::class.java).setAction(MainActivity.CLOSE_PROJECT).putExtra(MainActivity.ID, id)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    MainActivity.closeProject(context, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             } else {

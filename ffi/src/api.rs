@@ -1159,7 +1159,7 @@ impl Omagtd {
     pub fn close_project(&self, id: i64, cancel: bool, confirmed: bool, at: Moment) -> Outcome<DoneResult> {
         let mut inner = self.lock();
         let (world, ctx) = inner.now(at)?;
-        let task = world.task(id).cloned().ok_or_else(|| failed("that project is gone"))?;
+        let task = world.task(id).filter(|t| t.kind == Kind::Project).cloned().ok_or_else(|| failed("that project is gone"))?;
         let status = if cancel { Status::Canceled } else { Status::Completed };
         let snapshot = inner.store.snapshot()?;
         match actions::set_status(&inner.store, &world, &task, status, ctx.today, at.seconds(), confirmed)? {
