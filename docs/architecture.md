@@ -216,9 +216,9 @@ the app keeps no rule of its own.
 | unit tests in each module | parsers, rules, fuzzy matching, config, store queries |
 | `src/app/tests.rs` | behavior through key presses (`keys(&mut app, "1nBuy milk\n")`) |
 | `src/ui/tests.rs` | rendered screens in a test terminal (text, colors, cursor) |
-| `src/store/tests.rs` | persistence, undo snapshots, migrations |
+| `core/src/store/tests.rs` | persistence, undo snapshots, migrations |
 | `tests/cli.rs`, `tests/install_blocks.rs` | the command line; installer blocks |
-| `src/sync/sim_tests.rs` | convergence simulation: devices with random edits, skewed clocks, crashes, files delivered late and out of order |
+| `core/src/sync/sim_tests.rs` | convergence simulation: devices with random edits, skewed clocks, crashes, files delivered late and out of order |
 | `tools/e2e/` | the real binary in a pseudo-terminal; the phone and the computer together (see `docs/development.md`) |
 | `ffi/tests/api.rs` | the phone's API without a phone (two phones over one folder in memory) |
 | `android/app/src/androidTest/` | the app on the emulator: folder, key, screens, sync, robustness |

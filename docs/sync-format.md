@@ -2,7 +2,7 @@
 
 omagtd syncs through a folder that another program (Syncthing, Nextcloud, Dropbox…) keeps the same on
 every device. This document describes everything in it, so other programs (or a person with the
-passphrase) can read and write it. Code: `src/sync/format.rs`, `src/sync/crypto.rs`.
+passphrase) can read and write it. Code: `core/src/sync/format.rs`, `core/src/sync/crypto.rs`.
 
 ## Layout
 

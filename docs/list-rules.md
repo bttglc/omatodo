@@ -1,6 +1,6 @@
 # List rules
 
-How omagtd decides what each list shows, and in what order. The code is `src/domain/rules.rs` (membership and order) and `src/domain/when.rs` (scheduling),
+How omagtd decides what each list shows, and in what order. The code is `core/src/domain/rules.rs` (membership and order) and `core/src/domain/when.rs` (scheduling),
 and neither reads the clock or the database: everything comes in through `Ctx` and `World`.
 
 ## 1. The fields that decide

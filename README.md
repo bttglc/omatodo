@@ -39,6 +39,7 @@ put `"custom/omagtd"` in one of the `modules-*` lists:
 "custom/omagtd": {
   "exec": "omagtd bar",
   "return-type": "json",
+  "escape": true,
   "on-click": "omarchy-launch-or-focus-tui omagtd",
   "on-click-right": "omarchy-launch-tui --app-id=org.omarchy.omagtd-quick omagtd quick"
 }
