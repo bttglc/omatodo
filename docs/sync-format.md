@@ -31,7 +31,8 @@ device's folder).
 Every `.age` file is in the [age format](https://age-encryption.org/v1) (`age-encryption.org/v1`).
 
 - `key.age` holds an age X25519 identity (`AGE-SECRET-KEY-1…`), encrypted with the passphrase (age's
-  scrypt recipient).
+  scrypt recipient, work factor 2^16, so a phone can open what a fast computer locked; readers accept
+  up to 2^20).
 - Every other `.age` file is encrypted to that identity's public key.
 
 With the `age` tool and the passphrase:

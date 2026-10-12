@@ -28,6 +28,12 @@ impl fmt::Display for CryptoError {
 
 impl std::error::Error for CryptoError {}
 
+/// How hard the passphrase lock is (scrypt's N = 2^16, 64 MiB): fixed, not timed on the machine
+/// that locks it, so a fast computer never makes a key a phone can't open.
+pub const WORK_FACTOR: u8 = 16;
+/// The most work unlocking accepts (folders locked before the factor was fixed used up to 2^20).
+const MAX_WORK_FACTOR: u8 = 20;
+
 /// The folder's key.
 pub struct FolderKey {
     identity: age::x25519::Identity,
@@ -40,13 +46,23 @@ impl FolderKey {
 
     /// The key locked with `passphrase`: the contents of `key.age`.
     pub fn lock(&self, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
-        let recipient = age::scrypt::Recipient::new(SecretString::from(passphrase.to_string()));
+        let mut recipient = age::scrypt::Recipient::new(SecretString::from(passphrase.to_string()));
+        recipient.set_work_factor(WORK_FACTOR);
         age::encrypt(&recipient, self.to_secret().as_bytes()).map_err(|e| CryptoError::Invalid(e.to_string()))
     }
 
     pub fn unlock(locked: &[u8], passphrase: &str) -> Result<FolderKey, CryptoError> {
-        let identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
-        let secret = age::decrypt(&identity, locked).map_err(|_| CryptoError::WrongPassphrase)?;
+        let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
+        identity.set_max_work_factor(MAX_WORK_FACTOR);
+        let secret = age::decrypt(&identity, locked).map_err(|e| match e {
+            age::DecryptError::DecryptionFailed | age::DecryptError::NoMatchingKeys => CryptoError::WrongPassphrase,
+            age::DecryptError::ExcessiveWork { .. } => CryptoError::Invalid(
+                "This folder's key was locked to need more work than this device can do: change the passphrase on a \
+                 device that syncs, then try again"
+                    .to_string(),
+            ),
+            other => CryptoError::Invalid(format!("The folder's key.age can't be read (damaged, or still syncing): {other}")),
+        })?;
         FolderKey::from_secret(std::str::from_utf8(&secret).map_err(|_| CryptoError::WrongPassphrase)?)
     }
 
@@ -81,6 +97,22 @@ mod tests {
         assert_eq!(again.to_secret(), key.to_secret());
         assert_eq!(FolderKey::unlock(&locked, "wrong").err(), Some(CryptoError::WrongPassphrase));
         assert_eq!(FolderKey::from_secret(&key.to_secret()).unwrap().to_secret(), key.to_secret());
+    }
+
+    #[test]
+    fn the_key_is_locked_with_work_every_phone_can_do() {
+        let locked = FolderKey::generate().lock("correct horse battery").unwrap();
+        let header = String::from_utf8_lossy(&locked[..80]).to_string();
+        assert!(header.contains(&format!(" {WORK_FACTOR}\n")), "a fixed work factor, not this machine's speed: {header}");
+    }
+
+    #[test]
+    fn a_key_needing_too_much_work_says_so() {
+        let locked = FolderKey::generate().lock("correct horse battery").unwrap();
+        let text = String::from_utf8_lossy(&locked).replacen(&format!(" {WORK_FACTOR}\n"), " 30\n", 1);
+        let err = FolderKey::unlock(text.as_bytes(), "correct horse battery").err().unwrap();
+        assert_ne!(err, CryptoError::WrongPassphrase, "the passphrase is right");
+        assert!(err.to_string().contains("change the passphrase"), "{err}");
     }
 
     #[test]
