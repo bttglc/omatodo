@@ -188,7 +188,8 @@ the app keeps no rule of its own.
   `place_project`) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
   button and where a drag would drop (each row says where a to-do dropped below it goes,
   `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place;
-  `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes); `Choosers.kt`
+  `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes), `Checklist.kt` its
+  checklist; `Choosers.kt`
   When, Deadline, Tags and Move for one to-do or a selection; `Swipes.kt` the swipes, the
   long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
   `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;

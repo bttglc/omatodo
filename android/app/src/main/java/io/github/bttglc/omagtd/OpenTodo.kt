@@ -54,6 +54,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
     var title by remember(id) { mutableStateOf(detail.title) }
     var notes by remember(id) { mutableStateOf(detail.notes) }
     var chooser by remember(id) { mutableStateOf<Chooser?>(null) }
+    var addingItem by remember(id) { mutableStateOf(false) }
     val typedTitle by rememberUpdatedState(title)
     val typedNotes by rememberUpdatedState(notes)
     val saved by rememberUpdatedState(detail)
@@ -107,13 +108,12 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, onWhen: () -> Unit) {
                     for (tag in detail.tags) Text("#$tag", color = colors.cyan, modifier = Modifier.padding(end = 10.dp))
                 }
             }
-            for (item in detail.checklist) {
-                Text((if (item.done) "✓ " else "○ ") + item.title, color = if (item.done) colors.dim else colors.foreground, modifier = Modifier.padding(vertical = 3.dp))
-            }
+            Checklist(worker, id, detail.checklist, adding = addingItem) { addingItem = it }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (detail.`when`.isEmpty()) Action("When", onWhen)
                 if (detail.deadline == null) Action("Deadline") { chooser = Chooser.Deadline }
                 if (detail.tags.isEmpty()) Action("Tags") { chooser = Chooser.Tags }
+                if (detail.checklist.isEmpty() && !addingItem && !detail.isProject) Action("Checklist") { addingItem = true }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Action("Move") { chooser = Chooser.Move }
