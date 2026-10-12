@@ -1037,6 +1037,12 @@ impl Omagtd {
     }
 }
 
+/// Why a new passphrase can't be used (the core's rule, said as the computer says it).
+#[uniffi::export]
+pub fn passphrase_problem(passphrase: String) -> Option<String> {
+    omagtd_core::sync::setup::passphrase_problem(&passphrase)
+}
+
 fn failed(reason: impl Into<String>) -> OmagtdError {
     OmagtdError::Failed { reason: phone_words(&reason.into()) }
 }

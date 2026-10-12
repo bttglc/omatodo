@@ -73,6 +73,7 @@ pub enum PromptKind {
     SyncPassphraseAgain,
     SyncName,
     SyncNewPassphrase,
+    SyncNewPassphraseAgain,
 }
 
 impl PromptKind {
@@ -88,12 +89,16 @@ impl PromptKind {
             PromptKind::SyncPassphraseAgain => "Passphrase again",
             PromptKind::SyncName => "This device's name",
             PromptKind::SyncNewPassphrase => "New passphrase",
+            PromptKind::SyncNewPassphraseAgain => "New passphrase again",
         }
     }
 
     /// Typed text never shown (dots instead).
     pub fn is_secret(self) -> bool {
-        matches!(self, PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncNewPassphrase)
+        matches!(
+            self,
+            PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncNewPassphrase | PromptKind::SyncNewPassphraseAgain
+        )
     }
 }
 
@@ -1675,7 +1680,12 @@ impl App {
     fn submit_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
         if matches!(
             kind,
-            PromptKind::SyncFolder | PromptKind::SyncPassphrase | PromptKind::SyncPassphraseAgain | PromptKind::SyncName | PromptKind::SyncNewPassphrase
+            PromptKind::SyncFolder
+                | PromptKind::SyncPassphrase
+                | PromptKind::SyncPassphraseAgain
+                | PromptKind::SyncName
+                | PromptKind::SyncNewPassphrase
+                | PromptKind::SyncNewPassphraseAgain
         ) {
             // A passphrase is used as typed (spaces count); other answers are trimmed.
             return self.submit_sync_prompt(kind, if kind.is_secret() { text } else { text.trim() }, now);
@@ -1731,7 +1741,8 @@ impl App {
             | PromptKind::SyncPassphrase
             | PromptKind::SyncPassphraseAgain
             | PromptKind::SyncName
-            | PromptKind::SyncNewPassphrase => unreachable!("sync prompts are submitted first"),
+            | PromptKind::SyncNewPassphrase
+            | PromptKind::SyncNewPassphraseAgain => unreachable!("sync prompts are submitted first"),
         }
         Ok(())
     }

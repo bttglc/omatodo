@@ -783,6 +783,34 @@ fn turning_sync_on_in_an_empty_folder() {
 }
 
 #[test]
+fn a_short_passphrase_is_refused_when_starting() {
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, &format!("\n\n{}\nshort\n", folder.path().display()));
+    assert!(key_bar(&app).contains("Passphrase") && !key_bar(&app).contains("again"), "{}", key_bar(&app));
+    assert!(app.status().is_some_and(|s| s.contains("10 characters")), "{:?}", app.status());
+}
+
+#[test]
+fn a_new_passphrase_is_typed_twice() {
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = project_world();
+    at_sync_row(&mut app, data.path());
+    typed(&mut app, &format!("\n\n{}\ncorrect horse\ncorrect horse\nlaptop\n", folder.path().display()));
+    let locked = std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap();
+    typed(&mut app, "jj\n");
+    assert!(key_bar(&app).contains("New passphrase"), "{}", key_bar(&app));
+    typed(&mut app, "a new passphrase\n");
+    assert!(key_bar(&app).contains("again"), "asked again: {}", key_bar(&app));
+    typed(&mut app, "a new passphrasf\n");
+    assert!(app.status().is_some_and(|s| s.contains("differ")), "{:?}", app.status());
+    assert_eq!(std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap(), locked, "nothing changed yet");
+    typed(&mut app, "a new passphrase\na new passphrase\n");
+    assert!(app.status().is_some_and(|s| s.contains("Passphrase changed")), "{:?}", app.status());
+}
+
+#[test]
 fn passphrase_is_never_shown() {
     let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut app = project_world();
@@ -798,9 +826,9 @@ fn laptop_and_phone(folder: &std::path::Path, data: &std::path::Path, phone_data
     use crate::sync::setup::{Here, Joined};
     let laptop = Store::in_memory().unwrap();
     laptop.insert(crate::store::NewTask { title: "Call mom".into(), now: 1, ..Default::default() }).unwrap();
-    let engine = Here::new(&laptop, data, "machine").start(folder, "pass", "laptop", now().timestamp_millis()).unwrap();
+    let engine = Here::new(&laptop, data, "machine").start(folder, "correct horse battery", "laptop", now().timestamp_millis()).unwrap();
     let phone = Store::in_memory().unwrap();
-    let Joined::Ready(mut phone_engine) = Here::new(&phone, phone_data, "phone").join(folder, "pass", "phone", now().timestamp_millis()).unwrap() else {
+    let Joined::Ready(mut phone_engine) = Here::new(&phone, phone_data, "phone").join(folder, "correct horse battery", "phone", now().timestamp_millis()).unwrap() else {
         panic!()
     };
     phone_engine.sync_once(&phone, now().timestamp_millis()).unwrap();
@@ -840,10 +868,10 @@ fn join_question_offers_three_choices() {
     let (data, laptop_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let laptop = Store::in_memory().unwrap();
     laptop.insert(crate::store::NewTask { title: "Shared one".into(), now: 1, ..Default::default() }).unwrap();
-    Here::new(&laptop, laptop_data.path(), "laptop").start(folder.path(), "pass", "laptop", now().timestamp_millis()).unwrap();
+    Here::new(&laptop, laptop_data.path(), "laptop").start(folder.path(), "correct horse battery", "laptop", now().timestamp_millis()).unwrap();
     let mut app = project_world();
     at_sync_row(&mut app, data.path());
-    typed(&mut app, &format!("\n\n{}\npass\n", folder.path().display()));
+    typed(&mut app, &format!("\n\n{}\ncorrect horse battery\n", folder.path().display()));
     for _ in 0..40 {
         app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)), now());
     }

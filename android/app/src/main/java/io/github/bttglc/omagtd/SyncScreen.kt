@@ -118,8 +118,9 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
                 OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name"))
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = {
+                    val problem = uniffi.omagtd_ffi.passphraseProblem(passphrase)
                     when {
-                        passphrase.isEmpty() -> message = "Choose a passphrase"
+                        problem != null -> message = problem
                         passphrase != again -> message = "The two passphrases differ: type it again"
                         else -> worker.syncCall({ core -> core.syncStart(passphrase, name, worker.clock.now()) }) { worker.markSetUp() }
                     }
@@ -252,14 +253,32 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
         )
     }
     newPassphrase?.let { typed ->
+        var again by remember { mutableStateOf("") }
+        var said by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { newPassphrase = null },
-            text = { Secret("New passphrase", "new-passphrase", typed) { newPassphrase = it } },
+            text = {
+                Column {
+                    Secret("New passphrase", "new-passphrase", typed) { newPassphrase = it }
+                    Secret("New passphrase again", "new-passphrase-again", again) { again = it }
+                    Text(
+                        said ?: "Devices that join from now on use it; devices already set up keep their key.",
+                        color = LocalColors.current.dim, fontSize = 13.sp,
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val chosen = newPassphrase.orEmpty()
-                    newPassphrase = null
-                    if (chosen.isNotEmpty()) worker.syncCall({ core -> core.syncChangePassphrase(chosen) })
+                    val problem = uniffi.omagtd_ffi.passphraseProblem(chosen)
+                    when {
+                        problem != null -> said = problem
+                        chosen != again -> said = "The two passphrases differ: type it again"
+                        else -> {
+                            newPassphrase = null
+                            worker.syncCall({ core -> core.syncChangePassphrase(chosen) })
+                        }
+                    }
                 }) { Text("Change") }
             },
             dismissButton = { TextButton(onClick = { newPassphrase = null }) { Text("Cancel") } },

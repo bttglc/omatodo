@@ -181,8 +181,8 @@ anything else that keeps a folder the same on each machine. There is no server a
 omagtd never talks to a cloud: it reads and writes files in that folder.
 
 Turn it on in Settings (`,`) › Sync: pick the folder (Tab completes; `~/Sync` and friends are
-offered when they exist), choose a passphrase, name the device. On the next device, pick the same
-folder and type the same passphrase.
+offered when they exist), choose a passphrase (at least 10 characters; a few words are easy to
+remember), name the device. On the next device, pick the same folder and type the same passphrase.
 
 - **Everything is encrypted** with [age](https://age-encryption.org): the folder holds a key locked
   with your passphrase, and each device keeps its own copy of the key. With the passphrase, anyone
@@ -198,8 +198,10 @@ folder and type the same passphrase.
   yours), a device you removed coming back (catch up, or merge — nothing is lost), or another device
   removing a lot at once.
 - **Settings › Sync** lists your devices, when each last synced and what waits for it; `d` removes
-  one (or stops syncing on this one); you can change the passphrase there. It also says when sync
-  failed or waits for an answer you put off (`r` asks again).
+  one (or stops syncing on this one); you can change the passphrase there. A new passphrase is for
+  devices that join from now on: devices already set up keep their copy of the key, so a lost device
+  can still read the folder while it has it. To shut one out for good, set sync up again in a new
+  folder. It also says when sync failed or waits for an answer you put off (`r` asks again).
 - Old changes are trimmed once every device has them, so the folder stays small. A copied database
   doesn't sync until you set it up again as a new device.
 

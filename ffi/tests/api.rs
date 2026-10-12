@@ -174,11 +174,11 @@ fn two_phones_meet_in_a_folder() {
     let folder = Arc::new(Folder(MemStorage::default()));
     let (a, b) = (phone(&folder), phone(&folder));
     assert!(!a.app.folder_has_sync());
-    a.app.sync_start("correct horse".into(), "Pixel".into(), at(0)).unwrap();
+    a.app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
     a.app.add("Buy milk".into(), "inbox".into(), None, at(1)).unwrap();
     a.app.sync_round(at(2)).unwrap();
     assert!(b.app.folder_has_sync());
-    assert_eq!(b.app.sync_join("correct horse".into(), "Tablet".into(), at(3)).unwrap(), JoinOutcome::Ready);
+    assert_eq!(b.app.sync_join("correct horse battery".into(), "Tablet".into(), at(3)).unwrap(), JoinOutcome::Ready);
     assert_eq!(titles(&b.app, "inbox"), ["Buy milk"]);
     assert_eq!(b.app.sync_setup(), SyncSetup::On { name: "Tablet".into() });
     let devices = b.app.sync_devices(at(4)).unwrap();
@@ -189,7 +189,7 @@ fn two_phones_meet_in_a_folder() {
 fn actions_during_a_round_are_kept() {
     let folder = Arc::new(Folder(MemStorage::default()));
     let a = phone(&folder);
-    a.app.sync_start("pass".into(), "Pixel".into(), at(0)).unwrap();
+    a.app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
     let app = a.app.clone();
     let rounds = std::thread::spawn(move || {
         for m in 0..20 {
@@ -203,7 +203,7 @@ fn actions_during_a_round_are_kept() {
     a.app.sync_round(at(30)).unwrap();
     assert_eq!(titles(&a.app, "inbox").len(), 20);
     let b = phone(&folder);
-    b.app.sync_join("pass".into(), "Tablet".into(), at(31)).unwrap();
+    b.app.sync_join("correct horse battery".into(), "Tablet".into(), at(31)).unwrap();
     assert_eq!(titles(&b.app, "inbox").len(), 20, "every add went out, once");
 }
 
@@ -230,7 +230,7 @@ fn a_lost_key_still_opens_the_list() {
     let data = dir.path().to_string_lossy().into_owned();
     {
         let app = Omagtd::open(db.clone(), data.clone(), "phone".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
-        app.sync_start("pass".into(), "Pixel".into(), at(0)).unwrap();
+        app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
         app.add("Call mom".into(), "inbox".into(), None, at(1)).unwrap();
     }
     // The key store lost the key (a reset, a damaged file): the list must still open.
@@ -564,12 +564,12 @@ fn checklist_add_tick_rename_remove_reorder() {
 fn checklist_changes_sync() {
     let folder = Arc::new(Folder(MemStorage::default()));
     let (a, b) = (phone(&folder), phone(&folder));
-    a.app.sync_start("pass".into(), "Pixel".into(), at(0)).unwrap();
+    a.app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
     let id = added(&a.app, "Pack", "today");
     let passport = a.app.add_check(id, "Passport".into(), None, at(1)).unwrap();
     let socks = a.app.add_check(id, "Socks".into(), None, at(1)).unwrap();
     a.app.sync_round(at(2)).unwrap();
-    b.app.sync_join("pass".into(), "Tablet".into(), at(3)).unwrap();
+    b.app.sync_join("correct horse battery".into(), "Tablet".into(), at(3)).unwrap();
     let on_b = b.app.view("today".into(), at(4)).unwrap().rows.into_iter().find(|r| r.title == "Pack").unwrap().id;
     let items = b.app.detail(on_b, at(4)).unwrap().checklist;
     let (bp, bs) = (items[0].id, items[1].id);
@@ -710,4 +710,12 @@ fn a_projects_reminder_rings() {
     assert!(p.app.detail(project, at(0)).unwrap().when.contains("11:30"), "{}", p.app.detail(project, at(0)).unwrap().when);
     let rang = p.app.ring(at(91)).unwrap();
     assert_eq!(rang.iter().map(|n| (n.title.as_str(), n.id)).collect::<Vec<_>>(), [("Move house", Some(project))]);
+}
+
+#[test]
+fn a_new_passphrase_needs_ten_characters() {
+    assert!(passphrase_problem("short".into()).is_some_and(|p| p.contains("10 characters")));
+    assert_eq!(passphrase_problem("correct horse battery".into()), None);
+    let p = fresh();
+    assert!(p.app.sync_start("short".into(), "Pixel".into(), at(0)).is_err());
 }

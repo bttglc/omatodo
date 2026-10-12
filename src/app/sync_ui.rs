@@ -355,6 +355,13 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
                     return Ok(());
                 }
+                if !flow.joining
+                    && let Some(problem) = crate::sync::setup::passphrase_problem(text)
+                {
+                    self.status = Some(problem);
+                    self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
+                    return Ok(());
+                }
                 flow.passphrase = text.to_string();
                 let next = if flow.joining { PromptKind::SyncName } else { PromptKind::SyncPassphraseAgain };
                 self.sync_flow = Some(flow);
@@ -395,11 +402,30 @@ impl App {
                 }
             }
             PromptKind::SyncNewPassphrase => {
-                if let (Some(here), Some(engine)) = (self.here(), self.sync.as_ref())
-                    && !text.is_empty()
-                {
+                if text.is_empty() {
+                    self.mode = Mode::Sync(0);
+                    return Ok(());
+                }
+                if let Some(problem) = crate::sync::setup::passphrase_problem(text) {
+                    self.status = Some(problem);
+                    self.mode = Mode::Prompt(PromptKind::SyncNewPassphrase, LineEditor::new(""));
+                    return Ok(());
+                }
+                self.sync_flow = Some(SyncFlow { passphrase: text.to_string(), ..SyncFlow::default() });
+                self.mode = Mode::Prompt(PromptKind::SyncNewPassphraseAgain, LineEditor::new(""));
+            }
+            PromptKind::SyncNewPassphraseAgain => {
+                self.sync_flow = None;
+                if text != flow.passphrase {
+                    self.status = Some("The two passphrases differ: type it again".to_string());
+                    self.mode = Mode::Prompt(PromptKind::SyncNewPassphrase, LineEditor::new(""));
+                    return Ok(());
+                }
+                if let (Some(here), Some(engine)) = (self.here(), self.sync.as_ref()) {
                     here.change_passphrase(engine, text)?;
-                    self.status = Some("Passphrase changed: devices already set up keep syncing".to_string());
+                    self.status = Some(
+                        "Passphrase changed for devices that join from now on; devices already set up keep their key".to_string(),
+                    );
                 }
                 self.mode = Mode::Sync(0);
             }

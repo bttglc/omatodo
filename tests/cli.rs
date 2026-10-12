@@ -283,7 +283,7 @@ fn synced_db(dir: &std::path::Path, folder: &std::path::Path) -> std::path::Path
     let db = dir.join("omagtd.db");
     let store = omagtd::store::Store::open(&db).unwrap();
     let here = omagtd::sync::setup::Here::new(&store, dir, &omagtd::sync::fingerprint(&db));
-    here.start(folder, "pass", "laptop", now_ms()).unwrap();
+    here.start(folder, "correct horse battery", "laptop", now_ms()).unwrap();
     db
 }
 
@@ -314,7 +314,7 @@ fn add_is_sent_before_exit() {
     // Another device joining now finds it: it went out before omagtd exited.
     let (phone, store) = (tempfile::tempdir().unwrap(), omagtd::store::Store::in_memory().unwrap());
     let here = omagtd::sync::setup::Here::new(&store, phone.path(), "phone");
-    assert!(matches!(here.join(folder.path(), "pass", "phone", now_ms()).unwrap(), omagtd::sync::setup::Joined::Ready(_)));
+    assert!(matches!(here.join(folder.path(), "correct horse battery", "phone", now_ms()).unwrap(), omagtd::sync::setup::Joined::Ready(_)));
     let titles: Vec<String> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
     assert_eq!(titles, ["Call mom"]);
 }

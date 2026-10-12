@@ -1516,8 +1516,8 @@ fn synced_pair(now: DateTime<Local>) -> SyncedPair {
     let folder = tempfile::tempdir().unwrap();
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (sa, sb) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
-    let ea = Here::new(&sa, da.path(), "m").start(folder.path(), "pass", "laptop", now.timestamp_millis()).unwrap();
-    let Joined::Ready(eb) = Here::new(&sb, db.path(), "m").join(folder.path(), "pass", "phone", now.timestamp_millis()).unwrap() else {
+    let ea = Here::new(&sa, da.path(), "m").start(folder.path(), "correct horse battery", "laptop", now.timestamp_millis()).unwrap();
+    let Joined::Ready(eb) = Here::new(&sb, db.path(), "m").join(folder.path(), "correct horse battery", "phone", now.timestamp_millis()).unwrap() else {
         panic!("an empty device joins")
     };
     let mut a = App::new(sa, Config::default(), Theme::ansi(), now).unwrap();

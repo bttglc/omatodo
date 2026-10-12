@@ -30,7 +30,7 @@ class ScriptedPhone {
     @Test
     fun join() {
         val core = core()
-        core.syncJoin(args.getString("passphrase") ?: "pass", "Phone", moment())
+        core.syncJoin(args.getString("passphrase") ?: "correct horse battery", "Phone", moment())
     }
 
     @Test

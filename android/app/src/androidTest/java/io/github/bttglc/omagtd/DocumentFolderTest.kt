@@ -86,7 +86,7 @@ class DocumentFolderTest {
         val (tree, f) = folder("Sync/revoked")
         val dir = Folders.context.cacheDir.resolve("revoked-${System.nanoTime()}").apply { mkdirs() }
         val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", f, MemoryKeySafe())
-        core.syncStart("correct horse", "Phone", moment())
+        core.syncStart("correct horse battery", "Phone", moment())
         assertEquals(null, core.syncRound(moment()).problem)
         Folders.release(tree)
         val report = core.syncRound(moment())

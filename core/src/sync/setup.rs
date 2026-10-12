@@ -29,6 +29,16 @@ With the passphrase you can read everything with the age tool:\n\
 \n\
 The format is documented in omagtd's docs/sync-format.md.\n";
 
+/// The fewest characters a new passphrase has: `key.age` sits in a folder a sync service keeps, so
+/// the passphrase alone stands between it and anyone who guesses.
+pub const MIN_PASSPHRASE: usize = 10;
+
+/// Why a new passphrase can't be used, if it can't (both apps say this as it is).
+pub fn passphrase_problem(passphrase: &str) -> Option<String> {
+    (passphrase.chars().count() < MIN_PASSPHRASE)
+        .then(|| format!("A passphrase needs at least {MIN_PASSPHRASE} characters (a few words are easy to remember)"))
+}
+
 /// The folder omagtd keeps inside the synced folder.
 pub const DIR: &str = "omagtd-sync";
 /// This device's copy of the folder key, in the data folder.
@@ -93,6 +103,9 @@ impl<'a> Here<'a> {
 
     /// Starts sync in a folder that has none yet.
     pub fn start(&self, folder: &Path, passphrase: &str, name: &str, now_ms: i64) -> Result<Engine> {
+        if let Some(problem) = passphrase_problem(passphrase) {
+            bail!(problem);
+        }
         let layout = self.layout_in(folder);
         if layout.read(&layout.key()).is_ok() {
             bail!("This folder already has omagtd sync: join it instead");
@@ -210,6 +223,9 @@ impl<'a> Here<'a> {
     }
 
     pub fn change_passphrase(&self, engine: &Engine, passphrase: &str) -> Result<()> {
+        if let Some(problem) = passphrase_problem(passphrase) {
+            bail!(problem);
+        }
         engine.layout.write(&engine.layout.key(), &engine.key.lock(passphrase)?)?;
         Ok(())
     }
@@ -351,6 +367,16 @@ fn fold_duplicates(local: &Store, shared: &Store) -> Result<HashSet<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_passphrase_needs_ten_characters() {
+        let (a, folder) = (Device::new(), tempfile::tempdir().unwrap());
+        let err = a.here().start(folder.path(), "short", "laptop", T).err().unwrap().to_string();
+        assert!(err.contains("10 characters"), "{err}");
+        let ea = a.here().start(folder.path(), "ten chars!", "laptop", T).unwrap();
+        assert!(a.here().change_passphrase(&ea, "tiny").is_err());
+        assert_eq!(passphrase_problem("ten chars!"), None);
+    }
     use crate::store::NewTask;
     use crate::sync::crypto::CryptoError;
     use crate::sync::engine::{Pause, ReturnReason};
@@ -392,9 +418,9 @@ mod tests {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
-        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let mut ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         assert!(folder.path().join(DIR).join("key.age").exists());
-        let Joined::Ready(mut eb) = b.here().join(folder.path(), "pass", "phone", T + 1000).unwrap() else { panic!("an empty device just joins") };
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "correct horse battery", "phone", T + 1000).unwrap() else { panic!("an empty device just joins") };
         assert_eq!(b.titles(), ["Call mom"]);
         b.add("Buy milk", 200);
         eb.sync_once(&b.store, T + 2000).unwrap();
@@ -408,7 +434,7 @@ mod tests {
     fn wrong_passphrase_is_reported() {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
-        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         let error = b.here().join(folder.path(), "wrong", "phone", T).err().expect("refused");
         assert_eq!(error.downcast_ref::<CryptoError>(), Some(&CryptoError::WrongPassphrase));
     }
@@ -419,9 +445,9 @@ mod tests {
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
         a.add("Pay rent", 101);
-        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         b.add("Mine", 300);
-        let Joined::Ask { local, shared } = b.here().join(folder.path(), "pass", "phone", T).unwrap() else { panic!("asks") };
+        let Joined::Ask { local, shared } = b.here().join(folder.path(), "correct horse battery", "phone", T).unwrap() else { panic!("asks") };
         assert_eq!((local, shared), (1, 2));
         assert!(b.here().open().unwrap().is_none(), "nothing set up until the person chooses");
     }
@@ -431,10 +457,10 @@ mod tests {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
-        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let mut ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         b.add("Call mom", 100);
         b.add("Buy milk", 200);
-        let mut eb = b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::Merge, T + 1000).unwrap();
+        let mut eb = b.here().resolve_join(folder.path(), "correct horse battery", "phone", JoinChoice::Merge, T + 1000).unwrap();
         ea.sync_once(&a.store, T + 2000).unwrap();
         eb.sync_once(&b.store, T + 3000).unwrap();
         assert_eq!(a.titles(), ["Buy milk", "Call mom"], "one Call mom: the same title, place and creation time");
@@ -446,9 +472,9 @@ mod tests {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
-        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         b.add("Mine", 300);
-        b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::UseShared, T + 1000).unwrap();
+        b.here().resolve_join(folder.path(), "correct horse battery", "phone", JoinChoice::UseShared, T + 1000).unwrap();
         assert_eq!(b.titles(), ["Call mom"]);
         let backups: Vec<_> = std::fs::read_dir(b.data.path().join("backups")).unwrap().collect();
         assert_eq!(backups.len(), 1, "the replaced list is kept");
@@ -459,9 +485,9 @@ mod tests {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
-        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let mut ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         b.add("Mine", 300);
-        b.here().resolve_join(folder.path(), "pass", "phone", JoinChoice::KeepMine, T + 1000).unwrap();
+        b.here().resolve_join(folder.path(), "correct horse battery", "phone", JoinChoice::KeepMine, T + 1000).unwrap();
         let report = ea.sync_once(&a.store, T + 2000).unwrap();
         assert_eq!(report.paused, Some(Pause::Returning(ReturnReason::NewHistory)));
         let mut ea = a.here().resolve_return(ea, ReturnChoice::CatchUp, T + 3000).unwrap();
@@ -474,8 +500,8 @@ mod tests {
         let folder = synced();
         let (a, b) = (Device::new(), Device::new());
         a.add("Call mom", 100);
-        let mut ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
-        let Joined::Ready(mut eb) = b.here().join(folder.path(), "pass", "phone", T + 1000).unwrap() else { panic!() };
+        let mut ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "correct horse battery", "phone", T + 1000).unwrap() else { panic!() };
         eb.sync_once(&b.store, T + 1500).unwrap();
         a.here().remove(&ea, &eb.device, T + 2000).unwrap();
         ea.sync_once(&a.store, T + 2500).unwrap();
@@ -493,7 +519,7 @@ mod tests {
     fn copied_database_is_detected() {
         let folder = synced();
         let a = Device::new();
-        a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         assert!(!a.here().is_copied().unwrap());
         let elsewhere = Here::new(&a.store, a.data.path(), "machine-2");
         assert!(elsewhere.is_copied().unwrap());
@@ -503,13 +529,13 @@ mod tests {
     fn passphrase_change_keeps_devices_working() {
         let folder = synced();
         let (a, b, c) = (Device::new(), Device::new(), Device::new());
-        let ea = a.here().start(folder.path(), "old", "laptop", T).unwrap();
-        let Joined::Ready(mut eb) = b.here().join(folder.path(), "old", "phone", T).unwrap() else { panic!() };
-        a.here().change_passphrase(&ea, "new").unwrap();
+        let ea = a.here().start(folder.path(), "old passphrase", "laptop", T).unwrap();
+        let Joined::Ready(mut eb) = b.here().join(folder.path(), "old passphrase", "phone", T).unwrap() else { panic!() };
+        a.here().change_passphrase(&ea, "new passphrase").unwrap();
         b.add("Still syncing", 100);
         eb.sync_once(&b.store, T + 1000).unwrap();
-        assert!(c.here().join(folder.path(), "old", "desktop", T).is_err());
-        let Joined::Ready(_) = c.here().join(folder.path(), "new", "desktop", T + 2000).unwrap() else { panic!() };
+        assert!(c.here().join(folder.path(), "old passphrase", "desktop", T).is_err());
+        let Joined::Ready(_) = c.here().join(folder.path(), "new passphrase", "desktop", T + 2000).unwrap() else { panic!() };
         assert_eq!(c.titles(), ["Still syncing"]);
     }
 
@@ -517,7 +543,7 @@ mod tests {
     fn leaving_forgets_this_device() {
         let folder = synced();
         let a = Device::new();
-        let ea = a.here().start(folder.path(), "pass", "laptop", T).unwrap();
+        let ea = a.here().start(folder.path(), "correct horse battery", "laptop", T).unwrap();
         let dir = ea.layout.device_dir(&ea.device);
         assert!(dir.exists() || !dir.exists());
         a.here().leave(ea).unwrap();

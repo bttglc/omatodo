@@ -85,7 +85,7 @@ class SyncTest {
         val tree = Folders.grant("Sync")
         val other = Folders.context.cacheDir.resolve("other-${System.nanoTime()}").apply { mkdirs() }
         val computer = Omagtd.open(other.resolve("omagtd.db").path, other.path, "computer", DocumentFolder(Folders.context, tree), MemoryKeySafe())
-        computer.syncStart("pass", "Laptop", moment())
+        computer.syncStart("correct horse battery", "Laptop", moment())
         computer.add("From the laptop", "inbox", null, moment())
         computer.syncRound(moment())
         val w = fresh()
@@ -94,7 +94,7 @@ class SyncTest {
         show(w)
         rule.onNodeWithText("Sync with your computer").performClick()
         rule.onNodeWithText("Use this folder").performClick()
-        rule.onNodeWithTag("passphrase").performTextInput("pass")
+        rule.onNodeWithTag("passphrase").performTextInput("correct horse battery")
         rule.onNodeWithText("Join").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Merge both", substring = true).assertIsDisplayed().performClick()
@@ -108,11 +108,11 @@ class SyncTest {
         val tree = Folders.grant("Sync")
         val other = Folders.context.cacheDir.resolve("other-${System.nanoTime()}").apply { mkdirs() }
         val computer = Omagtd.open(other.resolve("omagtd.db").path, other.path, "computer", DocumentFolder(Folders.context, tree), MemoryKeySafe())
-        computer.syncStart("pass", "Laptop", moment())
+        computer.syncStart("correct horse battery", "Laptop", moment())
         computer.syncRound(moment())
         val w = fresh()
         w.useFolder(DocumentFolder(Folders.context, tree), tree)
-        w.core.syncJoin("pass", "Phone", moment())
+        w.core.syncJoin("correct horse battery", "Phone", moment())
         w.markSetUp()
         show(w)
         rule.onNodeWithContentDescription("Menu").performClick()
@@ -127,12 +127,12 @@ class SyncTest {
         val tree = Folders.grant("Sync")
         val other = Folders.context.cacheDir.resolve("other-${System.nanoTime()}").apply { mkdirs() }
         val computer = Omagtd.open(other.resolve("omagtd.db").path, other.path, "computer", DocumentFolder(Folders.context, tree), MemoryKeySafe())
-        computer.syncStart("pass", "Laptop", moment())
+        computer.syncStart("correct horse battery", "Laptop", moment())
         repeat(60) { computer.add("Item $it", "inbox", null, moment()) }
         computer.syncRound(moment())
         val w = fresh()
         w.useFolder(DocumentFolder(Folders.context, tree), tree)
-        w.core.syncJoin("pass", "Phone", moment())
+        w.core.syncJoin("correct horse battery", "Phone", moment())
         w.markSetUp()
         // The laptop removes everything at once: the phone asks before following.
         computer.view("inbox", moment()).rows.filter { it.id != 0L }.forEach { computer.setDone(it.id, true, true, moment()) }
