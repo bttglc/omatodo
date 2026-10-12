@@ -880,3 +880,13 @@ fn a_deleted_repeat_copy_is_not_made_again() {
     store.run_repeats(d("2026-10-11"), 200).unwrap();
     assert_eq!(store.id_of("task", &copy).unwrap(), None, "deleted means deleted");
 }
+
+#[test]
+fn a_tag_is_one_tag_whatever_its_case_in_any_alphabet() {
+    let store = Store::in_memory().unwrap();
+    let a = new(&store, "A");
+    let b = new(&store, "B");
+    store.set_task_tags(a, &["Über".to_string()]).unwrap();
+    store.set_task_tags(b, &["über".to_string()]).unwrap();
+    assert_eq!(store.all_tags().unwrap().len(), 1, "{:?}", store.all_tags().unwrap());
+}

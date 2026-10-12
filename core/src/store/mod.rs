@@ -1195,15 +1195,19 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
 /// The tag named `name` (any case), created at the end of the tag list when missing. Its id is its
 /// name, so a tag made on two devices is one tag.
 fn ensure_tag(conn: &Connection, name: &str) -> rusqlite::Result<i64> {
-    let find = |conn: &Connection| {
-        conn.query_row("SELECT id FROM tag WHERE title = ?1 COLLATE NOCASE", [name], |row| row.get(0)).optional()
-    };
-    if let Some(id) = find(conn)? {
+    // By its id first: the id is the name in lower case in any alphabet ("Über" and "über"), where
+    // SQLite's NOCASE knows only A to Z.
+    let uid = ids::tag_uid(name);
+    let by_uid: Option<i64> = conn.query_row("SELECT id FROM tag WHERE uid = ?1", [&uid], |row| row.get(0)).optional()?;
+    if let Some(id) = by_uid {
+        return Ok(id);
+    }
+    let by_name: Option<i64> = conn.query_row("SELECT id FROM tag WHERE title = ?1 COLLATE NOCASE", [name], |row| row.get(0)).optional()?;
+    if let Some(id) = by_name {
         return Ok(id);
     }
     // Tags are never deleted by sync, so a name's id is always free unless this database holds a tag
     // from before tags were names (then any id will do).
-    let uid = ids::tag_uid(name);
     let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tag WHERE uid = ?1)", [&uid], |row| row.get(0))?;
     let uid = if taken { ids::new_uid() } else { uid };
     conn.execute(
