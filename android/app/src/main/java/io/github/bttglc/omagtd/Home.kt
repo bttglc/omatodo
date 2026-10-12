@@ -1,6 +1,10 @@
 package io.github.bttglc.omagtd
 
+import android.content.Intent
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalContext
+import uniffi.omagtd_ffi.ExportFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,12 +66,14 @@ private sealed interface Making {
  * the + to make a project where it is dropped (in that area); long-press a project to move it.
  */
 @Composable
-fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSettings: () -> Unit, share: (Intent) -> Unit) {
     val colors = LocalColors.current
     val places by worker.places.collectAsState()
     val problem by worker.problem.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var making by remember { mutableStateOf<Making?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val context = LocalContext.current.applicationContext
     var gap by remember { mutableStateOf<Int?>(null) }
     var lifting by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
@@ -100,6 +106,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                         DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
                         DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
                         DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
+                        DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; exporting = true })
                         DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
                     }
                 }
@@ -155,6 +162,27 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                 val area = dropIn(k).first
                 making = Making.Project(area, places.firstOrNull { it.id == "area:$area" }?.title)
             },
+        )
+    }
+
+    if (exporting) {
+        fun offer(make: (uniffi.omagtd_ffi.Omagtd) -> Intent) {
+            exporting = false
+            worker.run(make, share)
+        }
+        AlertDialog(
+            onDismissRequest = { exporting = false },
+            title = { Text("Export") },
+            text = {
+                Column {
+                    Text("Shared with the app you pick.", color = colors.dim, fontSize = 13.sp)
+                    TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.MARKDOWN, worker.clock.now()) } }) { Text("Markdown") }
+                    TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.JSON, worker.clock.now()) } }) { Text("JSON (for import on a computer)") }
+                    TextButton(onClick = { offer { core -> Share.backup(context, core, worker.clock.now()) } }) { Text("Backup (the whole database)") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { exporting = false }) { Text("Cancel") } },
         )
     }
 

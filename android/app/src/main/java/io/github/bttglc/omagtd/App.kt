@@ -1,6 +1,7 @@
 package io.github.bttglc.omagtd
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,7 +31,7 @@ private enum class Settings { Sync, Theme, General }
 
 /** The whole phone app: home (the lists, areas and projects), a list, and settings. */
 @Composable
-fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
+fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: ((Intent) -> Unit)? = null) {
     val palette by worker.palette.collectAsState()
     val colors = colorsFrom(palette, isSystemInDarkTheme())
     val setUp by worker.setUp.collectAsState()
@@ -42,6 +43,8 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
     val noticeWaiting by worker.noticeWaiting.collectAsState()
     var asking by remember { mutableStateOf(false) }
     val context = LocalContext.current.applicationContext
+    val activity = LocalContext.current
+    val offer = share ?: { intent: Intent -> activity.startActivity(intent) }
     // Allowed: what was waiting rings now.
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && notices is SystemNotices) Thread { Reminders.catchUp(context) }.start()
@@ -75,7 +78,7 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
                     settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
                     settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
                     searching -> SearchScreen(worker)
-                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General })
+                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
                     else -> ListScreen(worker)
                 }
                 question?.let { q -> QuestionDialog(q) { key -> worker.answer(key) } }

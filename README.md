@@ -251,6 +251,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
 - **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
   after, or at the end of the day as the computer does by default), how typed dates read, reminders,
   the deadline notice and its time.
+- **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omagtd import` reads on a
+  computer) or a backup (the whole database) through the share sheet, with the app you pick.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.
 - **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,
