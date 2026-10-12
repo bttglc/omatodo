@@ -55,6 +55,10 @@ fn weekday_of(word: &str) -> Option<Weekday> {
     WEEKDAYS.iter().find(|(_, short, long)| word == *short || word == *long).map(|(d, _, _)| *d)
 }
 
+/// The longest interval a rule takes ("every 1000 days"): longer ones are typing slips, and a date
+/// that far on would leave the calendar.
+pub const MAX_EVERY: u32 = 1000;
+
 /// `Ok(None)` means "stop repeating" (`none`, `never`, `stop`, or nothing).
 pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
     let text = text.trim().to_lowercase();
@@ -98,7 +102,7 @@ pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
         [n, unit] => (n.parse::<u32>().map_err(|_| error())?, unit_of(unit).ok_or_else(error)?),
         _ => return Err(error()),
     };
-    if every == 0 || (day.is_some() && !(mode == RepeatMode::Schedule && matches!(unit, Unit::Month | Unit::Year))) {
+    if every == 0 || every > MAX_EVERY || (day.is_some() && !(mode == RepeatMode::Schedule && matches!(unit, Unit::Month | Unit::Year))) {
         return Err(error());
     }
     Ok(Some(Rule { every, unit, weekdays: Vec::new(), mode, day }))
@@ -173,33 +177,51 @@ pub fn describe(rule: &Rule) -> String {
     }
 }
 
-/// `months` later, on `day_of_month` (or the month's last day when it is shorter).
-fn add_months(day: Day, months: u32, day_of_month: Option<u32>) -> Day {
-    let total = day.year() * 12 + day.month0() as i32 + months as i32;
+/// `months` later, on `day_of_month` (or the month's last day when it is shorter); the calendar's
+/// last day when that is beyond it.
+fn add_months(day: Day, months: u64, day_of_month: Option<u32>) -> Day {
+    let total = i64::from(day.year()) * 12 + i64::from(day.month0()) + months as i64;
     let (year, month0) = (total.div_euclid(12), total.rem_euclid(12) as u32);
-    (1..=day_of_month.unwrap_or(day.day()))
-        .rev()
-        .find_map(|d| NaiveDate::from_ymd_opt(year, month0 + 1, d))
-        .expect("every month has a first day")
+    let Ok(year) = i32::try_from(year) else { return NaiveDate::MAX };
+    (1..=day_of_month.unwrap_or(day.day())).rev().find_map(|d| NaiveDate::from_ymd_opt(year, month0 + 1, d)).unwrap_or(NaiveDate::MAX)
 }
 
-/// The first occurrence strictly after `from`.
+/// `days` later; the calendar's last day when that is beyond it.
+fn add_days(day: Day, days: i64) -> Day {
+    day.checked_add_signed(Duration::days(days)).unwrap_or(NaiveDate::MAX)
+}
+
+/// The first occurrence strictly after `from` (the calendar's last day when none is left).
 pub fn next_after(rule: &Rule, from: Day) -> Day {
+    let every = i64::from(rule.every);
     match rule.unit {
-        Unit::Day => from + Duration::days(rule.every as i64),
-        Unit::Week if !rule.weekdays.is_empty() => (1..=7)
-            .map(|n| from + Duration::days(n))
-            .find(|d| rule.weekdays.contains(&d.weekday()))
-            .expect("a weekday occurs within a week"),
-        Unit::Week => from + Duration::weeks(rule.every as i64),
-        Unit::Month => add_months(from, rule.every, rule.day),
-        Unit::Year => add_months(from, 12 * rule.every, rule.day),
+        Unit::Day => add_days(from, every),
+        Unit::Week if !rule.weekdays.is_empty() => {
+            (1..=7).map(|n| add_days(from, n)).find(|d| rule.weekdays.contains(&d.weekday())).unwrap_or(NaiveDate::MAX)
+        }
+        Unit::Week => add_days(from, every * 7),
+        Unit::Month => add_months(from, u64::from(rule.every), rule.day),
+        Unit::Year => add_months(from, 12 * u64::from(rule.every), rule.day),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_intervals_are_refused_and_never_overflow() {
+        for text in ["every 4000000000 days", "every 1001 weeks", "after 300000000 months", "every 200000000 years"] {
+            assert!(parse_rule(text).is_err(), "{text}");
+        }
+        assert!(parse_rule("every 1000 days").unwrap().is_some());
+        let from = NaiveDate::from_ymd_opt(2026, 10, 12).unwrap();
+        for unit in [Unit::Day, Unit::Week, Unit::Month, Unit::Year] {
+            let rule = Rule { every: u32::MAX, unit, weekdays: Vec::new(), mode: RepeatMode::Schedule, day: Some(31) };
+            assert!(next_after(&rule, from) > from, "{unit:?} still moves forward without panicking");
+        }
+        assert!(next_after(&parse_rule("daily").unwrap().unwrap(), NaiveDate::MAX) == NaiveDate::MAX);
+    }
     use crate::domain::day::{from_text, Day};
     use chrono::Weekday;
 
