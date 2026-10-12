@@ -228,6 +228,10 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   anything the computer's When takes, such as "fri 9am", its meaning shown as you type). Swipe left
   to select it, tap more to add them, and act on all from the bar: When, Move, Tags, Complete,
   Trash. Without swiping: When in the opened to-do, Select in the list's ⋮ menu.
+- **Search:** pull any list (or home) down, or ⋮ › Search: lists, to-dos, projects, areas, tags
+  and headings, best first with the matched letters lit, as the computer's Find. "Search further"
+  also reads notes and checklists. A to-do found opens in its list; a tag narrows the open list to
+  it (tap the tag to show everything again).
 - **Ordering:** long-press a to-do and drag it to reorder; in Upcoming, drop it under another day
   to move it there.
 - **Completing:** tap a circle; Undo is right there.

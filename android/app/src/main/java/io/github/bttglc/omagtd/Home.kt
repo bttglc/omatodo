@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,13 +60,16 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
                         DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
                     }
                 }
             }
             problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("home")) {
+            val density = LocalDensity.current
+            val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).testTag("home")) {
                 items(places, key = { it.id }) { place ->
                     if (place.groupStart) Spacer(Modifier.height(16.dp))
                     HomeRow(place) { worker.open(place.id) }

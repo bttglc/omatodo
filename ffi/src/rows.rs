@@ -68,6 +68,8 @@ pub struct ListScreen {
     pub title: String,
     /// The capture bar's placeholder ("Add to Today"); none where nothing can be added.
     pub add_hint: Option<String>,
+    /// The tag the list is narrowed to (its name), if any.
+    pub tag: Option<String>,
     pub rows: Vec<RowView>,
 }
 
@@ -140,8 +142,8 @@ fn detail(task: &Task, place: Place, world: &World, today: Day) -> String {
     parts.join(" · ")
 }
 
-pub fn screen(place: Place, world: &World, ctx: &Ctx, offset: chrono::FixedOffset) -> ListScreen {
-    let view = View::build(place, world, ctx, offset, "", None, &[]);
+pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: chrono::FixedOffset) -> ListScreen {
+    let view = View::build(place, world, ctx, offset, "", tag, &[]);
     let mut below = Insert::Top;
     let rows = view
         .rows
@@ -184,5 +186,6 @@ pub fn screen(place: Place, world: &World, ctx: &Ctx, offset: chrono::FixedOffse
             }
         })
         .collect();
-    ListScreen { place: place_id(place), title: place_title(world, place), add_hint: add_hint(place, world), rows }
+    let tag = tag.and_then(|t| world.tag(t)).map(|t| t.title.clone());
+    ListScreen { place: place_id(place), title: place_title(world, place), add_hint: add_hint(place, world), tag, rows }
 }

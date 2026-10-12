@@ -189,7 +189,9 @@ the app keeps no rule of its own.
   `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place;
   `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes); `Choosers.kt`
   When, Deadline, Tags and Move for one to-do or a selection; `Swipes.kt` the swipes, the
-  long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar; `SyncScreen.kt` setup and Settings › Sync;
+  long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
+  `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;
+  `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager). `DocumentFolder` reaches the picked
   folder through Android's document API (only the phone's own storage: whole files, renames);
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep

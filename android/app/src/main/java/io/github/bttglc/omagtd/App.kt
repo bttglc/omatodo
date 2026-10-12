@@ -28,6 +28,7 @@ fun OmagtdApp(worker: CoreWorker) {
     val setUp by worker.setUp.collectAsState()
     val question by worker.question.collectAsState()
     val atHome by worker.atHome.collectAsState()
+    val searching by worker.searching.collectAsState()
     var settings by remember { mutableStateOf<Settings?>(null) }
     var settingUp by remember { mutableStateOf(false) }
     LaunchedEffect(worker) {
@@ -39,8 +40,12 @@ fun OmagtdApp(worker: CoreWorker) {
             worker.sync()
         }
     }
-    BackHandler(enabled = setUp && !settingUp && (settings != null || !atHome)) {
-        if (settings != null) settings = null else worker.home()
+    BackHandler(enabled = setUp && !settingUp && (settings != null || searching || !atHome)) {
+        when {
+            settings != null -> settings = null
+            searching -> worker.searching.value = false
+            else -> worker.home()
+        }
     }
     CompositionLocalProvider(LocalColors provides colors) {
         MaterialTheme(colorScheme = colors.scheme) {
@@ -50,6 +55,7 @@ fun OmagtdApp(worker: CoreWorker) {
                     settingUp -> SetupScreen(worker, startAt = true)
                     settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
                     settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
+                    searching -> SearchScreen(worker)
                     atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme })
                     else -> ListScreen(worker)
                 }

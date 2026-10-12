@@ -53,6 +53,10 @@ class CoreWorker(
     val atHome = MutableStateFlow(true)
     /** The row being typed in the open list, if one is open. */
     val typing = MutableStateFlow<Typing?>(null)
+    /** Search is open (over home or a list). */
+    val searching = MutableStateFlow(false)
+    /** The tag the open list is narrowed to (a tag found by search). */
+    val tag = MutableStateFlow<Long?>(null)
     /** Selecting (after a swipe left, or Select in the list's menu), and what is selected. */
     val selecting = MutableStateFlow(false)
     val selected = MutableStateFlow<Set<Long>>(emptySet())
@@ -96,6 +100,8 @@ class CoreWorker(
     /** Opens a list. */
     fun open(id: String) {
         place.value = id
+        tag.value = null
+        searching.value = false
         atHome.value = false
         typing.value = null
         opened.value = null
@@ -106,10 +112,26 @@ class CoreWorker(
     /** Back to the home screen. */
     fun home() {
         atHome.value = true
+        tag.value = null
         typing.value = null
         opened.value = null
         select(false)
         refresh()
+    }
+
+    /** Goes where a search result points: its list with the to-do opened, or the open list
+     * (Anytime from home) narrowed to a tag. */
+    fun goTo(found: uniffi.omagtd_ffi.FindRow) {
+        searching.value = false
+        val tagId = found.target.removePrefix("tag:").takeIf { found.target.startsWith("tag:") }?.toLongOrNull()
+        if (tagId != null) {
+            if (atHome.value) open("anytime")
+            tag.value = tagId
+            refresh()
+            return
+        }
+        open(found.target)
+        found.select?.let { openTodo(it) }
     }
 
     /** Starts selecting (with `id` selected), or stops. */
@@ -160,7 +182,8 @@ class CoreWorker(
             val at = clock.now()
             val listed = core.places(at)
             val shown = if (listed.any { it.id == id }) id else "today"
-            Triple(core.view(shown, at), listed, core.palette()) to core.syncSetup()
+            val narrowed = if (shown == id) tag.value else null
+            Triple(core.viewTagged(shown, narrowed, at), listed, core.palette()) to core.syncSetup()
         }) { (shownNow, setup) ->
             val (list, listed, colors) = shownNow
             screen.value = list

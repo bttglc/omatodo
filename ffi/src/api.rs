@@ -414,10 +414,15 @@ impl Omagtd {
 
     /// A place's list, exactly as the computer shows it.
     pub fn view(&self, place: String, at: Moment) -> Outcome<ListScreen> {
+        self.view_tagged(place, None, at)
+    }
+
+    /// A place's list narrowed to one tag (as a tag found by Find narrows the computer's list).
+    pub fn view_tagged(&self, place: String, tag: Option<i64>, at: Moment) -> Outcome<ListScreen> {
         let inner = self.lock();
         let (world, ctx) = inner.now(at)?;
         let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
-        Ok(rows::screen(place, &world, &ctx, at.offset()))
+        Ok(rows::screen(place, tag, &world, &ctx, at.offset()))
     }
 
     /// What a line typed in the capture bar means: its colored parts and the line under it.

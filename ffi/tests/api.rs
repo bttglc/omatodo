@@ -463,3 +463,16 @@ fn a_dragged_row_lands_where_it_was_dropped() {
     assert!(p.app.detail(dentist, at(0)).unwrap().when.contains("Thursday"), "{}", p.app.detail(dentist, at(0)).unwrap().when);
     let _ = b;
 }
+
+#[test]
+fn a_list_shows_only_a_tag_when_asked() {
+    let p = fresh();
+    let errand = added(&p.app, "Milk #errands", "today");
+    added(&p.app, "Call", "today");
+    let tag = p.app.search("errands".into(), false, at(0)).unwrap().into_iter().find(|r| r.target.starts_with("tag:")).expect("the tag is found").target;
+    let tag: i64 = tag.trim_start_matches("tag:").parse().unwrap();
+    let screen = p.app.view_tagged("today".into(), Some(tag), at(0)).unwrap();
+    assert_eq!(screen.rows.iter().filter(|r| r.kind == RowKind::Task).map(|r| r.id).collect::<Vec<_>>(), [errand]);
+    assert_eq!(screen.tag.as_deref(), Some("errands"));
+    assert_eq!(p.app.view_tagged("today".into(), None, at(0)).unwrap().rows.iter().filter(|r| r.kind == RowKind::Task).count(), 2);
+}

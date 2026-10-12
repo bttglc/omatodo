@@ -44,6 +44,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -123,12 +125,28 @@ fun ListScreen(worker: CoreWorker) {
                         contentAlignment = Alignment.Center,
                     ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
                     }
                 }
             }
+            screen?.tag?.let { tag ->
+                Row(
+                    Modifier.padding(start = 20.dp, bottom = 4.dp).clickable { worker.tag.value = null; worker.refresh() }
+                        .semantics(mergeDescendants = true) { contentDescription = "Show every tag" }.testTag("tag-filter"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("#$tag", color = colors.cyan, fontWeight = FontWeight.Bold)
+                    Text("  ✕", color = colors.dim)
+                }
+            }
             problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listTop = it.positionInRoot().y }, state = list) {
+            val density = LocalDensity.current
+            val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).onGloballyPositioned { listTop = it.positionInRoot().y }.testTag("list"),
+                state = list,
+            ) {
                 itemsIndexed(shown) { index, row ->
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
