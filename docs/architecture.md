@@ -192,7 +192,9 @@ the app keeps no rule of its own.
   long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
   `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;
   `SyncScreen.kt` setup and Settings › Sync;
-  `SyncWork` a background round every 15 minutes (WorkManager). `DocumentFolder` reaches the picked
+  `SyncWork` a background round every 15 minutes (WorkManager); `Reminders.kt` an exact alarm at
+  the core's `next_alarm`, a sync round and `ring` when it goes off (notifications with Done and
+  Open), and the alarm set again after a reboot or an update. `DocumentFolder` reaches the picked
   folder through Android's document API (only the phone's own storage: whole files, renames);
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep
   one storage while the folder is picked later. `Palette.kt` maps a computer's Omarchy palette to

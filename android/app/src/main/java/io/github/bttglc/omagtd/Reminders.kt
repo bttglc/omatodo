@@ -1,0 +1,154 @@
+package io.github.bttglc.omagtd
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.NoticeView
+import uniffi.omagtd_ffi.Omagtd
+import uniffi.omagtd_ffi.SyncSetup
+
+/**
+ * Reminders on the phone. The core says when the next notice is due and which are due now; the
+ * phone sets an exact alarm for that moment, posts each notice (Done and Open), and sets the next.
+ */
+object Reminders {
+    private const val CHANNEL = "reminders"
+    private const val DEADLINES = -1
+
+    /** Sets the alarm for the next notice (or none when nothing is waiting). */
+    fun schedule(context: Context, core: Omagtd = Core.get(context), at: Moment = moment()) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val ring = PendingIntent.getBroadcast(
+            context, 0, Intent(context, AlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val next = runCatching { core.nextAlarm(at) }.getOrNull()
+        when {
+            next == null -> alarms.cancel(ring)
+            Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms() -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, ring)
+            else -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, ring)
+        }
+    }
+
+    /** Posts what is due now (each once), and returns it. */
+    fun ring(context: Context, core: Omagtd, at: Moment): List<NoticeView> {
+        val due = core.ring(at)
+        due.forEach { post(context, it) }
+        return due
+    }
+
+    private fun post(context: Context, notice: NoticeView) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH))
+        val number = notice.id?.toInt() ?: DEADLINES
+        val open = PendingIntent.getActivity(
+            context, number, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val built = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notice)
+            .setContentTitle(notice.title)
+            .setContentText(notice.body)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_REMINDER)
+        notice.id?.let { id ->
+            val done = PendingIntent.getBroadcast(
+                context, number, Intent(context, DoneReceiver::class.java).putExtra(DoneReceiver.ID, id), PendingIntent.FLAG_IMMUTABLE,
+            )
+            built.addAction(Notification.Action.Builder(null, "Done", done).build())
+            built.addAction(Notification.Action.Builder(null, "Open", open).build())
+        }
+        manager.notify(number, built.build())
+    }
+
+    /** Takes a notification away (its to-do was done). */
+    fun dismiss(context: Context, id: Long) = context.getSystemService(NotificationManager::class.java).cancel(id.toInt())
+}
+
+/** The alarm went off: a sync round (so the computer's changes count), what is due, the next alarm. */
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        val result = goAsync()
+        Thread {
+            try {
+                val core = Core.get(app)
+                if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
+                Reminders.ring(app, core, moment())
+                Reminders.schedule(app, core)
+                Workers.running()?.refresh()
+            } finally {
+                result.finish()
+            }
+        }.start()
+    }
+}
+
+/** Done on a reminder's notification: completes the to-do (as tapping its circle does). */
+class DoneReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getLongExtra(ID, 0L).takeIf { it != 0L } ?: return
+        val app = context.applicationContext
+        Reminders.dismiss(app, id)
+        val result = goAsync()
+        Thread {
+            try {
+                val core = Core.get(app)
+                core.setDone(id, true, false, moment())
+                Reminders.schedule(app, core)
+                Workers.running()?.run { refresh(); soon() }
+            } finally {
+                result.finish()
+            }
+        }.start()
+    }
+
+    companion object {
+        const val ID = "id"
+    }
+}
+
+/** After a reboot or an update, alarms are gone: set the next one again. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        val result = goAsync()
+        Thread {
+            try {
+                Reminders.schedule(app)
+            } finally {
+                result.finish()
+            }
+        }.start()
+    }
+}
+
+/** Whether notifications may be shown, and whether the person was asked already. */
+interface NoticePermission {
+    fun granted(): Boolean
+    fun asked(): Boolean
+    fun markAsked()
+}
+
+/** Nothing to ask (tests, and phones before Android 13). */
+object NoAsking : NoticePermission {
+    override fun granted() = true
+    override fun asked() = true
+    override fun markAsked() {}
+}
+
+class SystemNotices(private val context: Context) : NoticePermission {
+    private val prefs get() = context.getSharedPreferences("omagtd", Context.MODE_PRIVATE)
+    override fun granted() = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    override fun asked() = prefs.getBoolean("asked_notices", false)
+    override fun markAsked() = prefs.edit().putBoolean("asked_notices", true).apply()
+}

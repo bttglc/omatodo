@@ -1,0 +1,111 @@
+package io.github.bttglc.omagtd
+
+import android.Manifest
+import android.app.NotificationManager
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import java.time.LocalDateTime
+import java.util.regex.Pattern
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.AddResult
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.Omagtd
+
+@RunWith(AndroidJUnit4::class)
+class RemindersTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val context get() = Folders.context
+    private val notifications get() = context.getSystemService(NotificationManager::class.java)
+
+    @Before
+    fun allowNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** The app's own list (the one alarms read), with a to-do reminding at `time` today. */
+    private fun remindAt(title: String, time: LocalDateTime): Long {
+        val core = Core.get(context)
+        val line = "$title today %02d:%02d".format(time.hour, time.minute)
+        return (core.add(line, "inbox", true, moment()) as AddResult.Added).id
+    }
+
+    private fun posted(title: String, within: Long): android.app.Notification? {
+        val until = System.currentTimeMillis() + within
+        while (System.currentTimeMillis() < until) {
+            notifications.activeNotifications.firstOrNull { it.notification.extras.getString("android.title") == title }?.let { return it.notification }
+            Thread.sleep(500)
+        }
+        return null
+    }
+
+    @Test
+    fun reminderRingsAtItsTime() {
+        val soon = LocalDateTime.now().plusMinutes(1)
+        assumeTrue("not across midnight", soon.toLocalDate() == LocalDateTime.now().toLocalDate())
+        val title = "Ring ${System.nanoTime()}"
+        remindAt(title, soon)
+        Reminders.schedule(context)
+        assertNotNull("the alarm rang and posted it", posted(title, within = 100_000))
+    }
+
+    @Test
+    fun doneFromTheNotification() {
+        val title = "Done ${System.nanoTime()}"
+        val id = remindAt(title, LocalDateTime.now())
+        Reminders.ring(context, Core.get(context), moment())
+        val notice = posted(title, within = 5_000) ?: error("not posted")
+        val done = notice.actions.single { it.title == "Done" }
+        done.actionIntent.send()
+        val until = System.currentTimeMillis() + 10_000
+        while (!Core.get(context).detail(id, moment()).done && System.currentTimeMillis() < until) Thread.sleep(200)
+        assertTrue("Done completed it", Core.get(context).detail(id, moment()).done)
+        assertTrue("and the notification went", posted(title, within = 2_000) == null)
+    }
+
+    @Test
+    fun permissionAskedWithReason() {
+        val dir = context.cacheDir.resolve("remind-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        val clock = Clock { Moment(1_791_788_400_000, 120) }
+        core.add("Call mom today 18:00", "inbox", true, clock.now())
+        val worker = CoreWorker(core, clock)
+        val permission = object : NoticePermission {
+            var asked = false
+            override fun granted() = false
+            override fun asked() = asked
+            override fun markAsked() { asked = true }
+        }
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        worker.open("today")
+        rule.setContent { OmagtdApp(worker, permission) }
+        rule.waitForIdle()
+        rule.onNodeWithText("reminder", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Allow").performClick()
+        // The system asks too, unless it was granted already.
+        Folders.device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)?.click()
+        rule.waitForIdle()
+        assertTrue(permission.asked)
+        rule.onNodeWithText("reminder", substring = true).assertDoesNotExist()
+    }
+}

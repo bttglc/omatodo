@@ -57,6 +57,26 @@ class ScriptedPhone {
     }
 }
 
+/** A reminder set on the computer, synced: the phone's next alarm is its time, and it rings then. */
+@ScriptOnly
+@RunWith(AndroidJUnit4::class)
+class ScriptedReminder {
+    private val args = InstrumentationRegistry.getArguments()
+
+    @Test
+    fun reminds() {
+        assumeTrue("only for tools/e2e/phone_sync.py", args.getString("e2e") == "1")
+        val dir = Folders.context.filesDir.resolve("e2e")
+        val tree = Folders.context.contentResolver.persistedUriPermissions.map { it.uri }.first { it.toString().endsWith("e2e") }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "scripted-phone", DocumentFolder(Folders.context, tree), FileSafe(dir))
+        core.syncRound(moment())
+        val title = args.getString("title") ?: error("title")
+        val next = core.nextAlarm(moment()) ?: error("no alarm waiting")
+        val rang = core.ring(moment(next + 1_000)).map { it.title }
+        assertTrue("at its alarm the phone rings $rang, not $title", title in rang)
+    }
+}
+
 /** The key in a file, so the scripted steps (separate processes) find it again. */
 class FileSafe(dir: java.io.File) : uniffi.omagtd_ffi.KeySafe {
     private val file = dir.resolve("e2e.key")

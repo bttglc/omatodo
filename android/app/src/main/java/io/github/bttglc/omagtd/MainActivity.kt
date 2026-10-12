@@ -11,7 +11,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val worker = Workers.get(this)
         SyncWork.schedule(this)
-        setContent { OmagtdApp(worker) }
+        val notices = SystemNotices(applicationContext)
+        setContent { OmagtdApp(worker, notices) }
     }
 
     override fun onResume() {
@@ -32,6 +33,9 @@ object Workers {
         }
         val core = Core.get(app)
         val setUp = Prefs.setUp(app) || core.syncSetup() !is uniffi.omagtd_ffi.SyncSetup.Off
-        worker ?: CoreWorker(core, setUp = setUp, remember = remember).also { worker = it }
+        worker ?: CoreWorker(core, setUp = setUp, remember = remember, alarms = { c, at -> Reminders.schedule(app, c, at) }).also { worker = it }
     }
+
+    /** The worker, when the app has one (a notification's Done refreshes what it shows). */
+    fun running(): CoreWorker? = worker
 }

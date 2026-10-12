@@ -43,6 +43,8 @@ class CoreWorker(
     val folder: SwitchableFolder = Core.folder,
     setUp: Boolean = true,
     private val remember: Remember = object : Remember {},
+    /** Sets the phone's alarm for the next notice (after every refresh: something may have changed). */
+    private val alarms: (Omagtd, Moment) -> Unit = { _, _ -> },
 ) {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "omagtd-core") }
     private val main = Handler(Looper.getMainLooper())
@@ -53,6 +55,8 @@ class CoreWorker(
     val atHome = MutableStateFlow(true)
     /** The row being typed in the open list, if one is open. */
     val typing = MutableStateFlow<Typing?>(null)
+    /** A reminder (or the day's deadline notice) is waiting to be shown. */
+    val noticeWaiting = MutableStateFlow(false)
     /** Search is open (over home or a list). */
     val searching = MutableStateFlow(false)
     /** The tag the open list is narrowed to (a tag found by search). */
@@ -183,6 +187,8 @@ class CoreWorker(
             val listed = core.places(at)
             val shown = if (listed.any { it.id == id }) id else "today"
             val narrowed = if (shown == id) tag.value else null
+            alarms(core, at)
+            noticeWaiting.value = runCatching { core.nextAlarm(at) != null }.getOrDefault(false)
             Triple(core.viewTagged(shown, narrowed, at), listed, core.palette()) to core.syncSetup()
         }) { (shownNow, setup) ->
             val (list, listed, colors) = shownNow

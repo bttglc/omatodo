@@ -97,7 +97,11 @@ tools/android/setup.sh
   the system folder picker).
 - **Phone and computer together:** `tools/e2e/phone_sync.py` plays the sync tool between the
   terminal omagtd on this Mac and the phone in the emulator (late, out of order, the phone stopped
-  during a round) and checks both end with the same list.
+  during a round) and checks both end with the same list, and that a reminder set on the computer
+  rings on the phone.
+- **Reminders:** `RemindersTest` waits for a real alarm (about a minute); the notification
+  permission is granted to the tests, so the system's own prompt is checked by hand on a fresh
+  install.
 - **Robustness:** `adb shell monkey -p io.github.bttglc.omagtd --throttle 50 -v 5000`, then
   `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omagtd.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner`.
 

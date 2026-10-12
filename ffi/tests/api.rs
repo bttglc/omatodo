@@ -369,6 +369,7 @@ fn notices_ring_once() {
     assert_eq!(next, MS + 90 * 60_000, "11:30 local (UTC+2) is 09:30 UTC, 90 minutes after 08:00 UTC");
     let rang = p.app.ring(Moment { ms: next + 1000, offset_minutes: 120 }).unwrap();
     assert_eq!(rang.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Call mom"]);
+    assert_eq!(rang[0].id, Some(id), "Done on the notification needs the to-do");
     assert!(p.app.ring(Moment { ms: next + 2000, offset_minutes: 120 }).unwrap().is_empty(), "once");
 }
 

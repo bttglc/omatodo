@@ -1,6 +1,13 @@
 package io.github.bttglc.omagtd
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -22,7 +29,7 @@ private enum class Settings { Sync, Theme }
 
 /** The whole phone app: home (the lists, areas and projects), a list, and settings. */
 @Composable
-fun OmagtdApp(worker: CoreWorker) {
+fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
     val palette by worker.palette.collectAsState()
     val colors = colorsFrom(palette, isSystemInDarkTheme())
     val setUp by worker.setUp.collectAsState()
@@ -31,6 +38,12 @@ fun OmagtdApp(worker: CoreWorker) {
     val searching by worker.searching.collectAsState()
     var settings by remember { mutableStateOf<Settings?>(null) }
     var settingUp by remember { mutableStateOf(false) }
+    val noticeWaiting by worker.noticeWaiting.collectAsState()
+    var asking by remember { mutableStateOf(false) }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(noticeWaiting) {
+        if (noticeWaiting && !notices.granted() && !notices.asked()) asking = true
+    }
     LaunchedEffect(worker) {
         worker.refresh()
         worker.sync()
@@ -60,6 +73,20 @@ fun OmagtdApp(worker: CoreWorker) {
                     else -> ListScreen(worker)
                 }
                 question?.let { q -> QuestionDialog(q) { key -> worker.answer(key) } }
+                if (asking) {
+                    AlertDialog(
+                        onDismissRequest = { asking = false; notices.markAsked() },
+                        text = { Text("omagtd shows a reminder as a notification at its time. Allow notifications?") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                asking = false
+                                notices.markAsked()
+                                if (Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }) { Text("Allow") }
+                        },
+                        dismissButton = { TextButton(onClick = { asking = false; notices.markAsked() }) { Text("Not now") } },
+                    )
+                }
             }
         }
     }

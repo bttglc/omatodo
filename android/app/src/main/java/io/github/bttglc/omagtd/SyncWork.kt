@@ -15,6 +15,7 @@ class SyncWork(context: Context, params: WorkerParameters) : Worker(context, par
         if (core.syncSetup() !is uniffi.omagtd_ffi.SyncSetup.On) return Result.success()
         core.places(moment())
         core.syncRound(moment())
+        Reminders.schedule(applicationContext, core)
         return Result.success()
     }
 

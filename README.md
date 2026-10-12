@@ -241,8 +241,12 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   from F-Droid, does this). In omagtd choose *Sync with your computer*, pick that folder (omagtd
   reaches only that folder), type the passphrase and name the phone. Home's ⋮ › Sync lists your
   devices, changes the passphrase or stops syncing.
-- **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open and
-  every 15 minutes in the background; the sync app moves the files on its own schedule.
+- **Reminders:** a to-do's time rings as a notification at that time, even with omagtd closed and
+  after a restart (Done completes it, Open shows omagtd), and once a day the deadlines due, as on
+  the computer. omagtd asks to show notifications the first time one is waiting, saying why.
+- **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open,
+  every 15 minutes in the background and when a reminder is due; the sync app moves the files on
+  its own schedule.
 - **Colors:** the theme your computer shows (computers put their colors in the folder), or the
   palette chosen in ⋮ › Theme; until the first sync, the phone's own light or dark look.
 - **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android

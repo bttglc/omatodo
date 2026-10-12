@@ -11,8 +11,10 @@ adb, late and out of order. The phone's side runs the real core over the real fo
 
 Checks: the phone joins what the computer started; an add on each side reaches the other; a file
 that arrives before the one it follows waits for it; a phone killed during a round loses nothing
-and sends nothing twice; both end with the same list.
+and sends nothing twice; both end with the same list; a reminder set on the computer is the
+phone's next alarm and rings then.
 """
+import datetime
 import json
 import os
 import shlex
@@ -46,11 +48,11 @@ def check(label, condition):
         failed.append(label)
 
 
-def phone(step, **extra):
-    """Runs one ScriptedPhone step on the emulator; True when it passed."""
+def phone(step, cls="ScriptedPhone", **extra):
+    """Runs one scripted step (`ScriptedPhone` by default) on the emulator; True when it passed."""
     # The phone's own shell reads the command again: every value is quoted for it.
     args = " ".join(f"-e {k} {shlex.quote(v)}" for k, v in {"e2e": "1", **extra}.items())
-    remote = (f"am instrument -w {args} -e class io.github.bttglc.omagtd.ScriptedPhone#{step} "
+    remote = (f"am instrument -w {args} -e class io.github.bttglc.omagtd.{cls}#{step} "
               "io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner")
     out = sh(f"adb shell {shlex.quote(remote)}", check=False, quiet=True)
     ok = "OK (1 test)" in out
@@ -160,6 +162,14 @@ print("== both end with the same list", flush=True)
 push_mac()
 everything = titles()
 check(f"the phone has all {len(everything)}", phone("expect", titles="|".join(everything)))
+
+print("== a reminder set on the computer rings on the phone", flush=True)
+soon = datetime.datetime.now() + datetime.timedelta(minutes=3)
+if soon.date() == datetime.date.today():
+    mac("add", f"Call back today {soon:%H:%M}")
+    mac("sync")
+    push_mac()
+    check("the phone's next alarm is the reminder, and it rings", phone("reminds", cls="ScriptedReminder", title="Call back"))
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("FAILED: " + ", ".join(failed) if failed else "ALL PASSED")

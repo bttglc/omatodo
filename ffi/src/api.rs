@@ -244,6 +244,8 @@ pub struct FindRow {
 pub struct NoticeView {
     pub title: String,
     pub body: String,
+    /// The to-do a reminder is for (none for the day's deadline notice).
+    pub id: Option<i64>,
 }
 
 struct Inner {
@@ -894,7 +896,11 @@ impl Omagtd {
         let mut views = Vec::new();
         for notice in due {
             notify::mark_sent(&inner.store, notice.sent, at.today())?;
-            views.push(NoticeView { title: notice.title, body: notice.body });
+            let id = match notice.sent {
+                notify::Sent::Reminder(id) => Some(id),
+                notify::Sent::Deadlines => None,
+            };
+            views.push(NoticeView { title: notice.title, body: notice.body, id });
         }
         Ok(views)
     }
