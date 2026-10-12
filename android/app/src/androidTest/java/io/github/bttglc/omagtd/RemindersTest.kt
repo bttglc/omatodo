@@ -1,5 +1,7 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import android.Manifest
 import android.app.NotificationManager
 import android.os.Build
@@ -126,5 +128,40 @@ class RemindersTest {
         rule.waitForIdle()
         assertTrue(permission.asked)
         rule.onNodeWithText("reminder", substring = true).assertDoesNotExist()
+    }
+
+    /** Asking never interrupts typing: the next to-do's words go into its row, then omagtd asks. */
+    @Test
+    fun permissionWaitsUntilTypingIsDone() {
+        val dir = context.cacheDir.resolve("remind-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        val clock = Clock { Moment(1_791_788_400_000, 120) }
+        val worker = CoreWorker(core, clock)
+        val permission = object : NoticePermission {
+            var asked = false
+            override fun granted() = false
+            override fun asked() = asked
+            override fun markAsked() { asked = true }
+        }
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        worker.open("inbox")
+        rule.setContent { OmagtdApp(worker, permission) }
+        rule.runOnIdle { worker.typing.value = Typing("inbox", uniffi.omagtd_ffi.Insert.End) }
+        rule.waitForIdle()
+        // The first reminder arrives while the next to-do is being typed.
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Call mom today 18:00")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Dentist")
+        rule.waitForIdle()
+        rule.onNodeWithText("reminder", substring = true).assertDoesNotExist()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performImeAction()
+        rule.waitForIdle()
+        assertTrue("Dentist was added", core.view("inbox", clock.now()).rows.any { it.title == "Dentist" })
+        rule.runOnIdle { worker.typing.value = null }
+        rule.waitForIdle()
+        rule.onNodeWithText("reminder", substring = true).assertIsDisplayed()
     }
 }

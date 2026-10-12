@@ -50,8 +50,12 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && notices is SystemNotices) Thread { Reminders.catchUp(context) }.start()
     }
-    LaunchedEffect(noticeWaiting) {
-        if (noticeWaiting && !notices.granted() && !notices.asked()) asking = true
+    val typing by worker.typing.collectAsState()
+    val opened by worker.opened.collectAsState()
+    // Asked once the person isn't typing: a dialog over a typed row would take its words.
+    val busy = typing != null || opened != null
+    LaunchedEffect(noticeWaiting, busy) {
+        if (noticeWaiting && !busy && !notices.granted() && !notices.asked()) asking = true
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(worker, lifecycle) {
