@@ -234,7 +234,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   it (tap the tag to show everything again).
 - **Ordering:** long-press a to-do and drag it to reorder; in Upcoming, drop it under another day
   to move it there.
-- **Completing:** tap a circle; Undo is right there.
+- **Completing:** tap a circle; the to-do stays a moment, then leaves for the Logbook. Undo is
+  right there.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.
 - **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,

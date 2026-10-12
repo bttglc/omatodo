@@ -17,6 +17,9 @@ import uniffi.omagtd_ffi.Omagtd
 import uniffi.omagtd_ffi.PaletteView
 import uniffi.omagtd_ffi.PlaceRow
 
+/** A little longer than the core keeps a completed to-do in its list (`LINGER_SECONDS`). */
+const val LINGER_MS = 3_500L
+
 /** What time it is (tests move it). */
 fun interface Clock {
     fun now(): Moment
@@ -226,11 +229,22 @@ class CoreWorker(
         run({ core -> core.setDone(id, done, confirmed, clock.now()) }) {
             result(it)
             if (it is DoneResult.Done) {
-                if (done) offer.value = "Completed"
+                if (done) {
+                    offer.value = "Completed"
+                    lingerThenRefresh()
+                }
                 refresh()
                 soon()
             }
         }
+    }
+
+    private val linger = Runnable { refresh() }
+
+    /** A completed to-do stays a moment (the core's linger), then the list shows it gone. */
+    fun lingerThenRefresh() {
+        main.removeCallbacks(linger)
+        main.postDelayed(linger, LINGER_MS)
     }
 
     fun undo() {

@@ -36,6 +36,9 @@ use crate::rows::{self, Insert, ListScreen, PlaceRow};
 
 /// Undo keeps this many steps, as on the computer.
 const UNDO_LEVELS: usize = 50;
+/// How long a completed to-do stays in its list on the phone before it leaves for the Logbook.
+pub const LINGER_SECONDS: i64 = 3;
+
 /// Settings › Theme's choice on the phone (none: follow the computer).
 const PALETTE_KEY: &str = "phone_palette";
 
@@ -315,8 +318,9 @@ impl Inner {
         self.store.run_repeats(today, now)?;
         self.store.promote_due(today, now)?;
         let world = load_world(&self.store)?;
-        let ctx = ctx_at(&self.store, today, now, at.midnight(), LogbookMode::default())?;
-        Ok((world, ctx))
+        // On the phone a completed to-do stays a moment, then leaves for the Logbook.
+        let ctx = ctx_at(&self.store, today, now - LINGER_SECONDS, at.midnight(), LogbookMode::Immediately)?;
+        Ok((world, Ctx { now, ..ctx }))
     }
 
     /// Keeps the list as it was before an action, for undo.

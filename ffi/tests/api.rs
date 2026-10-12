@@ -477,3 +477,14 @@ fn a_list_shows_only_a_tag_when_asked() {
     assert_eq!(screen.tag.as_deref(), Some("errands"));
     assert_eq!(p.app.view_tagged("today".into(), None, at(0)).unwrap().rows.iter().filter(|r| r.kind == RowKind::Task).count(), 2);
 }
+
+#[test]
+fn completed_lingers_a_moment_then_leaves_for_the_logbook() {
+    let p = fresh();
+    let id = added(&p.app, "Call", "today");
+    p.app.set_done(id, true, false, at(0)).unwrap();
+    let shown = |ms: i64, place: &str| p.app.view(place.into(), Moment { ms: MS + ms, offset_minutes: 120 }).unwrap().rows.iter().any(|r| r.id == id);
+    assert!(shown(1_000, "today"), "still there a second later, done");
+    assert!(!shown(10_000, "today"), "gone ten seconds later");
+    assert!(shown(10_000, "logbook"));
+}

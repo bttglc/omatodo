@@ -158,6 +158,22 @@ class ScreensTest {
     }
 
     @Test
+    fun completedLingersThenLeaves() {
+        val clock = TestClock()
+        val w = worker(clock)
+        w.core.add("Call mom", "today", null, clock.now())
+        show(w)
+        rule.onNodeWithContentDescription("Complete Call mom").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Reopen Call mom").assertExists()
+        clock.minutes = 1
+        Thread.sleep(4_500)
+        rule.waitForIdle()
+        rule.onNodeWithText("Call mom").assertDoesNotExist()
+        assertTrue(w.core.view("logbook", clock.now()).rows.any { it.title == "Call mom" })
+    }
+
+    @Test
     fun dayChangeRefreshes() {
         val clock = TestClock()
         val w = worker(clock)

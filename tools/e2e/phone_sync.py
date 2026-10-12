@@ -12,7 +12,7 @@ adb, late and out of order. The phone's side runs the real core over the real fo
 Checks: the phone joins what the computer started; an add on each side reaches the other; a file
 that arrives before the one it follows waits for it; a phone killed during a round loses nothing
 and sends nothing twice; both end with the same list; a reminder set on the computer is the
-phone's next alarm and rings then.
+phone's next alarm and rings then; the computer's palettes reach the phone, chosen exactly.
 """
 import datetime
 import json
@@ -67,7 +67,12 @@ mac_db = os.path.join(tmp, "mac.db")
 os.makedirs(mac_folder)
 config = os.path.join(tmp, "config")
 binary = os.path.join(ROOT, "target", "release", "omagtd")
-mac_env = dict(os.environ, XDG_CONFIG_HOME=config, OMAGTD_BIN=binary)
+# One theme the computer has installed (its colors go to the folder for the phone).
+themes = os.path.join(tmp, "omarchy")
+os.makedirs(os.path.join(themes, "themes", "e2e-dusk"))
+with open(os.path.join(themes, "themes", "e2e-dusk", "colors.toml"), "w") as f:
+    f.write('background = "#1b1d2b"\nforeground = "#c8d3f5"\naccent = "#ff966c"\n')
+mac_env = dict(os.environ, XDG_CONFIG_HOME=config, OMAGTD_BIN=binary, OMARCHY_PATH=themes)
 
 
 def mac(*words):
@@ -169,7 +174,11 @@ if soon.date() == datetime.date.today():
     mac("add", f"Call back today {soon:%H:%M}")
     mac("sync")
     push_mac()
-    check("the phone's next alarm is the reminder, and it rings", phone("reminds", cls="ScriptedReminder", title="Call back"))
+    check("the phone's next alarm is the reminder, and it rings", phone("reminds", cls="ScriptedFromComputer", title="Call back"))
+
+print("== the computer's palettes on the phone", flush=True)
+check("the phone chooses the computer's palette, colors exact",
+      phone("choosesAPalette", cls="ScriptedFromComputer", name="e2e-dusk", background="#1b1d2b"))
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("FAILED: " + ", ".join(failed) if failed else "ALL PASSED")

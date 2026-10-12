@@ -134,20 +134,25 @@ private fun Progress(done: Int, total: Int) {
 /** Settings › Theme: the computer's palettes, or follow the computer's own choice. */
 @Composable
 fun ThemeSettings(worker: CoreWorker, onClose: () -> Unit) {
-    val colors = LocalColors.current
     val palette by worker.palette.collectAsState()
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(worker) { worker.run({ core -> core.paletteNames() }) { names = it } }
+    PaletteList(names, current = palette?.name, onClose = onClose) { name ->
+        worker.run({ core -> core.choosePalette(name) }) { worker.refresh() }
+    }
+}
 
-    fun choose(name: String?) = worker.run({ core -> core.choosePalette(name) }) { worker.refresh() }
-
+/** The palettes to choose from (`null`: follow the computer), the one in use ticked. */
+@Composable
+fun PaletteList(names: List<String>, current: String?, onClose: () -> Unit, onChoose: (String?) -> Unit) {
+    val colors = LocalColors.current
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp).testTag("theme")) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Theme", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = onClose) { Text("Close") }
         }
         LazyColumn {
-            item { Choice("Follow the computer", chosen = false) { choose(null) } }
+            item { Choice("Follow the computer", chosen = false) { onChoose(null) } }
             if (names.isEmpty()) {
                 item {
                     Text(
@@ -156,7 +161,7 @@ fun ThemeSettings(worker: CoreWorker, onClose: () -> Unit) {
                     )
                 }
             }
-            items(names) { name -> Choice(name, chosen = palette?.name == name) { choose(name) } }
+            items(names) { name -> Choice(name, chosen = current == name) { onChoose(name) } }
         }
     }
 }

@@ -57,12 +57,13 @@ class ScriptedPhone {
     }
 }
 
-/** A reminder set on the computer, synced: the phone's next alarm is its time, and it rings then. */
+/** What the computer sets that the phone uses: its reminders and its palettes (phone_sync.py steps). */
 @ScriptOnly
 @RunWith(AndroidJUnit4::class)
-class ScriptedReminder {
+class ScriptedFromComputer {
     private val args = InstrumentationRegistry.getArguments()
 
+    /** A reminder set on the computer, synced: the phone's next alarm is its time, and it rings then. */
     @Test
     fun reminds() {
         assumeTrue("only for tools/e2e/phone_sync.py", args.getString("e2e") == "1")
@@ -74,6 +75,23 @@ class ScriptedReminder {
         val next = core.nextAlarm(moment()) ?: error("no alarm waiting")
         val rang = core.ring(moment(next + 1_000)).map { it.title }
         assertTrue("at its alarm the phone rings $rang, not $title", title in rang)
+    }
+
+    /** The computer's palettes arrive; choosing one gives its colors exactly, and "follow" goes back. */
+    @Test
+    fun choosesAPalette() {
+        assumeTrue("only for tools/e2e/phone_sync.py", args.getString("e2e") == "1")
+        val dir = Folders.context.filesDir.resolve("e2e")
+        val tree = Folders.context.contentResolver.persistedUriPermissions.map { it.uri }.first { it.toString().endsWith("e2e") }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "scripted-phone", DocumentFolder(Folders.context, tree), FileSafe(dir))
+        core.syncRound(moment())
+        val name = args.getString("name") ?: error("name")
+        assertTrue("palettes ${core.paletteNames()}", name in core.paletteNames())
+        core.choosePalette(name)
+        val chosen = core.palette() ?: error("no palette")
+        assertTrue("chose ${chosen.name}", chosen.name == name)
+        assertTrue("exactly as written: ${chosen.colors}", chosen.colors["background"] == args.getString("background"))
+        core.choosePalette(null)
     }
 }
 

@@ -215,6 +215,7 @@ fun ListScreen(worker: CoreWorker) {
                     onComplete = {
                         worker.select(false)
                         worker.change("Completed") { core, at -> core.complete(ids, at) }
+                        worker.lingerThenRefresh()
                     },
                     onTrash = {
                         worker.select(false)

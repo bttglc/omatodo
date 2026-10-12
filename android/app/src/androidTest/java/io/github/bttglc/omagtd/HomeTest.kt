@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,5 +108,16 @@ class HomeTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithTag("home").assertIsDisplayed()
+    }
+
+    @Test
+    fun chooseAPalette() {
+        var chosen: String? = "unset"
+        rule.setContent { PaletteList(listOf("e2e-dusk", "nord"), current = "nord", onChoose = { chosen = it }, onClose = {}) }
+        rule.onNodeWithText("✓").assertIsDisplayed()
+        rule.onNodeWithText("e2e-dusk").performClick()
+        assertEquals("e2e-dusk", chosen)
+        rule.onNodeWithText("Follow the computer").performClick()
+        assertEquals(null, chosen)
     }
 }
