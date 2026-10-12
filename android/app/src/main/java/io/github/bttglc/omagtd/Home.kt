@@ -1,6 +1,15 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -42,13 +51,39 @@ import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.PlaceRow
 
-/** Home: the lists with their counts, then each area with its projects. Tap one to open it. */
+/** What a + dropped on home makes, or what the menu asked for: a project (in an area) or an area. */
+private sealed interface Making {
+    data class Project(val area: Long?, val areaName: String?) : Making
+    data object Area : Making
+}
+
+/**
+ * Home: the lists with their counts, then each area with its projects. Tap one to open it; drag
+ * the + to make a project where it is dropped (in that area); long-press a project to move it.
+ */
 @Composable
 fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
     val colors = LocalColors.current
     val places by worker.places.collectAsState()
     val problem by worker.problem.collectAsState()
     var menu by remember { mutableStateOf(false) }
+    var making by remember { mutableStateOf<Making?>(null) }
+    var gap by remember { mutableStateOf<Int?>(null) }
+    var lifting by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    var listTop by remember { mutableFloatStateOf(0f) }
+    val gapLine = { at: Int ->
+        Modifier.drawWithContent {
+            drawContent()
+            if (gap == at) drawRect(colors.accent, size = Size(size.width, 2.dp.toPx()))
+        }
+    }
+    /** The area a project dropped in gap `k` goes to, and the project it follows. */
+    fun dropIn(k: Int): Pair<Long?, Long?> {
+        val above = places.getOrNull(k - 1) ?: return null to null
+        val after = above.id.takeIf { it.startsWith("project:") }?.removePrefix("project:")?.toLongOrNull()
+        return above.area to after
+    }
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
@@ -61,6 +96,8 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
                     ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
+                        DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
+                        DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
                         DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
                         DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
                     }
@@ -69,25 +106,67 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
             problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).testTag("home")) {
-                items(places, key = { it.id }) { place ->
-                    if (place.groupStart) Spacer(Modifier.height(16.dp))
-                    HomeRow(place) { worker.open(place.id) }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).onGloballyPositioned { listTop = it.positionInRoot().y }.testTag("home"),
+                state = list,
+            ) {
+                itemsIndexed(places, key = { _, place -> place.id }) { index, place ->
+                    Column(gapLine(index).zIndex(if (lifting == place.id) 1f else 0f)) {
+                        if (place.groupStart) Spacer(Modifier.height(16.dp))
+                        val project = place.id.removePrefix("project:").toLongOrNull()?.takeIf { place.id.startsWith("project:") }
+                        if (project == null) {
+                            HomeRow(place) { worker.open(place.id) }
+                        } else {
+                            SwipeRow(
+                                onRight = null,
+                                onLeft = null,
+                                onLift = { lifting = place.id },
+                                onDragTo = { y -> gap = gapAt(list, listTop, places.size, y) },
+                                onLetGo = { dropped ->
+                                    val k = gap
+                                    lifting = null
+                                    gap = null
+                                    if (dropped && k != null && places.getOrNull(k - 1)?.id != place.id) {
+                                        val (area, after) = dropIn(k)
+                                        worker.change { core, at -> core.placeProject(project, area, after, at) }
+                                    }
+                                },
+                            ) { HomeRow(place) { worker.open(place.id) } }
+                        }
+                    }
                 }
-                item { Spacer(Modifier.height(96.dp)) }
+                item { Spacer(gapLine(places.size).fillMaxWidth().height(96.dp)) }
             }
         }
-        // Tap: a new to-do in the Inbox.
+        UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
+        // Tap: a new to-do in the Inbox. Drag: a new project where it is dropped.
         PlusButton(
             Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            dropAt = { null },
+            dropAt = { at -> Drop.Gap(gapAt(list, listTop, places.size, at.y)) },
             onTap = {
                 worker.open("inbox")
                 worker.typing.value = Typing("inbox", Insert.End)
             },
-            onDrag = {},
-            onDrop = {},
+            onDrag = { over -> gap = (over as? Drop.Gap)?.index },
+            onDrop = { over ->
+                gap = null
+                val k = (over as? Drop.Gap)?.index ?: return@PlusButton
+                val area = dropIn(k).first
+                making = Making.Project(area, places.firstOrNull { it.id == "area:$area" }?.title)
+            },
         )
+    }
+
+    when (val m = making) {
+        is Making.Project -> NameDialog(if (m.areaName != null) "New project in ${m.areaName}" else "New project", "Create") { name ->
+            making = null
+            if (name != null) worker.run({ core -> core.addProject(name, m.area, worker.clock.now()) }) { id -> worker.open("project:$id") }
+        }
+        Making.Area -> NameDialog("New area", "Create") { name ->
+            making = null
+            if (name != null) worker.change { core, at -> core.addArea(name, at) }
+        }
+        null -> {}
     }
 }
 
@@ -97,7 +176,7 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     val project = place.id.startsWith("project:")
     val area = place.id.startsWith("area:")
     Row(
-        Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onOpen)
+        Modifier.fillMaxWidth().height(48.dp).background(colors.background).clickable(onClick = onOpen)
             .padding(start = (20 + 24 * place.depth.toInt()).dp, end = 20.dp).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -184,7 +184,8 @@ the app keeps no rule of its own.
   `sync::storage` traits.
 - **`android/`:** `CoreWorker` is the one thread that calls the core (screens observe its state);
   `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists,
-  areas, projects with their progress) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
+  areas, projects with their progress; a dragged + makes a project, a dragged project lands by
+  `place_project`) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
   button and where a drag would drop (each row says where a to-do dropped below it goes,
   `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place;
   `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes); `Choosers.kt`

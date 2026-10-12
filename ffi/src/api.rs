@@ -1059,6 +1059,24 @@ impl Omagtd {
         Ok(id)
     }
 
+    /// Puts a project dragged on home where it was dropped: in `area` (none: without one), just
+    /// after the project `after` (none: first). One undo step.
+    pub fn place_project(&self, id: i64, area: Option<i64>, after: Option<i64>, at: Moment) -> Outcome<()> {
+        self.change(
+            |store, world, ctx| {
+                if world.task(id).is_some_and(|p| p.area != area) {
+                    store.move_task(id, area.map_or(Destination::NoArea, Destination::Area), at.seconds())?;
+                }
+                let mut ids: Vec<i64> =
+                    omagtd_core::domain::sidebar::sidebar_projects(world, ctx, area).into_iter().map(|p| p.id).filter(|p| *p != id).collect();
+                let at_index = after.and_then(|a| ids.iter().position(|p| *p == a)).map_or(0, |p| p + 1);
+                ids.insert(at_index.min(ids.len()), id);
+                store.reorder(&ids, omagtd_core::store::OrderField::Index)
+            },
+            at,
+        )
+    }
+
     /// Renames a project, an area or a heading (`project:<id>`, `area:<id>`, `heading:<id>`).
     pub fn rename(&self, place: String, title: String, at: Moment) -> Outcome<()> {
         let title = title.trim().to_string();

@@ -19,7 +19,7 @@ pub enum SidebarEntry {
 }
 
 /// Projects shown in the sidebar: live and not parked in Someday.
-fn sidebar_projects<'a>(world: &'a World, ctx: &Ctx, area: Option<i64>) -> Vec<&'a Task> {
+pub fn sidebar_projects<'a>(world: &'a World, ctx: &Ctx, area: Option<i64>) -> Vec<&'a Task> {
     let mut projects: Vec<&Task> = world
         .tasks
         .iter()

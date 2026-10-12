@@ -21,6 +21,9 @@ pub struct PlaceRow {
     pub done: u32,
     /// Projects under an area are 1.
     pub depth: u8,
+    /// The area the row belongs to: an area's own id, a project's area; none for lists and
+    /// projects without one (where a project dropped below this row goes).
+    pub area: Option<i64>,
     /// A new group starts here (a gap above it).
     pub group_start: bool,
 }
@@ -109,7 +112,12 @@ pub fn places(world: &World, ctx: &Ctx) -> Vec<PlaceRow> {
                     }
                     _ => (0, 0),
                 };
-                rows.push(PlaceRow { id: place_id(place), title: place_title(world, place), count: count as u32, done: done as u32, depth, group_start: gap });
+                let area = match place {
+                    Place::Area(id) => Some(id),
+                    Place::Project(id) => world.task(id).and_then(|p| p.area),
+                    Place::List(_) => None,
+                };
+                rows.push(PlaceRow { id: place_id(place), title: place_title(world, place), count: count as u32, done: done as u32, depth, area, group_start: gap });
                 gap = false;
             }
         }

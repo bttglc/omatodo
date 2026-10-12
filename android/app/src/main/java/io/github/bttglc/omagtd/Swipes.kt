@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun SwipeRow(
     modifier: Modifier = Modifier,
-    onRight: () -> Unit,
-    onLeft: () -> Unit,
+    onRight: (() -> Unit)?,
+    onLeft: (() -> Unit)?,
     onLift: () -> Unit = {},
     onDragTo: (Float) -> Unit = {},
     onLetGo: (Boolean) -> Unit = {},
@@ -59,12 +59,13 @@ fun SwipeRow(
     Box(
         modifier
             .onGloballyPositioned { top = it.positionInRoot().y }
-            .pointerInput(Unit) {
+            .pointerInput(onRight != null || onLeft != null) {
+                if (onRight == null && onLeft == null) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         when {
-                            moved > far -> right()
-                            moved < -far -> left()
+                            moved > far -> right?.invoke()
+                            moved < -far -> left?.invoke()
                         }
                         moved = 0f
                     },

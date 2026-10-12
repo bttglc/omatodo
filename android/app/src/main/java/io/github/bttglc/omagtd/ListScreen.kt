@@ -62,7 +62,6 @@ import uniffi.omagtd_ffi.RowView
 fun ListScreen(worker: CoreWorker) {
     val colors = LocalColors.current
     val screen by worker.screen.collectAsState()
-    val offer by worker.offer.collectAsState()
     val problem by worker.problem.collectAsState()
     val typing by worker.typing.collectAsState()
     val opened by worker.opened.collectAsState()
@@ -74,20 +73,17 @@ fun ListScreen(worker: CoreWorker) {
     var moveFor by remember { mutableStateOf<List<Long>?>(null) }
     var tagsFor by remember { mutableStateOf<Pair<List<Long>, List<String>>?>(null) }
     var closing by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    val snackbar = remember { SnackbarHostState() }
+    var canceling by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val list = rememberLazyListState()
     var listTop by remember { mutableFloatStateOf(0f) }
     var inboxBounds by remember { mutableStateOf<Rect?>(null) }
     var dragging by remember { mutableStateOf(false) }
     var drop by remember { mutableStateOf<Drop?>(null) }
     var lifting by remember { mutableStateOf<Long?>(null) }
+    var naming by remember { mutableStateOf<Naming?>(null) }
+    var headingMenu by remember { mutableStateOf<Long?>(null) }
+    var deletingArea by remember { mutableStateOf(false) }
 
-    LaunchedEffect(offer) {
-        val message = offer ?: return@LaunchedEffect
-        val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
-        if (result == SnackbarResult.ActionPerformed) worker.undo()
-        worker.offer.value = null
-    }
     BackHandler(enabled = typing != null) { worker.typing.value = null }
     BackHandler(enabled = opened != null) { worker.openTodo(null) }
     BackHandler(enabled = selecting) { worker.select(false) }
@@ -97,7 +93,8 @@ fun ListScreen(worker: CoreWorker) {
     val here = typing?.takeIf { it.place == place }
     val elsewhere = typing?.takeIf { it.place != place }
     val shown = withTyped(rows, here?.position)
-    val gap = (drop as? Drop.Gap)?.index
+    val gap = (drop as? Drop.Gap)?.index ?: (drop as? Drop.Heading)?.index
+    val farLeft = with(LocalDensity.current) { 56.dp.toPx() }
     val gapLine = { at: Int ->
         Modifier.drawWithContent {
             drawContent()
@@ -127,6 +124,24 @@ fun ListScreen(worker: CoreWorker) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
+                        val project = place.removePrefix("project:").toLongOrNull()?.takeIf { place.startsWith("project:") }
+                        val area = place.removePrefix("area:").toLongOrNull()?.takeIf { place.startsWith("area:") }
+                        if (project != null) {
+                            DropdownMenuItem(text = { Text("New heading") }, onClick = { menu = false; naming = Naming.NewHeading })
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; naming = Naming.Rename(place, screen?.title ?: "") })
+                            DropdownMenuItem(text = { Text("Complete project") }, onClick = { menu = false; closeProject(worker, project, cancel = false) { closing = project to it } })
+                            DropdownMenuItem(text = { Text("Cancel project") }, onClick = { menu = false; closeProject(worker, project, cancel = true) { canceling = project to it } })
+                            DropdownMenuItem(text = { Text("Delete project") }, onClick = {
+                                menu = false
+                                worker.home()
+                                worker.change("Trashed") { core, at -> core.deletePlace(place, at) }
+                            })
+                        }
+                        if (area != null) {
+                            DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; naming = Naming.NewProject(area) })
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; naming = Naming.Rename(place, screen?.title ?: "") })
+                            DropdownMenuItem(text = { Text("Delete area") }, onClick = { menu = false; deletingArea = true })
+                        }
                     }
                 }
             }
@@ -158,6 +173,8 @@ fun ListScreen(worker: CoreWorker) {
                             val onTap = {
                                 when {
                                     selecting -> if (row.kind == RowKind.TASK) worker.toggle(row.id)
+                                    opened == null && row.kind == RowKind.HEADER && row.dropBelow is Insert.Heading ->
+                                        headingMenu = (row.dropBelow as Insert.Heading).id
                                     else -> worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null)
                                 }
                             }
@@ -226,14 +243,21 @@ fun ListScreen(worker: CoreWorker) {
             }
         }
         // Clear of the + button, so Undo is never under it.
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
+        UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
         if (dragging) {
             InboxTarget(Modifier.align(Alignment.BottomStart).padding(20.dp), over = drop == Drop.Inbox) { inboxBounds = it }
         }
         if (screen?.addHint != null && !selecting) {
             PlusButton(
                 Modifier.align(Alignment.BottomEnd).padding(20.dp),
-                dropAt = { at -> if (inboxBounds?.contains(at) == true) Drop.Inbox else Drop.Gap(gapAt(list, listTop, rows.size, at.y)) },
+                dropAt = { at ->
+                    val k = gapAt(list, listTop, rows.size, at.y)
+                    when {
+                        inboxBounds?.contains(at) == true -> Drop.Inbox
+                        place.startsWith("project:") && at.x < farLeft -> Drop.Heading(k)
+                        else -> Drop.Gap(k)
+                    }
+                },
                 onTap = {
                     worker.openTodo(null)
                     worker.typing.value = Typing(place, Insert.End)
@@ -253,8 +277,9 @@ fun ListScreen(worker: CoreWorker) {
                     worker.typing.value = when (over) {
                         Drop.Inbox -> Typing("inbox", Insert.End)
                         is Drop.Gap -> Typing(place, insertAt(rows, over.index))
-                        null -> null
+                        is Drop.Heading, null -> null
                     }
+                    if (over is Drop.Heading) naming = Naming.NewHeading
                 },
             )
         }
@@ -274,6 +299,66 @@ fun ListScreen(worker: CoreWorker) {
         }
     }
 
+    when (val n = naming) {
+        Naming.NewHeading -> NameDialog("New heading", "Create") { name ->
+            naming = null
+            if (name != null) worker.change { core, at -> core.addHeading(place, name, at) }
+        }
+        is Naming.NewProject -> NameDialog("New project", "Create") { name ->
+            naming = null
+            if (name != null) worker.run({ core -> core.addProject(name, n.area, worker.clock.now()) }) { id -> worker.open("project:$id") }
+        }
+        is Naming.Rename -> NameDialog("Rename \"${n.current}\"", "Rename", n.current) { name ->
+            naming = null
+            if (name != null) worker.change { core, at -> core.rename(n.place, name, at) }
+        }
+        null -> {}
+    }
+    headingMenu?.let { heading ->
+        val title = rows.firstOrNull { it.kind == RowKind.HEADER && it.dropBelow == Insert.Heading(heading) }?.title ?: ""
+        AlertDialog(
+            onDismissRequest = { headingMenu = null },
+            title = { Text(title) },
+            confirmButton = {
+                TextButton(onClick = { headingMenu = null; naming = Naming.Rename("heading:$heading", title) }) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    headingMenu = null
+                    worker.change("Heading deleted") { core, at -> core.deletePlace("heading:$heading", at) }
+                }) { Text("Delete heading") }
+            },
+        )
+    }
+    if (deletingArea) {
+        AlertDialog(
+            onDismissRequest = { deletingArea = false },
+            text = { Text("Delete \"${screen?.title}\"? Its projects and to-dos go to the Trash.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingArea = false
+                    worker.home()
+                    worker.change("Area deleted") { core, at -> core.deletePlace(place, at) }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingArea = false }) { Text("Cancel") } },
+        )
+    }
+    canceling?.let { (id, question) ->
+        AlertDialog(
+            onDismissRequest = { canceling = null },
+            text = { Text(question) },
+            confirmButton = {
+                TextButton(onClick = {
+                    canceling = null
+                    worker.home()
+                    worker.change("Canceled") { core, at -> core.closeProject(id, true, true, at) }
+                }) { Text("Cancel all") }
+            },
+            dismissButton = { TextButton(onClick = { canceling = null }) { Text("Keep it") } },
+        )
+    }
+
     closing?.let { (id, question) ->
         AlertDialog(
             onDismissRequest = { closing = null },
@@ -281,6 +366,8 @@ fun ListScreen(worker: CoreWorker) {
             confirmButton = {
                 TextButton(onClick = {
                     closing = null
+                    // A project closed from inside it: back to home.
+                    if (place == "project:$id") worker.home()
                     worker.setDone(id, done = true, confirmed = true)
                 }) { Text("Complete all") }
             },
@@ -325,6 +412,40 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
                     )
                 }
                 if (row.detail.isNotEmpty()) Text(row.detail, color = colors.dim, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** "Completed", "Trashed"…, with Undo, once each. */
+@Composable
+fun UndoBar(worker: CoreWorker, modifier: Modifier = Modifier) {
+    val offer by worker.offer.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(offer) {
+        val message = offer ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) worker.undo()
+        worker.offer.value = null
+    }
+    SnackbarHost(snackbar, modifier)
+}
+
+/** A name being asked for in a list: a new heading or project, or a new name for this place. */
+private sealed interface Naming {
+    data object NewHeading : Naming
+    data class NewProject(val area: Long) : Naming
+    data class Rename(val place: String, val current: String) : Naming
+}
+
+/** Closes a project: done at once when it has no open to-dos (back to home), else [ask] with the question. */
+private fun closeProject(worker: CoreWorker, id: Long, cancel: Boolean, ask: (String) -> Unit) {
+    worker.run({ core -> core.closeProject(id, cancel, false, worker.clock.now()) }) { result ->
+        when (result) {
+            is DoneResult.Ask -> ask(result.question)
+            DoneResult.Done -> {
+                worker.home()
+                worker.offer.value = if (cancel) "Canceled" else "Completed"
             }
         }
     }

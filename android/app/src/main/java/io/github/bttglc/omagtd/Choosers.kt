@@ -204,3 +204,16 @@ fun MoveChooser(worker: CoreWorker, ids: List<Long>, projects: Boolean, onDone: 
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Cancel") } },
     )
 }
+
+/** A name for a new project, area or heading, or a new name for one (`null`: cancelled). */
+@Composable
+fun NameDialog(title: String, confirm: String, initial: String = "", onDone: (String?) -> Unit) {
+    var typed by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text(title) },
+        text = { TextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name-field")) },
+        confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) onDone(typed.trim()) }) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
+    )
+}

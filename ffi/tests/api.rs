@@ -642,3 +642,23 @@ fn export_matches_the_computer() {
     let head = std::fs::read(&backup).unwrap();
     assert!(head.starts_with(b"SQLite format 3"), "a whole database at {backup}");
 }
+
+#[test]
+fn a_project_dragged_on_home_lands_there() {
+    let p = fresh();
+    let house = p.app.add_area("House".into(), at(0)).unwrap();
+    let a = p.app.add_project("A".into(), Some(house), at(0)).unwrap();
+    let b = p.app.add_project("B".into(), Some(house), at(0)).unwrap();
+    let loose = p.app.add_project("Loose".into(), None, at(0)).unwrap();
+    let order = |p: &Phone| {
+        p.app.places(at(0)).unwrap().into_iter().filter(|r| r.id.starts_with("project:") || r.id.starts_with("area:")).map(|r| (r.title, r.area)).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&p), [("Loose".into(), None), ("House".into(), Some(house)), ("A".into(), Some(house)), ("B".into(), Some(house))]);
+    p.app.place_project(b, Some(house), None, at(0)).unwrap();
+    p.app.place_project(loose, Some(house), Some(b), at(0)).unwrap();
+    assert_eq!(order(&p), [("House".into(), Some(house)), ("B".into(), Some(house)), ("Loose".into(), Some(house)), ("A".into(), Some(house))]);
+    p.app.place_project(a, None, None, at(0)).unwrap();
+    assert_eq!(order(&p)[0], ("A".into(), None));
+    p.app.undo(at(0)).unwrap();
+    assert_eq!(order(&p).last().cloned(), Some(("A".into(), Some(house))), "one undo");
+}

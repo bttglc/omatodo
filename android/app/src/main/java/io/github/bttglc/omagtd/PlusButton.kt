@@ -35,6 +35,8 @@ import uniffi.omagtd_ffi.RowView
 sealed interface Drop {
     data class Gap(val index: Int) : Drop
     data object Inbox : Drop
+    /** At the far left in a project: a new heading. */
+    data class Heading(val index: Int) : Drop
 }
 
 /**
