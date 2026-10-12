@@ -22,16 +22,17 @@ object Share {
         }
         val file = folder(context).resolve(name)
         file.writeText(core.export(format, at))
-        return chooser(context, file, type, "omagtd export")
+        return file(context, file, type, "omagtd export")
     }
 
     /** A whole copy of the database (restore it by copying it over omagtd's database on a computer). */
     fun backup(context: Context, core: Omagtd, at: Moment): Intent =
-        chooser(context, File(core.backup(at)), "application/vnd.sqlite3", "omagtd backup")
+        file(context, File(core.backup(at)), "application/vnd.sqlite3", "omagtd backup")
 
     private fun folder(context: Context) = context.filesDir.resolve("share").apply { mkdirs() }
 
-    private fun chooser(context: Context, file: File, type: String, subject: String): Intent {
+    /** A file under `share/`, offered to the share sheet. */
+    fun file(context: Context, file: File, type: String, subject: String): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
         val send = Intent(Intent.ACTION_SEND)
             .setType(type)

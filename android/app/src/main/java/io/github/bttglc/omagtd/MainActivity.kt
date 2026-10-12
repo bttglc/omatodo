@@ -5,12 +5,24 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import uniffi.omagtd_ffi.Insert
 
 class MainActivity : ComponentActivity() {
+    /** The list could be opened (else the damaged-database screen shows). */
+    private var opened = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Core.attempt(this).exceptionOrNull()?.let { damaged ->
+            setContent { Damaged(damaged.message ?: damaged.toString()) }
+            return
+        }
+        opened = true
         val worker = Workers.get(this)
         SyncWork.schedule(this)
         val notices = SystemNotices(applicationContext)
@@ -21,7 +33,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        arrived(intent)
+        if (opened) arrived(intent)
+    }
+
+    @Composable
+    private fun Damaged(reason: String) {
+        val colors = colorsFrom(null, isSystemInDarkTheme())
+        CompositionLocalProvider(LocalColors provides colors) {
+            MaterialTheme(colorScheme = colors.scheme) {
+                DamagedScreen(
+                    reason,
+                    onShare = { startActivity(Damage.share(this, Core.dbFile(this))) },
+                    onStartOver = {
+                        Damage.setAside(this, Core.dbFile(this))
+                        recreate()
+                    },
+                )
+            }
+        }
     }
 
     /** Text shared from another app, the New to-do shortcut, the Today widget. */
@@ -56,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!opened) return
         Workers.get(this).run { refresh(); sync() }
     }
 }

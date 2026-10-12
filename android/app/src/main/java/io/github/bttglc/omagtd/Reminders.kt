@@ -25,7 +25,8 @@ object Reminders {
     private const val DEADLINES = -1
 
     /** Sets the alarm for the next notice (or none when nothing is waiting). */
-    fun schedule(context: Context, core: Omagtd = Core.get(context), at: Moment = moment()) {
+    fun schedule(context: Context, core: Omagtd? = Core.attempt(context).getOrNull(), at: Moment = moment()) {
+        core ?: return
         val alarms = context.getSystemService(AlarmManager::class.java)
         val ring = PendingIntent.getBroadcast(
             context, 0, Intent(context, AlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -44,7 +45,7 @@ object Reminders {
      * notifications are allowed. A sync round first, so the computer's changes count.
      */
     fun catchUp(context: Context) {
-        val core = Core.get(context)
+        val core = Core.attempt(context).getOrNull() ?: return
         if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
         ring(context, core, moment())
         schedule(context, core)
@@ -126,7 +127,7 @@ class DoneReceiver : BroadcastReceiver() {
         val result = goAsync()
         Thread {
             try {
-                val core = Core.get(app)
+                val core = Core.attempt(app).getOrNull() ?: return@Thread
                 core.setDone(id, true, false, moment())
                 Reminders.schedule(app, core)
                 Workers.running()?.run { refresh(); soon() }

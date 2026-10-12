@@ -196,7 +196,8 @@ the app keeps no rule of its own.
   `MainActivity` takes shared text, the New to-do shortcut and the widget's tap; `TodayWidget.kt`
   the Today widget (drawn again after every refresh, sync round and alarm);
   `Share.kt` export and backups through the share sheet (a `FileProvider` over `files/share/`
-  only); `Settings.kt` the phone's own settings (stored as `phone_*` settings, never synced; the FFI feeds
+  only); `Damage.kt` the screen for a damaged database (kept, shareable, set
+  aside to start over; background work skips while it can't be opened); `Settings.kt` the phone's own settings (stored as `phone_*` settings, never synced; the FFI feeds
   them to the same rules the computer's settings feed); `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager); `Reminders.kt` an exact alarm at
   the core's `next_alarm`, a sync round and `ring` when it goes off (notifications with Done and

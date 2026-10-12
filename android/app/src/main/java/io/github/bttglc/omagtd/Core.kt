@@ -70,6 +70,12 @@ object Core {
         opened ?: open(context.applicationContext).also { opened = it }
     }
 
+    /** The core, or why the database can't be opened (damaged). */
+    fun attempt(context: Context): Result<Omagtd> = runCatching { get(context) }
+
+    /** omagtd's database on this phone. */
+    fun dbFile(context: Context): java.io.File = context.filesDir.resolve("omagtd.db")
+
     /** Uses `tree` as the sync folder from now on (or none). */
     fun useFolder(context: Context, tree: android.net.Uri?) {
         folder.target = tree?.let { DocumentFolder(context.applicationContext, it) } ?: NoFolder
@@ -81,7 +87,7 @@ object Core {
             val held = context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
             if (held && DocumentFolder.accepts(tree)) folder.target = DocumentFolder(context, tree)
         }
-        val db = context.filesDir.resolve("omagtd.db").absolutePath
+        val db = dbFile(context).absolutePath
         return Omagtd.open(db, context.filesDir.absolutePath, fingerprint(context, db), folder, KeystoreSafe(context))
     }
 

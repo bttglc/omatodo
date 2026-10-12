@@ -47,7 +47,7 @@ class ShareInTest {
     fun sharedTextOpensATypedRow() {
         val title = "Shared ${System.nanoTime()}"
         launch(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "$title\ntomorrow"))
-        rule.onNodeWithTag("list-title").assert(hasText("Inbox"))
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("list-title").assert(hasText("Inbox")) }.isSuccess }
         rule.waitUntil(5_000) { runCatching { rule.onNode(hasSetTextAction() and hasText("$title tomorrow")).assertExists() }.isSuccess }
         assertFalse("nothing added unseen", inbox().contains(title))
         rule.onNode(hasSetTextAction()).performImeAction()

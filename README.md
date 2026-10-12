@@ -271,6 +271,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   its own schedule.
 - **Colors:** the theme your computer shows (computers put their colors in the folder), or the
   palette chosen in ⋮ › Theme; until the first sync, the phone's own light or dark look.
+- **If its file is damaged:** omagtd says so instead of opening, keeps the file, and offers to share
+  it or to start with an empty list (set sync up again and the list comes back).
 - **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android
   backups (a copy on another phone is set up again).
 

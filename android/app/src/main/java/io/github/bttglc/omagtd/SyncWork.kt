@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 /** A sync round every 15 minutes while the app isn't open (WorkManager: no Google services needed). */
 class SyncWork(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        val core = Core.get(applicationContext)
+        val core = Core.attempt(applicationContext).getOrNull() ?: return Result.success()
         if (core.syncSetup() !is uniffi.omagtd_ffi.SyncSetup.On) return Result.success()
         core.places(moment())
         core.syncRound(moment())

@@ -20,7 +20,7 @@ class TodayWidget : AppWidgetProvider() {
         val result = goAsync()
         Thread {
             try {
-                update(app, Core.get(app), moment())
+                Core.attempt(app).getOrNull()?.let { update(app, it, moment()) }
             } finally {
                 result.finish()
             }

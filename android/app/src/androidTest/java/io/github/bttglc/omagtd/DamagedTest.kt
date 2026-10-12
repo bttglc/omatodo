@@ -1,0 +1,67 @@
+package io.github.bttglc.omagtd
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.Omagtd
+
+@RunWith(AndroidJUnit4::class)
+class DamagedTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val context get() = Folders.context
+
+    /** A database file that isn't one. */
+    private fun damaged(): java.io.File {
+        val dir = context.cacheDir.resolve("damaged-${System.nanoTime()}").apply { mkdirs() }
+        return dir.resolve("omagtd.db").apply { writeBytes(ByteArray(4096) { 7 }) }
+    }
+
+    private fun opening(db: java.io.File) = runCatching { Omagtd.open(db.path, db.parent!!, "fingerprint", NoFolder, MemoryKeySafe()) }
+
+    @Test
+    fun aDamagedDatabaseSaysSo() {
+        val db = damaged()
+        val reason = opening(db).exceptionOrNull()?.message ?: error("it opened")
+        var startedOver = false
+        var shared = false
+        rule.setContent { DamagedScreen(reason, onShare = { shared = true }, onStartOver = { startedOver = true }) }
+        rule.onNodeWithText("omagtd can't open its list", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Share the damaged file").performClick()
+        assertTrue(shared)
+        rule.onNodeWithText("Start with an empty list").performClick()
+        assertFalse("asks first", startedOver)
+        rule.onNodeWithText("Start over").performClick()
+        assertTrue(startedOver)
+    }
+
+    @Test
+    fun startingOverKeepsTheDamagedFile() {
+        val db = damaged()
+        val bytes = db.readBytes()
+        val kept = Damage.setAside(context, db)
+        assertFalse(db.exists())
+        assertArrayEquals("kept as it was", bytes, kept.readBytes())
+        assertTrue("an empty list opens", opening(db).isSuccess)
+
+        val share = Damage.share(context, kept)
+        @Suppress("DEPRECATION")
+        val send = share.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: error("no intent")
+        @Suppress("DEPRECATION")
+        val uri = send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: error("no file")
+        assertEquals(bytes.size, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }.size)
+    }
+}
