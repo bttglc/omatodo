@@ -2,6 +2,7 @@ package io.github.bttglc.omagtd
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -80,5 +81,38 @@ class DragTest {
         longPressDrag(haircut, center("Dentist") + Offset(0f, 30f))
         val now = w.core.detail(haircut, clock.now()).`when`
         assertTrue(now, now.startsWith("Tomorrow"))
+    }
+
+    /** Long-presses the first of 40 rows, drags it `above` px over the list's bottom, holds `hold` ms, lets go; its new place. */
+    private fun dragFirstToTheBottom(above: Float, hold: Long): Int {
+        val w = worker()
+        val ids = (0 until 40).map { w.added("Item $it") }
+        show(w, "today")
+        val row = rule.onNodeWithTag("row-${ids[0]}")
+        val bounds = row.fetchSemanticsNode().boundsInRoot
+        val list = rule.onNodeWithTag("list").fetchSemanticsNode().boundsInRoot
+        row.performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
+            val end = Offset(center.x, list.bottom - above - bounds.top)
+            repeat(12) { step -> moveTo(center + (end - center) * ((step + 1) / 12f)) }
+        }
+        rule.mainClock.advanceTimeBy(hold)
+        row.performTouchInput { up() }
+        rule.waitForIdle()
+        return w.core.view("today", clock.now()).rows.filter { it.kind == RowKind.TASK }.map { it.id }.indexOf(ids[0])
+    }
+
+    @Test
+    fun dropNearTheBottomOfTheScreenLandsThere() {
+        val at = dragFirstToTheBottom(above = with(rule.density) { 90.dp.toPx() }, hold = 0)
+        assertTrue("landed at $at, not at the end of the whole list", at in 5..20)
+    }
+
+    /** Held at the list's bottom edge, a dragged row scrolls the list and lands further down. */
+    @Test
+    fun dragAtTheEdgeScrolls() {
+        val at = dragFirstToTheBottom(above = 6f, hold = 1_000)
+        assertTrue("landed at $at", at in 22..38)
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -97,14 +98,37 @@ fun InboxTarget(modifier: Modifier = Modifier, over: Boolean, bounds: (Rect) -> 
     ) { Text("Inbox", color = if (over) colors.background else colors.accent, fontSize = 12.sp) }
 }
 
-/** The gap a point (in root coordinates) is over: before the first row whose middle is below it. */
+/**
+ * The gap a point (in root coordinates) is over: before the first row whose middle is below it;
+ * below every row shown, after the last one shown (not the end of a list scrolled past).
+ */
 fun gapAt(list: LazyListState, listTop: Float, rows: Int, y: Float): Int {
     val inList = y - listTop
+    var after = 0
     for (item in list.layoutInfo.visibleItemsInfo) {
-        if (item.index >= rows) break
+        if (item.index >= rows) return rows
         if (inList < item.offset + item.size / 2f) return item.index
+        after = item.index + 1
     }
-    return rows
+    return after.coerceAtMost(rows)
+}
+
+/**
+ * While something is dragged over a list and held near its top or bottom edge, the list scrolls
+ * that way; [moved] is called after each step so the drop gap follows.
+ */
+suspend fun scrollAtEdges(list: LazyListState, edge: Float, step: Float, where: () -> Pair<Float, Float>?, moved: () -> Unit) {
+    while (true) {
+        val (y, top) = where() ?: return
+        val bottom = top + list.layoutInfo.viewportSize.height
+        val by = when {
+            y < top + edge -> -step
+            y > bottom - edge -> step
+            else -> 0f
+        }
+        if (by != 0f && list.scrollBy(by) != 0f) moved()
+        kotlinx.coroutines.delay(16)
+    }
 }
 
 /** Where a new to-do dropped in gap `index` goes: what the row above it says (the core's), or the top. */

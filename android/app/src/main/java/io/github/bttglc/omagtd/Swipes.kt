@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -52,6 +54,10 @@ fun SwipeRow(
     var lifted by remember { mutableFloatStateOf(0f) }
     var holding by remember { mutableStateOf(false) }
     var top by remember { mutableFloatStateOf(0f) }
+    var from by remember { mutableFloatStateOf(0f) }
+    var grabbed by remember { mutableFloatStateOf(0f) }
+    var pin by remember { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }
+    val pinnable = LocalPinnableContainer.current
     val right by rememberUpdatedState(onRight)
     val left by rememberUpdatedState(onLeft)
     val lift by rememberUpdatedState(onLift)
@@ -79,17 +85,19 @@ fun SwipeRow(
             // Inside the swipe, so a long press claims the gesture before it.
             .pointerInput(draggable) {
                 if (!draggable) return@pointerInput
-                var from = 0f
                 detectDragGesturesAfterLongPress(
                     onDragStart = { at ->
                         from = top + at.y
+                        grabbed = at.y
                         lifted = 0f
                         holding = true
+                        // Kept composed while the list scrolls under it.
+                        pin = pinnable?.pin()
                         lift()
                         dragTo(from)
                     },
-                    onDragEnd = { holding = false; lifted = 0f; letGo(true) },
-                    onDragCancel = { holding = false; lifted = 0f; letGo(false) },
+                    onDragEnd = { holding = false; lifted = 0f; pin?.release(); pin = null; letGo(true) },
+                    onDragCancel = { holding = false; lifted = 0f; pin?.release(); pin = null; letGo(false) },
                 ) { change, amount ->
                     change.consume()
                     lifted += amount.y
@@ -105,7 +113,8 @@ fun SwipeRow(
         Box(
             Modifier.graphicsLayer {
                 translationX = moved
-                translationY = lifted
+                // Under the finger, also when the list scrolls (its own top moves).
+                translationY = if (holding) from + lifted - (top + grabbed) else 0f
                 shadowElevation = if (holding) 8.dp.toPx() else 0f
             }.background(if (holding) colors.raised else colors.background),
         ) { content() }
