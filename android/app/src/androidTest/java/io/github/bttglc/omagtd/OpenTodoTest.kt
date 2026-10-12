@@ -87,6 +87,21 @@ class OpenTodoTest {
         assertEquals("Bring the list", detail.notes)
     }
 
+    /** A to-do arriving above an opened one (a sync, the linger) leaves its typing where it is. */
+    @Test
+    fun typingSurvivesARowAddedAbove() {
+        val w = worker()
+        w.added("Beta", "inbox")
+        show(w, "inbox")
+        openRow("Beta")
+        rule.onNodeWithTag("open-notes").performTextInput("Half typed")
+        rule.runOnIdle { w.core.insert("Alpha", "inbox", uniffi.omagtd_ffi.Insert.Top, true, null, clock.now()) }
+        rule.runOnIdle { w.refresh() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Alpha").assertIsDisplayed()
+        rule.onNodeWithTag("open-notes").assert(hasText("Half typed"))
+    }
+
     @Test
     fun addDeadlineAndTags() {
         val w = worker()

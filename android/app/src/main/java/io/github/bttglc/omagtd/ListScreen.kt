@@ -193,7 +193,10 @@ fun ListScreen(worker: CoreWorker) {
                 Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).onGloballyPositioned { listTop = it.positionInRoot().y }.testTag("list"),
                 state = list,
             ) {
-                itemsIndexed(shown) { index, row ->
+                // Keyed by what each row is, so a row added or gone above an opened to-do (a sync, the
+                // linger) never hands its typing or a swipe to another row.
+                val keys = rowKeys(shown)
+                itemsIndexed(shown, key = { index, _ -> keys[index] }) { index, row ->
                     if (row == null) {
                         TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
                     } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
@@ -511,5 +514,18 @@ private fun closeProject(worker: CoreWorker, id: Long, cancel: Boolean, ask: (St
                 worker.offer.value = if (cancel) "Canceled" else "Completed"
             }
         }
+    }
+}
+
+/** Each row's key: a to-do by its id, the row being typed, a header by its place and words; never twice. */
+private fun rowKeys(rows: List<uniffi.omagtd_ffi.RowView?>): List<String> {
+    val seen = HashSet<String>()
+    return rows.mapIndexed { index, row ->
+        val key = when {
+            row == null -> "typed"
+            row.kind == RowKind.TASK -> "task-${row.id}"
+            else -> "row-$index-${row.title}"
+        }
+        if (seen.add(key)) key else "$key-$index"
     }
 }
