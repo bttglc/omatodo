@@ -37,6 +37,10 @@ class RobustnessTest {
 
     @Test
     fun rotationAndRecreationKeepEverything() {
+        // Today starts empty, whatever earlier runs (or a monkey) left there: its rows must fit.
+        val core = Core.get(Folders.context)
+        val left = core.view("today", moment()).rows.filter { it.kind == uniffi.omagtd_ffi.RowKind.TASK }.map { it.id }
+        if (left.isNotEmpty()) core.trash(left, moment())
         ready()
         // Titles of this run only (to-dos from earlier runs may still be there).
         val run = System.currentTimeMillis() % 100_000
@@ -53,7 +57,6 @@ class RobustnessTest {
         Folders.device.setOrientationNatural()
         rule.waitUntil(10_000) { shown(titles[0]) && shown(titles[2]) }
         // Kept by id for the check after the monkey (it may edit titles, as a person may).
-        val core = Core.get(Folders.context)
         val ids = core.view("today", moment()).rows.filter { it.title in titles }.map { it.id }
         robustIds.writeText(ids.joinToString(","))
     }
