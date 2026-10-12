@@ -1557,3 +1557,32 @@ fn idle_sync_does_no_work() {
     }
     assert_eq!(files_in(folder.path()), before, "nothing written while nothing happens");
 }
+
+#[test]
+fn undo_survives_an_idle_sync_round_in_another_process() {
+    // With sync on, the reminder timer runs a round every minute; when nothing changed it must
+    // write nothing, or the window would forget its undo steps every minute.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omagtd.db");
+    let folder = dir.path().join("Sync");
+    std::fs::create_dir_all(&folder).unwrap();
+    let now = at(12, 10);
+    {
+        let setup = Store::open(&db).unwrap();
+        let here = crate::sync::setup::Here::new(&setup, dir.path(), &crate::sync::fingerprint(&db));
+        here.start(&folder, "a long passphrase", "laptop", now.timestamp_millis()).unwrap();
+    }
+    let timer = Store::open(&db).unwrap();
+    crate::sync::run_once(&timer, &db, now.timestamp_millis(), None).unwrap();
+    let mut app = App::new(Store::open(&db).unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+    let engine = crate::sync::open(app.store_for_sync(), &db).unwrap().unwrap();
+    app.set_sync(engine);
+    keys(&mut app, "2nBuy milk\n\x1b", now);
+    assert_eq!(titles(&app), ["Buy milk"]);
+    // The window sends its own change on the next tick, then the timer's minute comes.
+    app.handle(AppEvent::Tick, now + Duration::seconds(1));
+    crate::sync::run_once(&timer, &db, now.timestamp_millis() + 60_000, None).unwrap();
+    keys(&mut app, "u", now);
+    assert_eq!(app.status(), Some("Undone: added \"Buy milk\""));
+}
+
