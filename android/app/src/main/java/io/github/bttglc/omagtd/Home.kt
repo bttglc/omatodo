@@ -62,7 +62,7 @@ private sealed interface Making {
  * the + to make a project where it is dropped (in that area); long-press a project to move it.
  */
 @Composable
-fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
+fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSettings: () -> Unit) {
     val colors = LocalColors.current
     val places by worker.places.collectAsState()
     val problem by worker.problem.collectAsState()
@@ -100,6 +100,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit) {
                         DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
                         DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
                         DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
                     }
                 }
             }

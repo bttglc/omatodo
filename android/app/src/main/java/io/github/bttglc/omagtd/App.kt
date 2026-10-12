@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 /** A settings screen opened from the home screen's menu. */
-private enum class Settings { Sync, Theme }
+private enum class Settings { Sync, Theme, General }
 
 /** The whole phone app: home (the lists, areas and projects), a list, and settings. */
 @Composable
@@ -73,8 +73,9 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking) {
                     settingUp -> SetupScreen(worker, startAt = true)
                     settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
                     settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
+                    settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
                     searching -> SearchScreen(worker)
-                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme })
+                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General })
                     else -> ListScreen(worker)
                 }
                 question?.let { q -> QuestionDialog(q) { key -> worker.answer(key) } }

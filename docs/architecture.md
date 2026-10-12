@@ -193,7 +193,8 @@ the app keeps no rule of its own.
   When, Deadline, Tags and Move for one to-do or a selection; `Swipes.kt` the swipes, the
   long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
   `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;
-  `SyncScreen.kt` setup and Settings › Sync;
+  `Settings.kt` the phone's own settings (stored as `phone_*` settings, never synced; the FFI feeds
+  them to the same rules the computer's settings feed); `SyncScreen.kt` setup and Settings › Sync;
   `SyncWork` a background round every 15 minutes (WorkManager); `Reminders.kt` an exact alarm at
   the core's `next_alarm`, a sync round and `ring` when it goes off (notifications with Done and
   Open), and the alarm set again after a reboot or an update. `DocumentFolder` reaches the picked
