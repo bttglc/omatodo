@@ -19,16 +19,22 @@ pub fn backup_if_due(store: &Store, db_path: &Path, today: Day) -> Result<Option
         return Ok(None);
     }
     std::fs::create_dir_all(&dir)?;
-    store.vacuum_into(&target)?;
-    // Keep the newest few; names sort by date.
+    // Written under another name, then renamed: a copy cut off (a full disk) is never taken for
+    // today's backup.
+    let partial = dir.join(format!(".tmp-omagtd-{}.db", crate::domain::day::to_text(today)));
+    let _ = std::fs::remove_file(&partial);
+    if let Err(e) = store.vacuum_into(&partial) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
+    std::fs::rename(&partial, &target)?;
+    // Keep the newest few daily ones (`omagtd-YYYY-MM-DD.db`; names sort by date). Others, such as
+    // the copy made before joining sync, are left alone.
+    let daily = |name: &str| name.strip_prefix("omagtd-").and_then(|n| n.strip_suffix(".db")).is_some_and(|d| crate::domain::day::from_text(d).is_some());
     let mut backups: Vec<PathBuf> = std::fs::read_dir(&dir)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("omagtd-") && n.ends_with(".db"))
-        })
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(daily))
         .collect();
     backups.sort();
     let excess = backups.len().saturating_sub(KEEP);
@@ -77,5 +83,21 @@ mod tests {
         assert_eq!(names.len(), KEEP);
         assert_eq!(names.first().map(String::as_str), Some("omagtd-2026-10-03.db"));
         assert_eq!(names.last().map(String::as_str), Some("omagtd-2026-10-09.db"));
+    }
+
+    #[test]
+    fn backups_made_before_joining_sync_are_left_alone_and_never_crowd_out_today() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("omagtd.db");
+        let store = Store::open(&db).unwrap();
+        std::fs::create_dir_all(dir.path().join("backups")).unwrap();
+        for d in 1..=8 {
+            std::fs::write(dir.path().join(format!("backups/omagtd-before-sync-2026-09-{d:02}.db")), b"kept").unwrap();
+        }
+        let today = backup_if_due(&store, &db, day("2026-10-10")).unwrap().expect("today's backup");
+        assert!(today.exists(), "today's backup stays");
+        assert!(dir.path().join("backups/omagtd-before-sync-2026-09-01.db").exists());
+        let leftovers = std::fs::read_dir(dir.path().join("backups")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".tmp")).count();
+        assert_eq!(leftovers, 0);
     }
 }
