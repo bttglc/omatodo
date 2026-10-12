@@ -257,7 +257,8 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
 
 pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     let matches = picker.matches();
-    let width = (area.width * 8 / 10).max(40).min(area.width);
+    // Most of a wide list; in a narrow one, nearly all of it (lines cut short help no one).
+    let width = (area.width * 8 / 10).max(area.width.saturating_sub(4).min(64)).max(40).min(area.width);
     let tallest = area.height.saturating_sub(4).max(6);
     let rect = centered(area, width, (matches.len() as u16 + 4).clamp(6, tallest));
     frame.render_widget(Clear, rect);

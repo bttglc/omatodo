@@ -965,3 +965,13 @@ fn a_dismissed_question_stays_visible() {
     typed(&mut app, "\nr");
     assert!(render(&app, 121, 34).contains("would remove 60"), "r brings the question back");
 }
+
+#[test]
+fn the_keys_list_shows_whole_lines_in_a_usual_small_terminal() {
+    let mut app = seeded();
+    keys(&mut app, "?");
+    let screen = render(&app, 80, 24);
+    for line in ["When… (fri 9am, every mon 7am)", "Repeat… (daily, every mon,thu)"] {
+        assert!(screen.contains(line), "{line}: {screen}");
+    }
+}
