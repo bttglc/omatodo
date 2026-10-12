@@ -27,11 +27,16 @@ object Reminders {
     /** Sets the alarm for the next notice (or none when nothing is waiting). */
     fun schedule(context: Context, core: Omagtd? = Core.attempt(context).getOrNull(), at: Moment = moment()) {
         core ?: return
+        scheduleAt(context, runCatching { core.nextAlarm(at) }.getOrNull())
+    }
+
+    /** Sets the alarm for the next notice at `local` (as the core says it), or none. */
+    fun scheduleAt(context: Context, local: String?) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val ring = PendingIntent.getBroadcast(
             context, 0, Intent(context, AlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val next = runCatching { core.nextAlarm(at) }.getOrNull()?.let { alarmMs(it) }
+        val next = local?.let { alarmMs(it) }
         when {
             next == null -> alarms.cancel(ring)
             Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms() -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, ring)

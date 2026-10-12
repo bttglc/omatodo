@@ -32,8 +32,10 @@ class TodayWidget : AppWidgetProvider() {
         private const val SHOWN = 8
 
         /** The header ("Today · 3") and each open to-do's line, as Today shows them. */
-        fun lines(core: Omagtd, at: Moment): Pair<String, List<String>> {
-            val open = core.view("today", at).rows.filter { it.kind == RowKind.TASK && !it.done }
+        fun lines(core: Omagtd, at: Moment): Pair<String, List<String>> = lines(core.view("today", at))
+
+        fun lines(today: uniffi.omagtd_ffi.ListScreen): Pair<String, List<String>> {
+            val open = today.rows.filter { it.kind == RowKind.TASK && !it.done }
             val header = if (open.isEmpty()) "Today" else "Today · ${open.size}"
             return header to open.map { row -> (row.timed?.let { "$it " } ?: "") + row.title }
         }
@@ -42,12 +44,22 @@ class TodayWidget : AppWidgetProvider() {
 
         /** Draws every Today widget again (after the list changes). */
         fun update(context: Context, core: Omagtd, at: Moment) {
+            if (ids(context).isEmpty()) return
+            val today = runCatching { core.view("today", at) }.getOrElse { return }
+            draw(context, today, core.palette())
+        }
+
+        private fun ids(context: Context): IntArray =
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
+
+        /** Draws every Today widget from Today as just read. */
+        fun draw(context: Context, today: uniffi.omagtd_ffi.ListScreen, palette: uniffi.omagtd_ffi.PaletteView?) {
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
+            val ids = ids(context)
             if (ids.isEmpty()) return
-            val (header, lines) = runCatching { lines(core, at) }.getOrElse { return }
+            val (header, lines) = lines(today)
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            val colors = colorsFrom(core.palette(), night)
+            val colors = colorsFrom(palette, night)
             val shown = if (lines.isEmpty()) "Nothing for today" else {
                 lines.take(SHOWN).joinToString("\n") { "○ $it" } + if (lines.size > SHOWN) "\n+${lines.size - SHOWN} more" else ""
             }

@@ -767,3 +767,18 @@ fn a_to_do_added_in_a_list_narrowed_to_a_tag_stays_in_view() {
     let shown: Vec<String> = p.app.view_tagged("anytime".into(), Some(tag), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Task).map(|r| r.title).collect();
     assert!(shown.contains(&"Bread".to_string()), "{shown:?}");
 }
+
+#[test]
+fn one_refresh_brings_everything_a_screen_shows() {
+    let p = fresh();
+    added(&p.app, "Call mom today 11:30", "inbox");
+    added(&p.app, "Buy milk", "anytime");
+    let r = p.app.refresh("anytime".into(), None, at(0)).unwrap();
+    assert_eq!(r.screen, p.app.view("anytime".into(), at(0)).unwrap());
+    assert_eq!(r.today, p.app.view("today".into(), at(0)).unwrap());
+    assert_eq!(r.places, p.app.places(at(0)).unwrap());
+    assert_eq!(r.next_alarm, p.app.next_alarm(at(0)).unwrap());
+    assert_eq!((r.palette, r.sync), (p.app.palette(), p.app.sync_setup()));
+    let gone = p.app.refresh("project:999".into(), None, at(0)).unwrap();
+    assert_eq!(gone.screen.place, "today", "a place that's gone shows Today");
+}

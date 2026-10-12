@@ -47,7 +47,7 @@ class CoreWorker(
     setUp: Boolean = true,
     private val remember: Remember = object : Remember {},
     /** After every refresh (something may have changed): the next notice's alarm, the widget. */
-    private val afterRefresh: (Omagtd, Moment) -> Unit = { _, _ -> },
+    private val afterRefresh: (uniffi.omagtd_ffi.Refreshed) -> Unit = { },
 ) {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "omagtd-core") }
     private val main = Handler(Looper.getMainLooper())
@@ -187,21 +187,17 @@ class CoreWorker(
     fun refresh() {
         loadDetail()
         val id = place.value
+        val narrowed = tag.value
         run({ core ->
-            val at = clock.now()
-            val listed = core.places(at)
-            val shown = if (listed.any { it.id == id }) id else "today"
-            val narrowed = if (shown == id) tag.value else null
-            afterRefresh(core, at)
-            noticeWaiting.value = runCatching { core.nextAlarm(at) != null }.getOrDefault(false)
-            Triple(core.viewTagged(shown, narrowed, at), listed, core.palette()) to core.syncSetup()
-        }) { (shownNow, setup) ->
-            val (list, listed, colors) = shownNow
-            screen.value = list
-            place.value = list.place
-            places.value = listed
-            palette.value = colors
-            sync.value = setup
+            // One read of the list for everything shown: the screen, home, the widget, the alarm.
+            core.refresh(id, narrowed, clock.now()).also { afterRefresh(it) }
+        }) { refreshed ->
+            noticeWaiting.value = refreshed.nextAlarm != null
+            screen.value = refreshed.screen
+            place.value = refreshed.screen.place
+            places.value = refreshed.places
+            palette.value = refreshed.palette
+            sync.value = refreshed.sync
         }
     }
 

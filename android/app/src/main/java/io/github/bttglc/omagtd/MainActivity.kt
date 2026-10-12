@@ -108,9 +108,9 @@ object Workers {
         }
         val core = Core.get(app)
         val setUp = Prefs.setUp(app) || core.syncSetup() !is uniffi.omagtd_ffi.SyncSetup.Off
-        worker ?: CoreWorker(core, setUp = setUp, remember = remember, afterRefresh = { c, at ->
-            Reminders.schedule(app, c, at)
-            TodayWidget.update(app, c, at)
+        worker ?: CoreWorker(core, setUp = setUp, remember = remember, afterRefresh = { refreshed ->
+            Reminders.scheduleAt(app, refreshed.nextAlarm)
+            TodayWidget.draw(app, refreshed.today, refreshed.palette)
         }).also { worker = it }
     }
 
