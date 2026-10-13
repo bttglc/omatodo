@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,10 +72,33 @@ class LookTest {
         val type = omagtdTypography()
         assertEquals(MonoFamily, type.bodyLarge.fontFamily)
         assertEquals(MonoFamily, type.labelLarge.fontFamily)
-        assertEquals(20.sp, type.titleLarge.fontSize)
+        assertEquals(23.sp, type.titleLarge.fontSize)
         assertEquals(FontWeight.Bold, type.titleLarge.fontWeight)
-        assertEquals(15.sp, type.bodyLarge.fontSize)
-        assertEquals(13.sp, type.bodySmall.fontSize)
+        assertEquals(17.sp, type.bodyLarge.fontSize)
+        assertEquals(17.sp, type.labelLarge.fontSize)
+        assertEquals(14.sp, type.bodySmall.fontSize)
+        assertEquals(14.sp, type.labelSmall.fontSize)
+    }
+
+    @Test
+    fun aGlyphGrowsWithThePhonesFontSize() {
+        var scale by androidx.compose.runtime.mutableFloatStateOf(1f)
+        rule.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, scale),
+            ) { Glyph(Glyphs.FLAG, Color.White, name = "flag") }
+        }
+        fun width(): Float {
+            val bounds = rule.onNodeWithTag("glyph-flag", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            return (bounds.right - bounds.left).value
+        }
+        val widths = mutableListOf(width())
+        scale = 2f
+        rule.waitForIdle()
+        widths += width()
+        // Android scales large fonts on a curve; the cell follows the text, not the doubling.
+        assertTrue("the cell grows with the font: $widths", widths[1] > widths[0] * 1.2f)
     }
 
     @Test

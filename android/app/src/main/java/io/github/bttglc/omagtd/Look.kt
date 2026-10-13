@@ -23,7 +23,9 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
@@ -60,11 +62,36 @@ val MonoFamily = FontFamily(
     Font(R.font.omagtd_mono_bold, FontWeight.Bold),
 )
 
-/** One family for every style: titles 20sp bold, rows 15sp, details and meaning lines 13sp. */
+/**
+ * omagtd's sizes, for every screen: three sizes of type, glyphs a little larger than the words they
+ * sit beside (the font's icons are small in their cell), spacing on 4dp steps. In sp and dp, so the
+ * phone's own Font size and Display size scale them; nothing scales with the screen's width.
+ */
+object Sizes {
+    val title = 23.sp
+    val row = 17.sp
+    val small = 14.sp
+
+    val titleGlyph = 23.sp
+    val glyph = 20.sp
+    val smallGlyph = 16.sp
+
+    /** The screen's side margin. */
+    val edge = 16.dp
+    /** Above and below a row's words. */
+    val rowPadding = 12.dp
+    /** Above a section's header. */
+    val section = 24.dp
+    val touch = 48.dp
+    /** Content stops this wide on a tablet or a phone on its side. */
+    val widest = 640.dp
+}
+
+/** One family for every style: titles bold, rows, and details, hints and meaning lines. */
 fun omagtdTypography(): Typography {
-    val row = TextStyle(fontFamily = MonoFamily, fontSize = 15.sp, lineHeight = 21.sp)
-    val small = TextStyle(fontFamily = MonoFamily, fontSize = 13.sp, lineHeight = 18.sp)
-    val title = TextStyle(fontFamily = MonoFamily, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+    val row = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.row, lineHeight = 24.sp)
+    val small = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.small, lineHeight = 20.sp)
+    val title = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.title, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
     return Typography(
         displayLarge = title, displayMedium = title, displaySmall = title,
         headlineLarge = title, headlineMedium = title, headlineSmall = title,
@@ -142,11 +169,11 @@ fun OmagtdColors.checkColor(done: Boolean, canceled: Boolean): Color = when {
 }
 
 /**
- * A glyph in its color, two cells wide so the titles after it line up. Not read aloud; tests find
- * it as `glyph-<name>`.
+ * A glyph in its color, in a cell wide enough that the words after it line up; the cell is in sp,
+ * so it grows with the phone's font size. Not read aloud; tests find it as `glyph-<name>`.
  */
 @Composable
-fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, fontSize: TextUnit = 15.sp) {
+fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, fontSize: TextUnit = Sizes.glyph) {
     val tagged = if (name != null) modifier.testTag("glyph-$name") else modifier
     Text(
         glyph,
@@ -154,9 +181,14 @@ fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: Stri
         fontFamily = MonoFamily,
         fontSize = fontSize,
         textAlign = TextAlign.Start,
-        modifier = tagged.width((fontSize.value * 1.6f).dp).semantics { hideFromAccessibility() },
+        maxLines = 1,
+        modifier = tagged.width(glyphCell(fontSize)).semantics { hideFromAccessibility() },
     )
 }
+
+/** The width of a glyph's cell at [fontSize]: 1.6 of it, so a glyph and a space. */
+@Composable
+fun glyphCell(fontSize: TextUnit = Sizes.glyph): Dp = with(LocalDensity.current) { (fontSize * 1.6f).toDp() }
 
 /** A press shows the palette's selection color behind the row, as the terminal's cursor does. */
 data class PressIndication(val color: Color) : IndicationNodeFactory {
