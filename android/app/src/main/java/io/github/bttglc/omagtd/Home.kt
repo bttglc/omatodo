@@ -263,7 +263,7 @@ fun PaletteList(
     val colors = LocalColors.current
     var side by remember { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
-        CloseLine("Theme", onClose)
+        TitleLine("Theme", onBack = onClose)
         LazyColumn(Modifier.padding(horizontal = 20.dp)) {
             item { Choice("Follow the computer", chosen = choice == PaletteChoice.Follow) { onChoose(null) } }
             item { Choice("Light and dark with the phone", chosen = choice is PaletteChoice.Pair) { onPair() } }

@@ -210,7 +210,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     LaunchedEffect(setup) { worker.run({ core -> core.syncDevices(worker.clock.now()) }) { devices = it } }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
-        CloseLine("Sync", onClose)
+        TitleLine("Sync", onBack = onClose)
         Column(Modifier.padding(horizontal = 20.dp)) {
             when (val s = setup) {
                 is SyncSetup.On -> {

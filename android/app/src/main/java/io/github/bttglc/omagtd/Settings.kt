@@ -47,7 +47,7 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).testTag("settings")) {
-        CloseLine("Settings", onClose)
+        TitleLine("Settings", onBack = onClose)
         val s = settings ?: return@Column
         Heading("Completed to-dos leave their list")
         Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
