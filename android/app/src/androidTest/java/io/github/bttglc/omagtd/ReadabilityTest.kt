@@ -165,4 +165,55 @@ class ReadabilityTest {
         val list = rule.onNodeWithTag("list").fetchSemanticsNode().boundsInRoot
         assertEquals(Sizes.widest.value, dp(list.right - list.left), 1f)
     }
+
+    /** The app at the phone's largest font size. */
+    private fun showAtLargestFont(worker: CoreWorker, place: String?) {
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        if (place != null) worker.open(place) else worker.home()
+        rule.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, 2f),
+            ) { OmagtdApp(worker) }
+        }
+        rule.waitForIdle()
+    }
+
+    /** The text's layout: whether it is cut off, and on how many lines. */
+    private fun layout(node: androidx.compose.ui.test.SemanticsNodeInteraction): androidx.compose.ui.text.TextLayoutResult {
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+        return results.first()
+    }
+
+    @Test
+    fun atTheLargestFontNothingIsCutOff() {
+        val w = worker()
+        showAtLargestFont(w, place = null)
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
+        for (label in listOf("At the end of the day", "Deadline notice at")) {
+            assertTrue("\"$label\" is cut off", !layout(rule.onNodeWithText(label, useUnmergedTree = true)).hasVisualOverflow)
+        }
+    }
+
+    @Test
+    fun atTheLargestFontAnOpenedToDoWrapsAndStacks() {
+        val w = worker()
+        w.core.add("Renew passport and book the photo appointment", "today", null, w.clock.now())
+        showAtLargestFont(w, place = "today")
+        rule.onNodeWithText("Renew passport and book the photo appointment").performClick()
+        rule.waitForIdle()
+        assertTrue("the whole title shows", layout(rule.onNodeWithTag("open-title")).lineCount > 1)
+        // Too narrow for two to a line: one under another, each word whole inside its cell.
+        val cells = listOf("deadline", "tags", "checklist", "repeat", "move", "trash").map { boundsOf("action-$it") }
+        assertTrue("stacked: $cells", cells.map { it.left }.distinct().size == 1 && cells.map { it.top }.distinct().size == cells.size)
+        for (label in listOf("Deadline", "Checklist", "Repeat", "Tags", "Move", "Trash")) {
+            val node = rule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("\"$label\" inside its cell", node.boundsInRoot.right <= node.parent!!.boundsInRoot.right)
+        }
+    }
 }

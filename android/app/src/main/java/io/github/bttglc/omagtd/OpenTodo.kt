@@ -1,5 +1,8 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -94,8 +97,9 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             )
             BasicTextField(
                 value = title,
+                // A long title wraps, so all of it shows; Enter still never makes a second line.
                 onValueChange = { title = it.replace("\n", " ") },
-                singleLine = true,
+                singleLine = false,
                 textStyle = field.copy(color = colors.bright, fontWeight = FontWeight.Bold),
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.weight(1f).testTag("open-title"),
@@ -149,10 +153,22 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                     worker.change("Trashed") { core, at -> core.trash(listOf(id), at) }
                 }
             }
-            for (pair in missing.chunked(2) + listOf(listOf(Action("move", "→", "Move") { chooser = Chooser.Move }, last))) {
-                Row(Modifier.fillMaxWidth()) {
-                    for (action in pair) ActionCell(action, Modifier.weight(1f))
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+            val actions = missing + listOf(Action("move", "→", "Move") { chooser = Chooser.Move }, last)
+            // Two to a line while the longest word fits beside its glyph; one under another at a large font size.
+            val measurer = rememberTextMeasurer()
+            val style = MaterialTheme.typography.bodyLarge
+            val cell = glyphCell()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val widest = actions.maxOf { measurer.measure(it.label, style).size.width }
+                val twoFit = with(LocalDensity.current) { cell + widest.toDp() } <= maxWidth / 2
+                val lines = if (twoFit) missing.chunked(2) + listOf(actions.takeLast(2)) else actions.map { listOf(it) }
+                Column {
+                    for (pair in lines) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (action in pair) ActionCell(action, Modifier.weight(1f))
+                            if (twoFit && pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }

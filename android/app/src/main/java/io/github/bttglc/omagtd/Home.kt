@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -202,7 +203,7 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     val project = place.id.startsWith("project:")
     val area = place.id.startsWith("area:")
     Row(
-        Modifier.fillMaxWidth().height(Sizes.touch).background(colors.background).clickable(onClick = onOpen)
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).background(colors.background).clickable(onClick = onOpen)
             .padding(start = (24 * place.depth.toInt()).dp, end = Sizes.edge).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -309,7 +310,7 @@ fun PaletteList(
 private fun PairSide(label: String, name: String, modifier: Modifier, onTap: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        modifier.fillMaxWidth().height(Sizes.touch).clickable(onClick = onTap).padding(start = lead() + 24.dp, end = Sizes.edge),
+        modifier.fillMaxWidth().heightIn(min = Sizes.touch).clickable(onClick = onTap).padding(start = lead() + 24.dp, end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
@@ -321,7 +322,7 @@ private fun PairSide(label: String, name: String, modifier: Modifier, onTap: () 
 private fun Choice(title: String, chosen: Boolean, inset: Dp = 0.dp, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OptionBox(chosen, inset)
