@@ -122,7 +122,8 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
         Box(
             Modifier.size(Sizes.touch).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
                 .semantics { contentDescription = (if (item.done) "Untick " else "Tick ") + item.title },
-            contentAlignment = Alignment.Center,
+            // Its box under the glyphs of the details above it.
+            contentAlignment = Alignment.CenterStart,
         ) {
             Glyph(Glyphs.check(item.done, canceled = false), colors.checkColor(item.done, canceled = false), fontSize = Sizes.glyph)
         }

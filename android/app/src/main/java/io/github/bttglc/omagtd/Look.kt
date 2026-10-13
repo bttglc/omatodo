@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -318,6 +319,9 @@ fun FrameMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, colors.accent),
+        // Drawn from the ⋮ (4dp in from the edge) toward the middle, ending on the screen's 16dp edge.
+        offset = DpOffset(-(Sizes.edge - 4.dp), 0.dp),
+        modifier = Modifier.testTag("menu"),
         content = content,
     )
 }

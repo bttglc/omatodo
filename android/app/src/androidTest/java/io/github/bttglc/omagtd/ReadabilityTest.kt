@@ -97,9 +97,12 @@ class ReadabilityTest {
         show(w, place = null)
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.waitForIdle()
-        val width = rule.onNodeWithTag("home").fetchSemanticsNode().boundsInWindow.right
-        val item = rule.onNodeWithText("Settings").fetchSemanticsNode().boundsInWindow
-        assertTrue("the menu ends ${dp(width - item.right)}dp from the edge", dp(width - item.right) >= Sizes.edge.value - 1f)
+        // On the screen: the menu is a window of its own.
+        val home = rule.onNodeWithTag("home").fetchSemanticsNode()
+        val edge = home.positionOnScreen.x + home.size.width
+        val frame = rule.onNodeWithTag("menu", useUnmergedTree = true).fetchSemanticsNode()
+        val right = frame.positionOnScreen.x + frame.size.width
+        assertTrue("the menu ends ${dp(edge - right)}dp from the edge", dp(edge - right) >= Sizes.edge.value - 1f)
         rule.onAllNodesWithTag("menu-rule", useUnmergedTree = true).fetchSemanticsNodes().let { rules ->
             assertEquals("Search │ New project, New area │ the rest", 2, rules.size)
         }
