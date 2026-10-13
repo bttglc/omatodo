@@ -85,11 +85,9 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
     }
 
-    Column(Modifier.fillMaxWidth().background(colors.raised).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
+    Column(Modifier.fillMaxWidth().background(colors.raised).padding(end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(start = 9.dp).size(48.dp), contentAlignment = Alignment.Center) {
-                Glyph(Glyphs.CHECK_OPEN, colors.accent)
-            }
+            CheckCell(Glyphs.CHECK_OPEN, colors.accent, description = null, onClick = null)
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 if (typed.isEmpty()) Text(hint, color = colors.dim)
                 BasicTextField(
@@ -115,10 +113,10 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
         val help = if (typed.isEmpty()) null else preview?.help
         if (!help.isNullOrEmpty()) {
-            Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 57.dp, end = 12.dp).testTag("meaning"))
+            Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = lead(), end = Sizes.edge).testTag("meaning"))
         }
         question?.let { q ->
-            Row(Modifier.padding(start = 57.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = lead()), verticalAlignment = Alignment.CenterVertically) {
                 Text(q, color = colors.bright, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = { submit(true) }) { Text("Create") }
                 TextButton(onClick = { submit(false) }) { Text("Keep as text") }

@@ -190,6 +190,30 @@ fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: Stri
 @Composable
 fun glyphCell(fontSize: TextUnit = Sizes.glyph): Dp = with(LocalDensity.current) { (fontSize * 1.6f).toDp() }
 
+/** Where a row's words start: after its checkbox or glyph, which sits on the screen's edge. */
+@Composable
+fun lead(): Dp = maxOf(56.dp, Sizes.edge + glyphCell())
+
+/** A row's glyph on the screen's edge, in a cell as wide as the [lead] (less [inset], when drawn inside a frame). */
+@Composable
+fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, inset: Dp = 0.dp) {
+    Box(modifier.width(lead() - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
+        Glyph(glyph, color, name = name)
+    }
+}
+
+/**
+ * A row's checkbox (or a project's pie) on the screen's edge; its whole cell, at least 48dp, is the
+ * target. Tests find its glyph as `glyph-check` unless it is [name]d.
+ */
+@Composable
+fun CheckCell(glyph: String, color: Color, description: String?, onClick: (() -> Unit)?, name: String? = null, inset: Dp = 0.dp) {
+    var cell = Modifier.heightIn(min = Sizes.touch)
+    if (onClick != null) cell = cell.clickable(onClick = onClick)
+    if (description != null) cell = cell.semantics { contentDescription = description }
+    LeadGlyph(glyph, color, cell, name = name ?: "check", inset = inset)
+}
+
 /** A press shows the palette's selection color behind the row, as the terminal's cursor does. */
 data class PressIndication(val color: Color) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource, color)
@@ -328,13 +352,13 @@ fun TitleLine(
     menu: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalColors.current
-    Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             TitleButton(Glyphs.BACK, "Back", onClick = onBack)
         } else {
-            Spacer(Modifier.size(width = 20.dp, height = 48.dp))
+            Spacer(Modifier.size(width = Sizes.edge, height = Sizes.touch))
         }
-        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = 20.sp)
+        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = Sizes.titleGlyph)
         Text(
             title, style = MaterialTheme.typography.titleLarge, color = colors.bright, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = suffix == null).then(titleModifier),

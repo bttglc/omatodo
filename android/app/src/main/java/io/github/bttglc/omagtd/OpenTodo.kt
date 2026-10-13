@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import uniffi.omagtd_ffi.MoveRow
 import uniffi.omagtd_ffi.TaskDetail
 
+/** How far the opened to-do's frame sits in from the screen's edge. */
+private val frame = 4.dp
+
 /** Which of the card's choosers is open. */
 private enum class Chooser { Deadline, Tags, Move, Repeat }
 
@@ -75,20 +78,19 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
 
     Column(
         // In the terminal's pop-up frame.
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+        // Its checkbox and words in the list's columns: the frame sits [frame] in from the edge.
+        Modifier.fillMaxWidth().padding(horizontal = frame, vertical = 6.dp)
             .background(colors.background, MaterialTheme.shapes.small).border(1.dp, colors.accent, MaterialTheme.shapes.small)
-            .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+            .padding(end = Sizes.edge - frame, top = 4.dp, bottom = 8.dp)
             .testTag("open-todo"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val verb = if (detail.done) "Reopen" else "Complete"
-            Box(
-                Modifier.size(48.dp).clickable { onToggle(!detail.done) }.semantics { contentDescription = "$verb ${detail.title}" },
-                contentAlignment = Alignment.Center,
-            ) {
-                val glyph = if (detail.isProject && !detail.done) Glyphs.progress(0, 1) else Glyphs.check(detail.done, canceled = false)
-                Glyph(glyph, if (detail.isProject) colors.accent else colors.checkColor(detail.done, canceled = false))
-            }
+            val glyph = if (detail.isProject && !detail.done) Glyphs.progress(0, 1) else Glyphs.check(detail.done, canceled = false)
+            CheckCell(
+                glyph, if (detail.isProject) colors.accent else colors.checkColor(detail.done, canceled = false),
+                description = "$verb ${detail.title}", onClick = { onToggle(!detail.done) }, inset = frame,
+            )
             BasicTextField(
                 value = title,
                 onValueChange = { title = it.replace("\n", " ") },
@@ -98,7 +100,8 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 modifier = Modifier.weight(1f).testTag("open-title"),
             )
         }
-        Box(Modifier.padding(start = 48.dp, bottom = 8.dp)) {
+        val words = lead() - frame
+        Box(Modifier.padding(start = words, bottom = 8.dp)) {
             if (notes.isEmpty()) Text("Notes", color = colors.dim)
             BasicTextField(
                 value = notes,
@@ -108,7 +111,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("open-notes").semantics { contentDescription = "Notes" },
             )
         }
-        Column(Modifier.padding(start = 48.dp)) {
+        Column(Modifier.padding(start = words)) {
             if (detail.`when`.isNotEmpty()) Detail(detail.`when`, colors.accent, onTap = onWhen)
             detail.repeat?.let { Detail("${Glyphs.REPEAT} $it", colors.dim, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
             detail.deadline?.let { Detail("${Glyphs.FLAG} $it", colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }

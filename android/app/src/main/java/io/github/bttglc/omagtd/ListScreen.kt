@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -194,7 +195,7 @@ fun ListScreen(worker: CoreWorker) {
             )
             screen?.tag?.let { tag ->
                 Row(
-                    Modifier.padding(start = 20.dp, bottom = 4.dp).clickable { worker.tag.value = null; worker.refresh() }
+                    Modifier.padding(start = Sizes.edge, bottom = 4.dp).clickable { worker.tag.value = null; worker.refresh() }
                         .semantics(mergeDescendants = true) { contentDescription = "Show every tag" }.testTag("tag-filter"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -202,7 +203,7 @@ fun ListScreen(worker: CoreWorker) {
                     Text("  ✕", color = colors.dim)
                 }
             }
-            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Sizes.edge)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
             LazyColumn(
@@ -475,42 +476,40 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
             SectionHeader(
                 row.title,
                 titleColor = if (header == HeaderKind.Heading) colors.accent else colors.bright,
-                modifier = Modifier.fillMaxWidth().then(tap).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().then(tap).padding(start = Sizes.edge, end = Sizes.edge, top = Sizes.section, bottom = 8.dp),
                 glyph = glyph, glyphColor = glyphColor,
             )
         }
-        RowKind.EMPTY -> Text(row.title, color = colors.dim, fontStyle = FontStyle.Italic, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
+        RowKind.EMPTY -> Text(
+            row.title, color = colors.dim, fontStyle = FontStyle.Italic,
+            modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = Sizes.edge, vertical = 32.dp),
+        )
         RowKind.INFO -> Text(
             row.title, color = colors.dim, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = Sizes.edge, vertical = 4.dp),
         )
         RowKind.TASK -> Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(if (selected) colors.selection else colors.background),
+            Modifier.fillMaxWidth().background(if (selected) colors.selection else colors.background)
+                // A selected row carries the terminal's bar in the gutter.
+                .drawBehind { if (selected) drawRect(colors.accent, size = Size(3.dp.toPx(), size.height)) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // A selected row carries the terminal's bar in the gutter.
-            Box(Modifier.width(3.dp).fillMaxHeight().background(if (selected) colors.accent else colors.background))
             val verb = if (row.done) "Reopen" else "Complete"
-            Box(
-                Modifier.padding(start = 9.dp).size(48.dp).clickable { onToggle(!row.done) }.semantics { contentDescription = "$verb ${row.title}" },
-                contentAlignment = Alignment.Center,
-            ) {
-                val pie = row.progress?.takeIf { !row.done }
-                val (glyph, color) = when {
-                    pie != null -> Glyphs.progress(pie.done.toInt(), pie.total.toInt()) to colors.accent
-                    row.isProject -> Glyphs.check(done = true, canceled = row.canceled) to colors.accent
-                    else -> Glyphs.check(row.done, row.canceled) to colors.checkColor(row.done, row.canceled)
-                }
-                val name = when {
-                    pie != null -> "progress-${pie.done}-${pie.total}"
-                    row.canceled -> "canceled"
-                    else -> null
-                }
-                Glyph(glyph, color, name = name)
+            val pie = row.progress?.takeIf { !row.done }
+            val (glyph, color) = when {
+                pie != null -> Glyphs.progress(pie.done.toInt(), pie.total.toInt()) to colors.accent
+                row.isProject -> Glyphs.check(done = true, canceled = row.canceled) to colors.accent
+                else -> Glyphs.check(row.done, row.canceled) to colors.checkColor(row.done, row.canceled)
             }
+            val name = when {
+                pie != null -> "progress-${pie.done}-${pie.total}"
+                row.canceled -> "canceled"
+                else -> null
+            }
+            CheckCell(glyph, color, description = "$verb ${row.title}", onClick = { onToggle(!row.done) }, name = name)
             val spoken = row.parts.filter { it.text.isNotEmpty() }.joinToString(", ") { it.text }
             Column(
-                Modifier.weight(1f).clickable(onClick = onTap).padding(end = 20.dp, top = 10.dp, bottom = 10.dp)
+                Modifier.weight(1f).clickable(onClick = onTap).padding(end = Sizes.edge, top = Sizes.rowPadding, bottom = Sizes.rowPadding)
                     .semantics(mergeDescendants = true) { contentDescription = if (spoken.isEmpty()) row.title else "${row.title}, $spoken" },
             ) {
                 RowTitle(row)

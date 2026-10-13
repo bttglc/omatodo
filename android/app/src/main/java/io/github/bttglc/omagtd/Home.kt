@@ -106,7 +106,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                     }
                 }
             })
-            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Sizes.edge)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
             LazyColumn(
@@ -200,18 +200,18 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     val project = place.id.startsWith("project:")
     val area = place.id.startsWith("area:")
     Row(
-        Modifier.fillMaxWidth().height(48.dp).background(colors.background).clickable(onClick = onOpen)
-            .padding(start = (20 + 24 * place.depth.toInt()).dp, end = 20.dp).testTag("place-${place.id}"),
+        Modifier.fillMaxWidth().height(Sizes.touch).background(colors.background).clickable(onClick = onOpen)
+            .padding(start = (24 * place.depth.toInt()).dp, end = Sizes.edge).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             project -> {
                 val done = place.done.toInt()
                 val total = done + place.count.toInt()
-                Box(Modifier.semantics { contentDescription = "$done of $total done" }) { Glyph(Glyphs.progress(done, total), colors.accent) }
+                LeadGlyph(Glyphs.progress(done, total), colors.accent, Modifier.semantics { contentDescription = "$done of $total done" })
             }
-            area -> Glyph(Glyphs.AREA, colors.dim, name = "area")
-            else -> Glyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id)
+            area -> LeadGlyph(Glyphs.AREA, colors.dim, name = "area")
+            else -> LeadGlyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id)
         }
         Text(
             place.title,
