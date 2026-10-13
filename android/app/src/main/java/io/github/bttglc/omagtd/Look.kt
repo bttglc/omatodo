@@ -202,6 +202,16 @@ fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: 
     }
 }
 
+/** One of several choices: its box on the screen's edge (less [inset] in a frame), ticked when it is the one chosen. */
+@Composable
+fun OptionBox(chosen: Boolean, inset: Dp = 0.dp) {
+    val colors = LocalColors.current
+    LeadGlyph(
+        Glyphs.check(chosen, canceled = false), colors.checkColor(chosen, canceled = false),
+        name = if (chosen) "chosen" else "not-chosen", inset = inset,
+    )
+}
+
 /**
  * A row's checkbox (or a project's pie) on the screen's edge; its whole cell, at least 48dp, is the
  * target. Tests find its glyph as `glyph-check` unless it is [name]d.

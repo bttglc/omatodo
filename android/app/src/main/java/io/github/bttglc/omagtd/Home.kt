@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.PaletteChoice
@@ -264,7 +265,7 @@ fun PaletteList(
     var side by remember { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
         TitleLine("Theme", onBack = onClose)
-        LazyColumn(Modifier.padding(horizontal = 20.dp)) {
+        LazyColumn {
             item { Choice("Follow the computer", chosen = choice == PaletteChoice.Follow) { onChoose(null) } }
             item { Choice("Light and dark with the phone", chosen = choice is PaletteChoice.Pair) { onPair() } }
             (choice as? PaletteChoice.Pair)?.let { pair ->
@@ -275,11 +276,12 @@ fun PaletteList(
                 item {
                     Text(
                         "The computer's palettes arrive here once this phone syncs with it.",
-                        color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp),
+                        color = colors.dim, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = lead(), end = Sizes.edge, top = 8.dp, bottom = 8.dp),
                     )
                 }
             } else {
-                item { SectionHeader("One palette", colors.accent, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
+                item { SectionHeader("One palette", colors.accent, Modifier.padding(start = Sizes.edge, end = Sizes.edge, top = Sizes.section, bottom = 4.dp)) }
             }
             items(names) { name -> Choice(name, chosen = choice == PaletteChoice.One(name)) { onChoose(name) } }
         }
@@ -290,7 +292,9 @@ fun PaletteList(
             title = if (light) "Light" else "Dark",
             text = {
                 Column {
-                    for (name in names) Choice(name, chosen = false) { side = null; onPairSide(light, name) }
+                    val pair = choice as? PaletteChoice.Pair
+                    val now = if (light) pair?.light else pair?.dark
+                    for (name in names) Choice(name, chosen = name == now, inset = Sizes.edge) { side = null; onPairSide(light, name) }
                 }
             },
             confirmButton = {},
@@ -304,22 +308,22 @@ fun PaletteList(
 private fun PairSide(label: String, name: String, modifier: Modifier, onTap: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        modifier.fillMaxWidth().height(48.dp).clickable(onClick = onTap).padding(start = 24.dp),
+        modifier.fillMaxWidth().height(Sizes.touch).clickable(onClick = onTap).padding(start = lead() + 24.dp, end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
-        Text(name.ifEmpty { "None yet" }, color = colors.dim)
+        Text(name.ifEmpty { "None yet" }, color = if (name.isEmpty()) colors.dim else colors.accent)
     }
 }
 
 @Composable
-private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
+private fun Choice(title: String, chosen: Boolean, inset: Dp = 0.dp, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose),
+        Modifier.fillMaxWidth().height(Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        OptionBox(chosen, inset)
         Text(title, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
     }
 }

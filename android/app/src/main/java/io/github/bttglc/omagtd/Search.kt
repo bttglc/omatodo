@@ -103,7 +103,7 @@ fun SearchScreen(worker: CoreWorker) {
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("search-results")) {
             items(found) { row ->
-                Column(Modifier.fillMaxWidth().clickable { worker.goTo(row) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { worker.goTo(row) }.padding(horizontal = Sizes.edge, vertical = Sizes.rowPadding)) {
                     Text(lit(row.label, row.lit, colors), color = colors.foreground)
                     if (row.hint.isNotEmpty()) Text(row.hint, color = colors.dim, style = MaterialTheme.typography.bodySmall)
                 }
@@ -116,7 +116,7 @@ fun SearchScreen(worker: CoreWorker) {
                 }
             }
             if (query.isNotBlank() && further && found.isEmpty()) {
-                item { Text("Nothing found", color = colors.dim, modifier = Modifier.padding(20.dp)) }
+                item { Text("Nothing found", color = colors.dim, modifier = Modifier.padding(Sizes.edge)) }
             }
         }
     }

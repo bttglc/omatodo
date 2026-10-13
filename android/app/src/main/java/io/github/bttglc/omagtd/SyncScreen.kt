@@ -211,7 +211,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
         TitleLine("Sync", onBack = onClose)
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        Column(Modifier.padding(horizontal = Sizes.edge)) {
             when (val s = setup) {
                 is SyncSetup.On -> {
                     Note("This phone: ${s.name}")

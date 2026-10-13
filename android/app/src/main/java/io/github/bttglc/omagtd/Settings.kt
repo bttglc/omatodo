@@ -59,9 +59,12 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
         Heading("Notifications")
         Toggle("Reminders", s.reminders) { save(s.copy(reminders = it)) }
         Toggle("Deadline notice", s.deadlines) { save(s.copy(deadlines = it)) }
-        Row(Modifier.fillMaxWidth().height(48.dp).clickable { askingTime = true }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().height(Sizes.touch).clickable { askingTime = true }.padding(start = lead(), end = Sizes.edge),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Deadline notice at", color = colors.foreground, modifier = Modifier.weight(1f))
-            Text(s.deadlineTime, color = colors.dim)
+            Text(s.deadlineTime, color = colors.accent)
         }
         if (askingTime) {
             var typed by remember { mutableStateOf(s.deadlineTime) }
@@ -85,18 +88,18 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
 
 @Composable
 private fun Heading(text: String) {
-    SectionHeader(text, LocalColors.current.accent, Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
+    SectionHeader(text, LocalColors.current.accent, Modifier.padding(start = Sizes.edge, end = Sizes.edge, top = Sizes.section, bottom = 4.dp))
 }
 
 @Composable
 private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().height(Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        OptionBox(chosen)
         Text(label, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
     }
 }
 
@@ -105,10 +108,10 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     // One control for TalkBack: the label, a switch, and whether it is on. Drawn as the terminal's checkbox.
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().height(Sizes.touch).toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(Glyphs.check(done = on, canceled = false), colors.checkColor(done = on, canceled = false), name = if (on) "checked" else "unchecked")
+        LeadGlyph(Glyphs.check(done = on, canceled = false), colors.checkColor(done = on, canceled = false), name = if (on) "checked" else "unchecked")
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }
