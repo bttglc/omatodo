@@ -170,6 +170,18 @@ pub fn places(world: &World, ctx: &Ctx) -> Vec<PlaceRow> {
     rows
 }
 
+/// What fills an empty project or area on the phone, after the core's words for it.
+fn empty_taps(place: Place, text: &str) -> &'static str {
+    if text != view::empty_message(place) {
+        return "";
+    }
+    match place {
+        Place::Project(_) => " — tap + to add one",
+        Place::Area(_) => " — tap + to add a to-do",
+        Place::List(_) => "",
+    }
+}
+
 fn add_hint(place: Place, world: &World) -> Option<String> {
     match place {
         Place::List(ListId::Logbook | ListId::Trash) => None,
@@ -239,7 +251,10 @@ pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: 
                     };
                     RowView { header: header_kind(&key, world), ..plain(RowKind::Header, title, &below) }
                 }
-                Row::Empty(text) => plain(RowKind::Empty, text, &below),
+                Row::Empty(text) => {
+                    let said = format!("{text}{}", empty_taps(place, &text));
+                    plain(RowKind::Empty, said, &below)
+                }
                 Row::Info(text) => plain(RowKind::Info, text, &below),
                 Row::Task(task, key) => {
                     below = Insert::After { id: task.id };
