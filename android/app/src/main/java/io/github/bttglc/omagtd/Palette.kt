@@ -90,3 +90,6 @@ fun colorsFrom(palette: PaletteView?, dark: Boolean): OmagtdColors {
 }
 
 val LocalColors = staticCompositionLocalOf { plainDark }
+
+/** The palette for a dark (or light) phone. */
+fun uniffi.omagtd_ffi.Palettes.pick(dark: Boolean): PaletteView? = if (dark) this.dark else light

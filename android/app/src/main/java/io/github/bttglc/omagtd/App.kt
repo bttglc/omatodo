@@ -37,8 +37,9 @@ private enum class Settings { Sync, Theme, General }
 /** The whole phone app: home (the lists, areas and projects), a list, and settings. */
 @Composable
 fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: ((Intent) -> Unit)? = null) {
-    val palette by worker.palette.collectAsState()
-    val colors = colorsFrom(palette, isSystemInDarkTheme())
+    val palettes by worker.palettes.collectAsState()
+    val dark = isSystemInDarkTheme()
+    val colors = colorsFrom(palettes.pick(dark), dark)
     val setUp by worker.setUp.collectAsState()
     val question by worker.question.collectAsState()
     val atHome by worker.atHome.collectAsState()

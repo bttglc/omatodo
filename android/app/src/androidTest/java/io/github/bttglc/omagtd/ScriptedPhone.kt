@@ -100,7 +100,7 @@ class ScriptedFromComputer {
         val name = args.getString("name") ?: error("name")
         assertTrue("palettes ${core.paletteNames()}", name in core.paletteNames())
         core.choosePalette(name)
-        val chosen = core.palette() ?: error("no palette")
+        val chosen = core.palettes().dark ?: error("no palette")
         assertTrue("chose ${chosen.name}", chosen.name == name)
         assertTrue("exactly as written: ${chosen.colors}", chosen.colors["background"] == args.getString("background"))
         core.choosePalette(null)

@@ -778,7 +778,7 @@ fn one_refresh_brings_everything_a_screen_shows() {
     assert_eq!(r.today, p.app.view("today".into(), at(0)).unwrap());
     assert_eq!(r.places, p.app.places(at(0)).unwrap());
     assert_eq!(r.next_alarm, p.app.next_alarm(at(0)).unwrap());
-    assert_eq!((r.palette, r.sync), (p.app.palette(), p.app.sync_setup()));
+    assert_eq!((r.palettes, r.sync), (p.app.palettes(), p.app.sync_setup()));
     let gone = p.app.refresh("project:999".into(), None, at(0)).unwrap();
     assert_eq!(gone.screen.place, "today", "a place that's gone shows Today");
 }
@@ -870,4 +870,23 @@ fn project_row_carries_progress() {
     assert_eq!(row(&p.app, "today", "Garden").progress, Some(Progress { done: 1, total: 2 }));
     added(&p.app, "Idea", "inbox");
     assert_eq!(row(&p.app, "inbox", "Idea").progress, None, "a to-do has none");
+}
+
+#[test]
+fn palette_choice_reads_back() {
+    let p = fresh();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::Follow);
+    p.app.choose_palette(Some("nord".into())).unwrap();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::One { name: "nord".into() });
+    p.app.choose_palette_pair("catppuccin-latte".into(), "tokyo-night".into()).unwrap();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::Pair { light: "catppuccin-latte".into(), dark: "tokyo-night".into() });
+    p.app.choose_palette(None).unwrap();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::Follow);
+}
+
+#[test]
+fn pair_without_palettes() {
+    let p = fresh();
+    p.app.choose_palette_pair("catppuccin-latte".into(), "tokyo-night".into()).unwrap();
+    assert_eq!(p.app.palettes(), Palettes { light: None, dark: None }, "no computer's colors here: the plain ones");
 }

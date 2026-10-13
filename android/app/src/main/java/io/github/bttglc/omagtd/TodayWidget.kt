@@ -66,19 +66,19 @@ class TodayWidget : AppWidgetProvider() {
         fun update(context: Context, core: Omagtd, at: Moment) {
             if (ids(context).isEmpty()) return
             val today = runCatching { core.view("today", at) }.getOrElse { return }
-            draw(context, today, core.palette())
+            draw(context, today, core.palettes())
         }
 
         private fun ids(context: Context): IntArray =
             AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
 
         /** Draws every Today widget from Today as just read. */
-        fun draw(context: Context, today: uniffi.omagtd_ffi.ListScreen, palette: uniffi.omagtd_ffi.PaletteView?) {
+        fun draw(context: Context, today: uniffi.omagtd_ffi.ListScreen, palettes: uniffi.omagtd_ffi.Palettes) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = ids(context)
             if (ids.isEmpty()) return
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            val colors = colorsFrom(palette, night)
+            val colors = colorsFrom(palettes.pick(night), night)
             val (header, shown) = text(today, colors)
             val views = RemoteViews(context.packageName, R.layout.widget_today).apply {
                 setTextViewText(R.id.header, header)

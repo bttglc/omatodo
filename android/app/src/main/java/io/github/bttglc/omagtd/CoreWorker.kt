@@ -14,7 +14,6 @@ import uniffi.omagtd_ffi.LinePreview
 import uniffi.omagtd_ffi.ListScreen
 import uniffi.omagtd_ffi.Moment
 import uniffi.omagtd_ffi.Omagtd
-import uniffi.omagtd_ffi.PaletteView
 import uniffi.omagtd_ffi.PlaceRow
 
 /** A little longer than the core keeps a completed to-do in its list (`LINGER_SECONDS`). */
@@ -74,7 +73,7 @@ class CoreWorker(
     val detail = MutableStateFlow<uniffi.omagtd_ffi.TaskDetail?>(null)
     val screen = MutableStateFlow<ListScreen?>(null)
     val places = MutableStateFlow<List<PlaceRow>>(emptyList())
-    val palette = MutableStateFlow<PaletteView?>(null)
+    val palettes = MutableStateFlow(uniffi.omagtd_ffi.Palettes(null, null))
     val preview = MutableStateFlow<LinePreview?>(null)
     /** "Completed · Undo" and the like, shown once. */
     val offer = MutableStateFlow<String?>(null)
@@ -196,7 +195,7 @@ class CoreWorker(
             screen.value = refreshed.screen
             place.value = refreshed.screen.place
             places.value = refreshed.places
-            palette.value = refreshed.palette
+            palettes.value = refreshed.palettes
             sync.value = refreshed.sync
         }
     }

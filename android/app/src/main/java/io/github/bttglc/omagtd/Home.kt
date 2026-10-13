@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import uniffi.omagtd_ffi.ExportFormat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableFloatStateOf
@@ -229,7 +230,7 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
 /** Settings › Theme: the computer's palettes, or follow the computer's own choice. */
 @Composable
 fun ThemeSettings(worker: CoreWorker, onClose: () -> Unit) {
-    val palette by worker.palette.collectAsState()
+    val palette = worker.palettes.collectAsState().value.pick(isSystemInDarkTheme())
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(worker) { worker.run({ core -> core.paletteNames() }) { names = it } }
     PaletteList(names, current = palette?.name, onClose = onClose) { name ->

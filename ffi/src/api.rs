@@ -75,6 +75,10 @@ pub const LINGER_SECONDS: i64 = 3;
 
 /// Settings › Theme's choice on the phone (none: follow the computer).
 const PALETTE_KEY: &str = "phone_palette";
+const PALETTE_LIGHT_KEY: &str = "phone_palette_light";
+const PALETTE_DARK_KEY: &str = "phone_palette_dark";
+/// `phone_palette`'s value for the light and dark pair (no theme name starts with a control character).
+const PAIR: &str = "\u{1}pair";
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum OmagtdError {
@@ -174,7 +178,7 @@ pub struct Refreshed {
     pub places: Vec<PlaceRow>,
     pub screen: ListScreen,
     pub today: ListScreen,
-    pub palette: Option<PaletteView>,
+    pub palettes: Palettes,
     pub next_alarm: Option<String>,
     pub sync: SyncSetup,
 }
@@ -232,6 +236,23 @@ pub struct DeviceRow {
     pub name: String,
     /// "synced 2 min ago · 3 updates waiting for it".
     pub detail: String,
+}
+
+/// The colors for a light and for a dark system: the same palette unless the pair is chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct Palettes {
+    pub light: Option<PaletteView>,
+    pub dark: Option<PaletteView>,
+}
+
+/// What Settings › Theme says.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PaletteChoice {
+    /// The most recently active computer's current theme.
+    Follow,
+    One { name: String },
+    /// One palette while the phone is light, another while it is dark.
+    Pair { light: String, dark: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -320,9 +341,9 @@ struct Inner {
     paused: Option<Pause>,
     /// Each step back: only the rows it changed.
     undo: Vec<Delta>,
-    /// The palette to draw with, kept until a sync round, a choice or a setup change (reading it
+    /// The palettes to draw with, kept until a sync round, a choice or a setup change (reading them
     /// means opening every computer's theme file in the folder).
-    palette: Option<Option<PaletteView>>,
+    palettes: Option<Palettes>,
 }
 
 impl Inner {
@@ -414,22 +435,22 @@ impl Inner {
         }
     }
 
-    /// The colors to draw with (see `Omagtd::palette`), kept until something changes them.
-    fn palette(&mut self) -> Option<PaletteView> {
-        if self.palette.is_none() {
-            self.palette = Some(self.read_palette());
+    /// The colors to draw with (see `Omagtd::palettes`), kept until something changes them.
+    fn palettes(&mut self) -> Palettes {
+        if self.palettes.is_none() {
+            let themes = self.engine.as_ref().map(|e| e.themes()).unwrap_or_default();
+            self.palettes = Some(resolve_palettes(themes, &self.palette_choice()));
         }
-        self.palette.clone().flatten()
+        self.palettes.clone().unwrap_or_default()
     }
 
-    fn read_palette(&self) -> Option<PaletteView> {
-        let engine = self.engine.as_ref()?;
-        let mut themes = engine.themes();
-        themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
-        let chosen = self.store.get_setting(PALETTE_KEY).ok().flatten().filter(|n| !n.is_empty());
-        let name = chosen.or_else(|| themes.iter().find_map(|(_, _, t)| t.current.clone()))?;
-        let colors = themes.iter().find_map(|(_, _, t)| t.palettes.get(&name).cloned())?;
-        Some(PaletteView { name, colors: colors.into_iter().collect() })
+    fn palette_choice(&self) -> PaletteChoice {
+        let setting = |key: &str| self.store.get_setting(key).ok().flatten().unwrap_or_default();
+        match setting(PALETTE_KEY).as_str() {
+            "" => PaletteChoice::Follow,
+            PAIR => PaletteChoice::Pair { light: setting(PALETTE_LIGHT_KEY), dark: setting(PALETTE_DARK_KEY) },
+            name => PaletteChoice::One { name: name.to_string() },
+        }
     }
 
     fn here(&self) -> Here<'_> {
@@ -534,7 +555,7 @@ impl Omagtd {
             key_lost: false,
             paused: None,
             undo: Vec::new(),
-            palette: None,
+            palettes: None,
         };
         inner.copied = inner.here().is_copied()?;
         if !inner.copied {
@@ -561,7 +582,7 @@ impl Omagtd {
         let screen = rows::screen(shown, tag, &world, &ctx, at.offset());
         let today = rows::screen(today_place, None, &world, &ctx, at.offset());
         let next_alarm = notify::next_due(&inner.store, &inner.notices(), at.local())?.map(|local| local.format("%Y-%m-%dT%H:%M").to_string());
-        Ok(Refreshed { places, screen, today, palette: inner.palette(), next_alarm, sync: inner.setup() })
+        Ok(Refreshed { places, screen, today, palettes: inner.palettes(), next_alarm, sync: inner.setup() })
     }
 
     /// Every place, as the computer's sidebar lists them.
@@ -669,7 +690,7 @@ impl Omagtd {
         let mut inner = self.lock();
         let engine = inner.here().start(Path::new(""), &passphrase, &name, at.ms)?;
         (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
-        inner.palette = None;
+        inner.palettes = None;
         Ok(())
     }
 
@@ -680,7 +701,7 @@ impl Omagtd {
         Ok(match joined {
             Joined::Ready(engine) => {
                 (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
-        inner.palette = None;
+        inner.palettes = None;
                 inner.undo.clear();
                 JoinOutcome::Ready
             }
@@ -697,7 +718,7 @@ impl Omagtd {
         };
         let engine = inner.here().resolve_join(Path::new(""), &passphrase, &name, choice, at.ms)?;
         (inner.engine, inner.copied, inner.key_lost) = (Some(engine), false, false);
-        inner.palette = None;
+        inner.palettes = None;
         inner.undo.clear();
         Ok(())
     }
@@ -710,7 +731,7 @@ impl Omagtd {
         };
         let result = engine.sync_once(&inner.store, at.ms);
         inner.engine = Some(engine);
-        inner.palette = None;
+        inner.palettes = None;
         let report = match result {
             Ok(report) => report,
             Err(e) => return Ok(SyncReport { sent: 0, applied: 0, problem: Some(format!("Sync failed: {e:#}")), question: None }),
@@ -765,7 +786,7 @@ impl Omagtd {
             _ => return Ok(()),
         }
         inner.paused = None;
-        inner.palette = None;
+        inner.palettes = None;
         Ok(())
     }
 
@@ -799,7 +820,7 @@ impl Omagtd {
         if let Some(engine) = inner.engine.take() {
             inner.here().leave(engine)?;
         }
-        inner.palette = None;
+        inner.palettes = None;
         Ok(())
     }
 
@@ -811,7 +832,7 @@ impl Omagtd {
         let result = inner.here().new_key(engine, &passphrase, at.ms);
         match result {
             Ok(engine) => {
-                (inner.engine, inner.paused, inner.palette) = (Some(engine), None, None);
+                (inner.engine, inner.paused, inner.palettes) = (Some(engine), None, None);
                 inner.undo.clear();
                 Ok(())
             }
@@ -830,7 +851,7 @@ impl Omagtd {
         let result = inner.here().rejoin(engine, &passphrase, at.ms);
         match result {
             Ok(engine) => {
-                (inner.engine, inner.paused, inner.palette) = (Some(engine), None, None);
+                (inner.engine, inner.paused, inner.palettes) = (Some(engine), None, None);
                 inner.undo.clear();
                 Ok(())
             }
@@ -849,10 +870,15 @@ impl Omagtd {
         Ok(())
     }
 
-    /// The colors to draw with: the chosen palette, else the most recently active computer's
-    /// current one; none until a computer has put its theme in the folder.
-    pub fn palette(&self) -> Option<PaletteView> {
-        self.lock().palette()
+    /// The colors to draw with for a light and a dark phone: the chosen palette (or pair), else the
+    /// most recently active computer's current one; none before a computer's colors arrive.
+    pub fn palettes(&self) -> Palettes {
+        self.lock().palettes()
+    }
+
+    /// What Settings › Theme says.
+    pub fn palette_choice(&self) -> PaletteChoice {
+        self.lock().palette_choice()
     }
 
     /// Every palette the computers put in the folder (to choose from).
@@ -865,11 +891,21 @@ impl Omagtd {
         names
     }
 
+    /// Chooses a palette for a light phone and one for a dark phone.
+    pub fn choose_palette_pair(&self, light: String, dark: String) -> Outcome<()> {
+        let mut inner = self.lock();
+        inner.store.set_setting(PALETTE_LIGHT_KEY, &light)?;
+        inner.store.set_setting(PALETTE_DARK_KEY, &dark)?;
+        inner.store.set_setting(PALETTE_KEY, PAIR)?;
+        inner.palettes = None;
+        Ok(())
+    }
+
     /// Chooses a palette by name, or follows the computer again (`None`).
     pub fn choose_palette(&self, name: Option<String>) -> Outcome<()> {
         let mut inner = self.lock();
         inner.store.set_setting(PALETTE_KEY, name.as_deref().unwrap_or(""))?;
-        inner.palette = None;
+        inner.palettes = None;
         Ok(())
     }
 
@@ -1375,5 +1411,50 @@ impl Omagtd {
         work(&inner.store, &world, &ctx)?;
         inner.keep(snapshot);
         Ok(())
+    }
+}
+
+/// The palettes `choice` names among the computers' theme files (`themes`: device, when it was last
+/// active, its file), newest computer first.
+fn resolve_palettes(mut themes: Vec<(String, i64, omagtd_core::sync::format::ThemeFile)>, choice: &PaletteChoice) -> Palettes {
+    themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
+    let find = |name: &str| {
+        let colors = themes.iter().find_map(|(_, _, t)| t.palettes.get(name).cloned())?;
+        Some(PaletteView { name: name.to_string(), colors: colors.into_iter().collect() })
+    };
+    let one = |name: Option<String>| {
+        let palette = name.and_then(|n| find(&n));
+        Palettes { light: palette.clone(), dark: palette }
+    };
+    match choice {
+        PaletteChoice::Follow => one(themes.iter().find_map(|(_, _, t)| t.current.clone())),
+        PaletteChoice::One { name } => one(Some(name.clone())),
+        PaletteChoice::Pair { light, dark } => Palettes { light: find(light), dark: find(dark) },
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    use omagtd_core::sync::format::{ThemeFile, VERSION};
+
+    fn computer(current: &str, names: &[&str]) -> ThemeFile {
+        let palettes = names.iter().map(|n| (n.to_string(), [("background".to_string(), format!("#{:0>6}", n.len()))].into_iter().collect())).collect();
+        ThemeFile { version: VERSION, current: Some(current.into()), palettes }
+    }
+
+    fn names(p: &Palettes) -> (Option<String>, Option<String>) {
+        (p.light.as_ref().map(|v| v.name.clone()), p.dark.as_ref().map(|v| v.name.clone()))
+    }
+
+    #[test]
+    fn palettes_follow_one_and_pair() {
+        let themes = vec![("old".to_string(), 1, computer("nord", &["nord"])), ("mac".to_string(), 9, computer("tokyo-night", &["tokyo-night", "catppuccin-latte"]))];
+        let follow = resolve_palettes(themes.clone(), &PaletteChoice::Follow);
+        assert_eq!(names(&follow), (Some("tokyo-night".into()), Some("tokyo-night".into())), "the most recently active computer's");
+        let one = resolve_palettes(themes.clone(), &PaletteChoice::One { name: "nord".into() });
+        assert_eq!(names(&one), (Some("nord".into()), Some("nord".into())));
+        let pair = resolve_palettes(themes, &PaletteChoice::Pair { light: "catppuccin-latte".into(), dark: "tokyo-night".into() });
+        assert_eq!(names(&pair), (Some("catppuccin-latte".into()), Some("tokyo-night".into())));
     }
 }
