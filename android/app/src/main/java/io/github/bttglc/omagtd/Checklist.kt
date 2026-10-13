@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -121,13 +119,13 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
         val typed = words.trim()
         if (typed.isNotEmpty() && typed != item.title) worker.change { core, at -> core.renameCheck(item.id, typed, at) }
     }
-    Row(Modifier.fillMaxWidth().background(colors.raised), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(colors.background), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(40.dp).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
                 .semantics { contentDescription = (if (item.done) "Untick " else "Tick ") + item.title },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(14.dp).border(1.5.dp, colors.dim, CircleShape).background(if (item.done) colors.dim else colors.raised, CircleShape))
+            Glyph(Glyphs.check(item.done, canceled = false), colors.checkColor(item.done, canceled = false), fontSize = 13.sp)
         }
         BasicTextField(
             value = words,

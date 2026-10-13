@@ -19,12 +19,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +43,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.hideFromAccessibility
+import uniffi.omagtd_ffi.HeaderKind
+import uniffi.omagtd_ffi.RowDetail
+import uniffi.omagtd_ffi.DetailKind
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import kotlinx.coroutines.delay
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,18 +143,23 @@ fun ListScreen(worker: CoreWorker) {
 
     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(48.dp).clickable { worker.home() }.semantics { contentDescription = "Back" },
-                    contentAlignment = Alignment.Center,
-                ) { Text("‹", color = colors.accent, fontSize = 28.sp) }
-                Text(
-                    screen?.title ?: "",
-                    color = colors.bright,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp, top = 16.dp, bottom = 16.dp).testTag("list-title"),
-                )
+            // The place's glyph and color, as the terminal's title line; a project's area after it.
+            val places by worker.places.collectAsState()
+            val placeRow = places.firstOrNull { it.id == place }
+            val (glyph, glyphColor) = when {
+                place.startsWith("project:") -> Glyphs.progress(placeRow?.done?.toInt() ?: 0, (placeRow?.done?.toInt() ?: 0) + (placeRow?.count?.toInt() ?: 0)) to colors.accent
+                place.startsWith("area:") -> Glyphs.AREA to colors.dim
+                else -> Glyphs.list(place) to colors.listColor(place)
+            }
+            val areaName = placeRow?.area?.takeIf { place.startsWith("project:") }?.let { a -> places.firstOrNull { it.id == "area:$a" }?.title }
+            TitleLine(
+                screen?.title ?: "",
+                Modifier.testTag("title-line"),
+                titleModifier = Modifier.testTag("list-title"),
+                glyph = glyph, glyphColor = glyphColor, glyphName = place.takeIf { Glyphs.list(it).isNotEmpty() },
+                suffix = areaName, suffixColor = colors.dim,
+                onBack = { worker.home() },
+                menu = {
                 Box {
                     Box(
                         Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "List menu" },
@@ -174,14 +194,15 @@ fun ListScreen(worker: CoreWorker) {
                         }
                     }
                 }
-            }
+                },
+            )
             screen?.tag?.let { tag ->
                 Row(
                     Modifier.padding(start = 20.dp, bottom = 4.dp).clickable { worker.tag.value = null; worker.refresh() }
                         .semantics(mergeDescendants = true) { contentDescription = "Show every tag" }.testTag("tag-filter"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("#$tag", color = colors.cyan, fontWeight = FontWeight.Bold)
+                    Text("#$tag", color = colors.accent, fontWeight = FontWeight.Bold)
                     Text("  ✕", color = colors.dim)
                 }
             }
@@ -448,55 +469,126 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
     val colors = LocalColors.current
     val tap = Modifier.clickable(interactionSource = null, indication = null, onClick = onTap)
     when (row.kind) {
-        RowKind.HEADER -> Text(
-            row.title, color = colors.accent, fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth().then(tap).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+        RowKind.HEADER -> {
+            val header = row.header
+            val (glyph, glyphColor) = when (header) {
+                is HeaderKind.Project -> Glyphs.progress(header.done.toInt(), header.total.toInt()) to colors.accent
+                HeaderKind.Area -> Glyphs.AREA to colors.dim
+                else -> null to Color.Unspecified
+            }
+            SectionHeader(
+                row.title,
+                titleColor = if (header == HeaderKind.Heading) colors.accent else colors.bright,
+                modifier = Modifier.fillMaxWidth().then(tap).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+                glyph = glyph, glyphColor = glyphColor,
+            )
+        }
+        RowKind.EMPTY -> Text(row.title, color = colors.dim, fontStyle = FontStyle.Italic, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
+        RowKind.INFO -> Text(
+            row.title, color = colors.dim, fontStyle = FontStyle.Italic, fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp),
         )
-        RowKind.EMPTY -> Text(row.title, color = colors.dim, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
-        RowKind.INFO -> Text(row.title, color = colors.dim, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp))
         RowKind.TASK -> Row(
-            Modifier.fillMaxWidth().background(if (selected) colors.selection else colors.background).padding(horizontal = 12.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(if (selected) colors.selection else colors.background),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // A selected row carries the terminal's bar in the gutter.
+            Box(Modifier.width(3.dp).fillMaxHeight().background(if (selected) colors.accent else colors.background))
             val verb = if (row.done) "Reopen" else "Complete"
             Box(
-                Modifier.size(48.dp).clickable { onToggle(!row.done) }.semantics { contentDescription = "$verb ${row.title}" },
+                Modifier.padding(start = 9.dp).size(48.dp).clickable { onToggle(!row.done) }.semantics { contentDescription = "$verb ${row.title}" },
                 contentAlignment = Alignment.Center,
             ) {
-                val ring = if (row.isProject) colors.accent else colors.dim
-                Box(
-                    Modifier.size(20.dp).border(1.5.dp, ring, CircleShape)
-                        .background(if (row.done) colors.dim else colors.background, CircleShape),
-                )
-            }
-            Column(Modifier.weight(1f).clickable(onClick = onTap).padding(vertical = 8.dp)) {
-                Row {
-                    row.timed?.let { Text("$it ", color = colors.accent) }
-                    Text(
-                        row.title,
-                        color = if (row.done) colors.dim else colors.foreground,
-                        fontWeight = if (row.isProject) FontWeight.Bold else FontWeight.Normal,
-                    )
+                val (glyph, color) = when {
+                    row.isProject && !row.done -> Glyphs.progress(0, 1) to colors.accent
+                    row.isProject -> Glyphs.check(done = true, canceled = row.canceled) to colors.accent
+                    else -> Glyphs.check(row.done, row.canceled) to colors.checkColor(row.done, row.canceled)
                 }
-                val details = row.parts.filter { it.text.isNotEmpty() }.joinToString("  ") { it.text }
-                if (details.isNotEmpty()) Text(details, color = colors.dim, fontSize = 13.sp)
+                Glyph(glyph, color, name = if (row.canceled) "canceled" else null, fontSize = 18.sp)
+            }
+            val spoken = row.parts.filter { it.text.isNotEmpty() }.joinToString(", ") { it.text }
+            Column(
+                Modifier.weight(1f).clickable(onClick = onTap).padding(end = 20.dp, top = 10.dp, bottom = 10.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = if (spoken.isEmpty()) row.title else "${row.title}, $spoken" },
+            ) {
+                RowTitle(row)
+                if (row.parts.isNotEmpty()) RowDetails(row.parts)
             }
         }
     }
 }
 
-/** "Completed", "Trashed"…, with Undo, once each. */
+/** The first line: Today's star, an appointment's time, the title, and the notes glyph. */
+@Composable
+private fun RowTitle(row: RowView) {
+    val colors = LocalColors.current
+    val title = buildAnnotatedString {
+        if (row.today) withStyle(SpanStyle(color = colors.yellow)) { append(Glyphs.STAR + " ") }
+        row.timed?.let { withStyle(SpanStyle(color = colors.yellow)) { append("$it  ") } }
+        val style = when {
+            row.isProject && !row.done -> SpanStyle(color = colors.bright, fontWeight = FontWeight.Bold)
+            row.done -> SpanStyle(color = colors.dim, textDecoration = if (row.canceled) TextDecoration.LineThrough else null)
+            else -> SpanStyle(color = colors.foreground)
+        }
+        withStyle(style) { append(row.title) }
+        if (row.notes) withStyle(SpanStyle(color = colors.dim)) { append(" " + Glyphs.NOTES) }
+    }
+    Text(title)
+}
+
+/** The second line: the core's details, each with its glyph and in the terminal's color. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RowDetails(parts: List<RowDetail>) {
+    val colors = LocalColors.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        for (part in parts) {
+            val (glyph, color, name) = when (part.kind) {
+                DetailKind.CHECKLIST -> Triple(Glyphs.CHECKLIST, colors.dim, "checklist")
+                DetailKind.REPEAT -> Triple(Glyphs.REPEAT, colors.dim, "repeat")
+                DetailKind.REMINDER -> Triple(Glyphs.BELL, colors.yellow, "reminder")
+                DetailKind.DEADLINE -> Triple(Glyphs.FLAG, colors.dim, "deadline")
+                DetailKind.DUE -> Triple(Glyphs.FLAG, colors.red, "due")
+                DetailKind.TAGS, DetailKind.WHERE -> Triple(null, colors.dim, null)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (glyph != null) {
+                    Text(glyph, color = color, fontSize = 13.sp, modifier = Modifier.testTag("glyph-$name").semantics { hideFromAccessibility() })
+                    if (part.text.isNotEmpty()) Text(" ", fontSize = 13.sp)
+                }
+                if (part.text.isNotEmpty()) Text(part.text, color = color, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** "Completed", "Trashed"…, with Undo, once each: a line like the terminal's bottom line, for 4 seconds. */
 @Composable
 fun UndoBar(worker: CoreWorker, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
     val offer by worker.offer.collectAsState()
-    val snackbar = remember { SnackbarHostState() }
+    var shown by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(offer) {
         val message = offer ?: return@LaunchedEffect
-        val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
-        if (result == SnackbarResult.ActionPerformed) worker.undo()
+        shown = message
+        delay(4_000)
+        shown = null
         worker.offer.value = null
     }
-    SnackbarHost(snackbar, modifier)
+    shown?.let { message ->
+        Row(
+            modifier.fillMaxWidth().padding(start = 12.dp).background(colors.raised, MaterialTheme.shapes.small)
+                .padding(start = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(message, color = colors.foreground, modifier = Modifier.weight(1f))
+            FrameButton("Undo", main = true, onClick = {
+                shown = null
+                worker.offer.value = null
+                worker.undo()
+            })
+        }
+    }
 }
 
 /** A name being asked for in a list: a new heading or project, or a new name for this place. */

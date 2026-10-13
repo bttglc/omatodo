@@ -16,9 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -36,7 +35,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,11 +72,13 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             }
         }
     }
-    val field = TextStyle(color = colors.foreground, fontSize = 16.sp)
+    val field = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground)
 
     Column(
+        // In the terminal's pop-up frame.
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
-            .background(colors.raised, RoundedCornerShape(10.dp)).padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+            .background(colors.background, MaterialTheme.shapes.small).border(1.dp, colors.accent, MaterialTheme.shapes.small)
+            .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
             .testTag("open-todo"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,16 +87,14 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 Modifier.size(48.dp).clickable { onToggle(!detail.done) }.semantics { contentDescription = "$verb ${detail.title}" },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier.size(20.dp).border(1.5.dp, if (detail.isProject) colors.accent else colors.dim, CircleShape)
-                        .background(if (detail.done) colors.dim else colors.raised, CircleShape),
-                )
+                val glyph = if (detail.isProject && !detail.done) Glyphs.progress(0, 1) else Glyphs.check(detail.done, canceled = false)
+                Glyph(glyph, if (detail.isProject) colors.accent else colors.checkColor(detail.done, canceled = false), fontSize = 18.sp)
             }
             BasicTextField(
                 value = title,
                 onValueChange = { title = it.replace("\n", " ") },
                 singleLine = true,
-                textStyle = field.copy(fontWeight = FontWeight.Bold),
+                textStyle = field.copy(color = colors.bright, fontWeight = FontWeight.Bold),
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.weight(1f).testTag("open-title"),
             )
@@ -113,11 +111,11 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
         }
         Column(Modifier.padding(start = 48.dp)) {
             if (detail.`when`.isNotEmpty()) Detail(detail.`when`, colors.accent, onTap = onWhen)
-            detail.repeat?.let { Detail("↻ $it", colors.accent, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
-            detail.deadline?.let { Detail("Deadline: $it", colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }
+            detail.repeat?.let { Detail("${Glyphs.REPEAT} $it", colors.dim, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
+            detail.deadline?.let { Detail("${Glyphs.FLAG} $it", colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }
             if (detail.tags.isNotEmpty()) {
                 Row(Modifier.clickable { chooser = Chooser.Tags }.padding(vertical = 6.dp)) {
-                    for (tag in detail.tags) Text("#$tag", color = colors.cyan, modifier = Modifier.padding(end = 10.dp))
+                    for (tag in detail.tags) Text("#$tag", color = colors.dim, modifier = Modifier.padding(end = 10.dp))
                 }
             }
             Checklist(worker, id, detail.checklist, adding = addingItem) { addingItem = it }

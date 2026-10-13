@@ -286,6 +286,7 @@ fun CloseLine(title: String, onClose: () -> Unit) {
 fun TitleLine(
     title: String,
     modifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
     glyph: String? = null,
     glyphColor: Color = Color.Unspecified,
     glyphName: String? = null,
@@ -307,7 +308,7 @@ fun TitleLine(
         if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = 20.sp)
         Text(
             title, style = MaterialTheme.typography.titleLarge, color = colors.bright, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = suffix == null),
+            modifier = Modifier.weight(1f, fill = suffix == null).then(titleModifier),
         )
         if (suffix != null) {
             Text(

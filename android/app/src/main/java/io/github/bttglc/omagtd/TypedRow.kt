@@ -1,7 +1,6 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,10 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,7 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
@@ -90,8 +88,8 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
 
     Column(Modifier.fillMaxWidth().background(colors.raised).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(20.dp).border(1.5.dp, colors.dim, CircleShape))
+            Box(Modifier.padding(start = 9.dp).size(48.dp), contentAlignment = Alignment.Center) {
+                Glyph(Glyphs.CHECK_OPEN, colors.accent, fontSize = 18.sp)
             }
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 if (typed.isEmpty()) Text(hint, color = colors.dim)
@@ -103,7 +101,7 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
                         worker.preview(it.text, it.selection.end, typing.place)
                     },
                     singleLine = true,
-                    textStyle = TextStyle(color = colors.foreground, fontSize = 16.sp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.bright),
                     cursorBrush = SolidColor(colors.accent),
                     visualTransformation = Spans(if (typed.isEmpty()) emptyList() else preview?.spans ?: emptyList(), colors),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -118,10 +116,10 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
         val help = if (typed.isEmpty()) null else preview?.help
         if (!help.isNullOrEmpty()) {
-            Text(help, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 48.dp, end = 12.dp).testTag("meaning"))
+            Text(help, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 57.dp, end = 12.dp).testTag("meaning"))
         }
         question?.let { q ->
-            Row(Modifier.padding(start = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 57.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(q, color = colors.bright, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = { submit(true) }) { Text("Create") }
                 TextButton(onClick = { submit(false) }) { Text("Keep as text") }
@@ -138,10 +136,10 @@ class Spans(private val spans: List<SpanView>, private val colors: OmagtdColors)
                 val (start, end) = span.start.toInt() to span.end.toInt()
                 if (start < end && end <= text.length) {
                     val color = when (span.kind) {
-                        "project" -> colors.accent
-                        "area" -> colors.magenta
-                        "tag" -> colors.cyan
-                        else -> colors.yellow
+                        // As the terminal colors the typed line.
+                        "project", "area" -> colors.accent
+                        "tag" -> colors.magenta
+                        else -> colors.green
                     }
                     addStyle(SpanStyle(color = color), start, end)
                 }

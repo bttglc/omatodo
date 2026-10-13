@@ -1,6 +1,10 @@
 package io.github.bttglc.omagtd
 
 import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -193,5 +197,56 @@ class ScreensTest {
         assertEquals(Color(0xFF102030), colors.background)
         assertEquals(Color(0xFFFF8800), colors.accent)
         assertEquals(Color(0xFF808080), colors.dim)
+    }
+
+    private fun added(w: CoreWorker, line: String, place: String): Long = (w.core.add(line, place, true, w.clock.now()) as uniffi.omagtd_ffi.AddResult.Added).id
+
+    @Test
+    fun dueToDoShowsItsFlag() {
+        val w = worker()
+        added(w, "Pay rent by today", "anytime")
+        show(w, "anytime")
+        rule.onNodeWithTag("glyph-due", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("today", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun canceledShowsItsGlyph() {
+        val clock = TestClock()
+        val w = worker(clock)
+        val project = w.core.addProject("Garden", null, clock.now())
+        w.core.closeProject(project, true, true, clock.now())
+        clock.minutes = 24 * 60
+        show(w, "logbook")
+        rule.onNodeWithTag("glyph-canceled", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun titleLineCarriesTheGlyph() {
+        val w = worker()
+        show(w, "today")
+        rule.onNode(hasTestTag("glyph-today") and hasAnyAncestor(hasTestTag("title-line")), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun longRowWraps() {
+        val w = worker()
+        val id = added(w, "Renew the passport before the trip to the mountains #travel #papers #urgent by today", "anytime")
+        listOf("Photos", "Form", "Fee").forEach { w.core.addCheck(id, it, null, w.clock.now()) }
+        show(w, "anytime")
+        val title = rule.onNodeWithText("Renew the passport", substring = true, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val due = rule.onNodeWithText("today", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("details under the title: $title / $due", due.top >= title.bottom)
+        val box = rule.onNodeWithContentDescription("Complete Renew", substring = true).fetchSemanticsNode().boundsInRoot
+        val min = with(rule.density) { 48.dp.toPx() }
+        assertTrue("checkbox at least 48dp: $box", box.width >= min - 1 && box.height >= min - 1)
+    }
+
+    @Test
+    fun rowSpeechHasDetails() {
+        val w = worker()
+        added(w, "Buy milk #errands", "anytime")
+        show(w, "anytime")
+        rule.onNode(hasContentDescription("#errands", substring = true)).assertExists()
     }
 }

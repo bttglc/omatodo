@@ -155,8 +155,8 @@ fun TagsChooser(worker: CoreWorker, ids: List<Long>, given: List<String>, onDone
                             Modifier.fillMaxWidth().clickable { chosen = if (on) chosen - tag else chosen + tag }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (on) "✓" else "", color = colors.accent, modifier = Modifier.width(24.dp))
-                            Text("#$tag", color = colors.cyan)
+                            Glyph(Glyphs.check(on, canceled = false), colors.checkColor(on, canceled = false))
+                            Text("#$tag", color = colors.foreground)
                         }
                     }
                 }

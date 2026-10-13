@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,9 +77,9 @@ fun PlusButton(
             .semantics { contentDescription = "New to-do" },
     ) {
         Box(
-            Modifier.graphicsLayer { translationX = moved.x; translationY = moved.y }.size(56.dp).background(colors.accent, CircleShape),
+            Modifier.graphicsLayer { translationX = moved.x; translationY = moved.y }.size(56.dp).background(colors.accent, MaterialTheme.shapes.small),
             contentAlignment = Alignment.Center,
-        ) { Text("+", color = colors.background, fontSize = 30.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("+", color = colors.background, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -91,11 +91,11 @@ fun InboxTarget(modifier: Modifier = Modifier, over: Boolean, bounds: (Rect) -> 
         modifier
             .onGloballyPositioned { bounds(it.boundsInRoot()) }
             .size(64.dp)
-            .background(if (over) colors.accent else colors.raised, CircleShape)
-            .border(1.5.dp, colors.accent, CircleShape)
+            .background(if (over) colors.blue else colors.background, MaterialTheme.shapes.small)
+            .border(1.dp, colors.blue, MaterialTheme.shapes.small)
             .semantics { contentDescription = "Inbox target" },
         contentAlignment = Alignment.Center,
-    ) { Text("Inbox", color = if (over) colors.background else colors.accent, fontSize = 12.sp) }
+    ) { Text(Glyphs.list("inbox"), color = if (over) colors.background else colors.blue, fontSize = 22.sp) }
 }
 
 /**
