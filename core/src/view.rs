@@ -2,7 +2,7 @@
 
 use chrono::FixedOffset;
 
-pub use crate::details::{appointment_time, details, relative_day, today_star, Detail, DetailKind};
+pub use crate::details::{appointment_time, details, relative_day, shows_notes, today_star, Detail, DetailKind};
 
 use anyhow::Result;
 

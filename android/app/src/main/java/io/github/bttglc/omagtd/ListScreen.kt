@@ -499,12 +499,18 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
                 Modifier.padding(start = 9.dp).size(48.dp).clickable { onToggle(!row.done) }.semantics { contentDescription = "$verb ${row.title}" },
                 contentAlignment = Alignment.Center,
             ) {
+                val pie = row.progress?.takeIf { !row.done }
                 val (glyph, color) = when {
-                    row.isProject && !row.done -> Glyphs.progress(0, 1) to colors.accent
+                    pie != null -> Glyphs.progress(pie.done.toInt(), pie.total.toInt()) to colors.accent
                     row.isProject -> Glyphs.check(done = true, canceled = row.canceled) to colors.accent
                     else -> Glyphs.check(row.done, row.canceled) to colors.checkColor(row.done, row.canceled)
                 }
-                Glyph(glyph, color, name = if (row.canceled) "canceled" else null, fontSize = 18.sp)
+                val name = when {
+                    pie != null -> "progress-${pie.done}-${pie.total}"
+                    row.canceled -> "canceled"
+                    else -> null
+                }
+                Glyph(glyph, color, name = name, fontSize = 18.sp)
             }
             val spoken = row.parts.filter { it.text.isNotEmpty() }.joinToString(", ") { it.text }
             Column(

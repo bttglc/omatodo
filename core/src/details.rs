@@ -7,7 +7,7 @@ use crate::domain::repeat;
 use crate::domain::rules::{bucket, is_today, Bucket, Ctx};
 use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::Place;
-use crate::domain::task::{ListId, Status, Task};
+use crate::domain::task::{Kind, ListId, Status, Task};
 use crate::domain::world::World;
 
 /// What a part of a row's details is: each side picks its glyph and color by it.
@@ -74,6 +74,11 @@ pub fn details(task: &Task, place: Place, key: &SectionKey, world: &World, ctx: 
     parts
 }
 
+/// A to-do with notes carries the notes glyph (a project's notes are its subtitle instead).
+pub fn shows_notes(task: &Task) -> bool {
+    !task.notes.is_empty() && task.kind != Kind::Project
+}
+
 /// The time an open to-do with a day is set for, shown before its title.
 pub fn appointment_time(task: &Task) -> Option<NaiveTime> {
     task.reminder.filter(|_| task.start_date.is_some() && task.status == Status::Open)
@@ -132,7 +137,7 @@ mod tests {
     use crate::domain::sections::SectionKey;
     use crate::domain::sidebar::Place;
     use crate::domain::tag::{ChecklistItem, Tag};
-    use crate::domain::task::{Kind, ListId, Start, Task};
+    use crate::domain::task::{ListId, Start, Task};
     use crate::domain::world::World;
     use chrono::{FixedOffset, NaiveTime};
 
@@ -231,5 +236,15 @@ mod tests {
             parts,
             vec![Detail { kind: DetailKind::Tags, text: "#a #b".into() }, Detail { kind: DetailKind::Checklist, text: "1/2".into() }]
         );
+    }
+
+    #[test]
+    fn notes_glyph_for_any_notes() {
+        let mut t = todo(1);
+        assert!(!shows_notes(&t));
+        t.notes = "  ".into();
+        assert!(shows_notes(&t), "the terminal shows the glyph for any notes");
+        t.kind = Kind::Project;
+        assert!(!shows_notes(&t), "a project's notes are its subtitle, not a glyph");
     }
 }

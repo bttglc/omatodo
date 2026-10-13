@@ -7,7 +7,7 @@ use omagtd_core::domain::rules::{open_count, progress, Ctx};
 use omagtd_core::domain::sidebar::{place_title, sidebar_entries, Place, SidebarEntry};
 use omagtd_core::domain::task::{Kind, ListId, Status, Task};
 use omagtd_core::domain::world::World;
-use omagtd_core::view::{self, appointment_time, details, today_star, Row, View};
+use omagtd_core::view::{self, appointment_time, details, shows_notes, today_star, Row, View};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaceRow {
@@ -54,6 +54,13 @@ pub struct RowDetail {
     pub text: String,
 }
 
+/// How far along a project is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+}
+
 /// What a header stands for, which decides its glyph.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HeaderKind {
@@ -82,6 +89,8 @@ pub struct RowView {
     /// An appointment's time ("09:30"), shown before its title.
     pub timed: Option<String>,
     pub is_project: bool,
+    /// A project row's progress (its pie); none for other rows.
+    pub progress: Option<Progress>,
     /// What a header row stands for (`Plain` for other rows).
     pub header: HeaderKind,
     /// Where a new to-do dropped just below this row goes.
@@ -217,6 +226,7 @@ pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: 
                 notes: false,
                 timed: None,
                 is_project: false,
+                progress: None,
                 header: HeaderKind::Plain,
                 drop_below: below.clone(),
             };
@@ -240,9 +250,13 @@ pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: 
                         done: task.status != Status::Open,
                         canceled: task.status == Status::Canceled,
                         today: today_star(&task, place, ctx),
-                        notes: !task.notes.trim().is_empty() && task.kind != Kind::Project,
+                        notes: shows_notes(&task),
                         timed: appointment_time(&task).map(|t| t.format("%H:%M").to_string()),
                         is_project: task.kind == Kind::Project,
+                        progress: (task.kind == Kind::Project).then(|| {
+                            let (done, total) = progress(world, task.id);
+                            Progress { done: done as u32, total: total as u32 }
+                        }),
                         header: HeaderKind::Plain,
                         title: task.title,
                         drop_below: below.clone(),

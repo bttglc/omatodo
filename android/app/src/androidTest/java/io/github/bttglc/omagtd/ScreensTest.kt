@@ -249,4 +249,16 @@ class ScreensTest {
         show(w, "anytime")
         rule.onNode(hasContentDescription("#errands", substring = true)).assertExists()
     }
+
+    @Test
+    fun projectRowShowsItsProgress() {
+        val w = worker()
+        val project = w.core.addProject("Garden", null, w.clock.now())
+        w.core.setWhenChoice(listOf(project), uniffi.omagtd_ffi.WhenChoice.Today, w.clock.now())
+        val seeds = added(w, "Seeds +Garden", "inbox")
+        added(w, "Soil +Garden", "inbox")
+        w.core.setDone(seeds, true, true, w.clock.now())
+        show(w, "today")
+        rule.onNodeWithTag("glyph-progress-1-2", useUnmergedTree = true).assertExists()
+    }
 }

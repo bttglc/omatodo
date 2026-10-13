@@ -832,9 +832,9 @@ fn appointment_time_comes_first() {
 fn row_flags() {
     let p = fresh();
     let id = added(&p.app, "Read today", "inbox");
-    p.app.set_notes(id, "chapter 3".into(), at(0)).unwrap();
+    p.app.set_notes(id, " ".into(), at(0)).unwrap();
     let r = row(&p.app, "anytime", "Read");
-    assert!(r.today && r.notes && !r.canceled);
+    assert!(r.today && r.notes && !r.canceled, "any notes, as on the terminal");
     assert!(!row(&p.app, "today", "Read").today, "no star in Today itself");
     let project = p.app.add_project("Garden".into(), None, at(0)).unwrap();
     p.app.close_project(project, true, true, at(0)).unwrap();
@@ -857,4 +857,17 @@ fn header_kinds() {
     p.app.add_heading(format!("project:{project}"), "Walls".into(), at(0)).unwrap();
     let rows = p.app.view(format!("project:{project}"), at(0)).unwrap().rows;
     assert_eq!(rows.iter().find(|r| r.title == "Walls").unwrap().header, HeaderKind::Heading);
+}
+
+#[test]
+fn project_row_carries_progress() {
+    let p = fresh();
+    let project = p.app.add_project("Garden".into(), None, at(0)).unwrap();
+    p.app.set_when_choice(vec![project], WhenChoice::Today, at(0)).unwrap();
+    let a = added(&p.app, "Seeds +Garden", "inbox");
+    added(&p.app, "Soil +Garden", "inbox");
+    p.app.set_done(a, true, true, at(0)).unwrap();
+    assert_eq!(row(&p.app, "today", "Garden").progress, Some(Progress { done: 1, total: 2 }));
+    added(&p.app, "Idea", "inbox");
+    assert_eq!(row(&p.app, "inbox", "Idea").progress, None, "a to-do has none");
 }

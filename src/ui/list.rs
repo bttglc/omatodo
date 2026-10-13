@@ -14,7 +14,7 @@ use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::Place;
 use crate::domain::task::{Kind as TaskKind, ListId, Status, Task};
 use crate::theme::{list_color, Theme};
-use crate::view::{appointment_time, details, today_star, DetailKind};
+use crate::view::{appointment_time, details, shows_notes, today_star, DetailKind};
 
 /// Columns before a row's checkbox.
 const INDENT: usize = 2;
@@ -283,7 +283,7 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
 
     let meta = meta_spans(app, task, key);
     let meta_width: usize = meta.iter().map(|s| text::width(&s.content)).sum();
-    let notes = if task.notes.is_empty() || is_project { "" } else { icons::notes(icon_set) };
+    let notes = if shows_notes(task) { icons::notes(icon_set) } else { "" };
     let reserved = used
         + if notes.is_empty() { 0 } else { text::width(notes) + 1 }
         + if meta.is_empty() { 0 } else { meta_width + 2 };
