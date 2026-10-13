@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -146,5 +147,19 @@ class ReadabilityTest {
         for (label in listOf("Tick Photos", "Move Photos", "Remove Photos")) {
             rule.onNodeWithContentDescription(label).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
+    }
+
+    @Test
+    fun aScreenStopsAtItsWidestOnALargeScreen() {
+        val w = worker()
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = w.isIdle
+        })
+        w.open("today")
+        // A tablet's width, or a phone on its side.
+        rule.setContent { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredWidth(900.dp)) { OmagtdApp(w) } }
+        rule.waitForIdle()
+        val list = rule.onNodeWithTag("list").fetchSemanticsNode().boundsInRoot
+        assertEquals(Sizes.widest.value, dp(list.right - list.left), 1f)
     }
 }
