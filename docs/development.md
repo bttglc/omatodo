@@ -90,6 +90,10 @@ tools/android/setup.sh
 
 - **Build:** `cd android && ./gradlew assembleDebug`. Gradle first builds the core for arm64 with
   `tools/android/build-rust.sh` (into `target/android`) and writes its Kotlin bindings.
+- **Font:** the app carries Omarchy's font, JetBrains Mono Nerd Font Mono (Regular and Bold), cut
+  down to Latin, punctuation, box drawing and the glyphs omagtd draws. `tools/android/font.sh` makes
+  it again from the Nerd Fonts release (needs `uv`); add a glyph's codepoint there when the app
+  starts drawing a new one. Its license is `android/fonts/OFL.txt`.
 - **Emulator:** `tools/android/emulator.sh` (add `--window` to see it) starts Android 16 without
   Google services, as on GrapheneOS.
 - **Tests:** `cargo test -p omagtd-ffi` checks the phone's API without a phone; `cd android &&

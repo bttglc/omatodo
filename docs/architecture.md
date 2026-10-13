@@ -210,6 +210,12 @@ the app keeps no rule of its own.
   `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep
   one storage while the folder is picked later. `Palette.kt` maps a computer's Omarchy palette to
   Material's roles exactly.
+- **The look:** the phone draws as the terminal does. `Look.kt` holds Omarchy's font (JetBrains
+  Mono Nerd Font Mono, cut down to what omagtd draws, in `res/font/`), the terminal's glyphs and
+  their colors (`src/ui/icons.rs`, `theme::list_color`), and the shared pieces: the title line,
+  section headers with their rule, the pop-up frame every dialog and menu uses. A row's details
+  (tags, checklist, repeat, reminder, deadline, where it lives) are decided once, in
+  `core::view::details`; the terminal and the phone each draw the parts with their glyphs.
 - **No network:** the manifest asks for no internet permission; nothing is backed up.
 
 ## 13. Tests

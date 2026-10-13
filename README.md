@@ -215,10 +215,11 @@ copy one over `omagtd.db`.
 ## On your phone
 
 omagtd for Android shows the same lists and syncs with your computers through the same folder. It is
-made for GrapheneOS and runs on any Android 10 or newer, without Google services.
+made for GrapheneOS and runs on any Android 10 or newer, without Google services. It looks like omagtd
+in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
 
-- **Home:** every list with its count, then each area with its projects (a ring shows how far along
-  a project is). Tap one to open it; Back (or the ‹ at the top) returns. The ⋮ menu holds Sync and
+- **Home:** every list with its count, then each area with its projects (a pie shows how far along
+  a project is). Tap one to open it; Back (or the arrow at the top) returns. The ⋮ menu holds Sync and
   Theme.
 - **Projects, areas and headings:** on home, drag + under an area to make a project there (anywhere
   else: a project without an area), or ⋮ › New project / New area. Long-press a project on home to
@@ -234,8 +235,8 @@ made for GrapheneOS and runs on any Android 10 or newer, without Google services
   checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
   else, or Back, to close it; what you typed is kept.
 - **Repeats:** type one in When ("every monday") or with Repeat in the opened to-do ("every 2 weeks",
-  "3 days after"), its meaning shown as you type; tap ↻ to change it or stop repeating.
-- **Checklists:** in an opened to-do, tap an item's circle to tick it, edit its words in place, swipe
+  "3 days after"), its meaning shown as you type; tap the repeat line to change it or stop repeating.
+- **Checklists:** in an opened to-do, tap an item's box to tick it, edit its words in place, swipe
   it away (or ✕), drag its ≡ to reorder; the field at the end adds the next one.
 - **Swipes:** swipe a to-do right for When (Today, Tomorrow, a day, Someday, Clear, or type
   anything the computer's When takes, such as "fri 9am", its meaning shown as you type). Swipe left
