@@ -235,8 +235,10 @@ pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder,
 }
 
 /// What a line typed in `place` will do, said under it: "→ Kitchen · Tomorrow at 09:00 · #calls";
-/// `None` until the line says something beyond a title.
-pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day) -> Option<String> {
+/// `None` until the line says something beyond a title. A likely typo comes first, as "did you
+/// mean Kitchen?" and then `take`, how this app takes it (the terminal's key); with no `take`, the
+/// app offers it some other way and the line leaves it out.
+pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day, take: Option<&str>) -> Option<String> {
     let schedule = describe(&parsed.schedule, today);
     let marked = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
     if marked.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
@@ -245,8 +247,10 @@ pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day) ->
     let title = |place| crate::domain::sidebar::place_title(world, place);
     let new = |kind: SpanKind| parsed.new_names.iter().find(|n| n.kind == kind);
     // A likely typo comes first: it is what matters before Enter.
-    let mut parts: Vec<String> =
-        parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()).map(|(name, _)| format!("did you mean {name}? Tab")).collect();
+    let mut parts: Vec<String> = match take {
+        Some(take) => parsed.new_names.iter().filter_map(|n| n.suggestion.as_ref()).map(|(name, _)| format!("did you mean {name}? {take}")).collect(),
+        None => Vec::new(),
+    };
     match (new(SpanKind::Project), new(SpanKind::Area), marked) {
         (Some(project), area, marked) => {
             let area = area.map(|a| a.name.clone()).or(marked.map(title));

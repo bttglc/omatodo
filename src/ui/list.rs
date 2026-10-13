@@ -193,7 +193,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                 if new_row.is_none() {
                     lines.push((
                         Line::styled(
-                            format!("{}{message}", " ".repeat(INDENT + 2)),
+                            format!("{}{message}{}", " ".repeat(INDENT + 2), empty_keys(app.place(), message)),
                             Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC),
                         ),
                         Kind::Plain,
@@ -209,6 +209,18 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
         push_new_row(&mut lines, editor);
     }
     lines
+}
+
+/// The keys that fill an empty project or area, after the core's words for it.
+fn empty_keys(place: Place, message: &str) -> &'static str {
+    if message != crate::view::empty_message(place) {
+        return "";
+    }
+    match place {
+        Place::Project(_) => " — press n to add one",
+        Place::Area(_) => " — n adds a to-do, P a project",
+        Place::List(_) => "",
+    }
 }
 
 fn header_line(app: &App, theme: &Theme, icon_set: Icons, title: &str, key: &SectionKey, width: usize) -> Line<'static> {

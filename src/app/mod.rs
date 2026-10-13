@@ -788,7 +788,7 @@ impl App {
     /// Where the new to-do being typed will go, when markers or a date say something.
     pub fn new_todo_preview(&self) -> Option<String> {
         let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        crate::capture::meaning(&self.parse_title(editor.text()), self.place, &self.world, self.ctx.today)
+        crate::capture::meaning(&self.parse_title(editor.text()), self.place, &self.world, self.ctx.today, Some("Tab"))
     }
 
     /// omagtd was updated on disk: the key bar says to reopen it.

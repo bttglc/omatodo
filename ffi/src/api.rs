@@ -155,6 +155,18 @@ pub struct LinePreview {
     pub spans: Vec<SpanView>,
     /// The line under the capture bar: what the line means, a hint, or the legend.
     pub help: String,
+    /// What a tap can put in the line: the names the word being typed can complete to, or the
+    /// name a likely typo meant (where the computer takes them with Tab).
+    pub choices: Vec<LineChoice>,
+}
+
+/// A tap that puts `text` in the line in place of `start..end` (UTF-16 indices).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LineChoice {
+    pub label: String,
+    pub start: u32,
+    pub end: u32,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -630,8 +642,35 @@ impl Omagtd {
             })
             .collect();
         let byte = line.char_indices().map(|(i, _)| i).chain([line.len()]).find(|i| line[..*i].encode_utf16().count() as u32 >= cursor).unwrap_or(line.len());
-        let help = phone_words(title::Help::pick(&line[..byte], &places, meaning(&parsed, place, &world, at.today())).text());
-        Ok(LinePreview { spans, help })
+        let before = &line[..byte];
+        // The word at the cursor completes to these names (the computer's Tab), each a tap; they
+        // replace the line's hint. Else a likely typo's name, a tap away.
+        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let names = if before.ends_with(char::is_whitespace) { Vec::new() } else { title::completions(&before[start..], &places) };
+        let mut choices: Vec<LineChoice> = names
+            .iter()
+            .take(6)
+            .map(|name| LineChoice { label: name.clone(), start: utf16(start), end: utf16(byte), text: format!("{name} ") })
+            .collect();
+        if names.is_empty() {
+            choices.extend(parsed.new_names.iter().filter_map(|new| {
+                let (name, range) = new.suggestion.as_ref()?;
+                let sigil = match new.kind {
+                    SpanKind::Area => '%',
+                    SpanKind::Tag => '#',
+                    _ => '+',
+                };
+                Some(LineChoice { label: format!("did you mean {name}?"), start: utf16(range.start), end: utf16(range.end), text: format!("{sigil}{name}") })
+            }));
+        }
+        let help = if names.is_empty() {
+            phone_words(title::Help::pick(before, &places, meaning(&parsed, place, &world, at.today(), None)).text())
+        } else if names.len() > choices.len() {
+            format!("…and {} more: type on to narrow them", names.len() - choices.len())
+        } else {
+            String::new()
+        };
+        Ok(LinePreview { spans, help, choices })
     }
 
     /// Adds the to-do a line describes, typed in `place` (see `capture::add_in`).

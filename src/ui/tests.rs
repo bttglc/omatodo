@@ -1026,3 +1026,11 @@ fn theme_row_says_which_is_showing() {
     assert!(screen.contains("By the system · dark"), "{screen}");
     assert!(screen.contains("Light theme") && screen.contains("Dark theme"), "{screen}");
 }
+
+#[test]
+fn an_empty_project_says_which_key_adds() {
+    let mut app = seeded();
+    keys(&mut app, "PGarden\n");
+    let screen = render(&app, 100, 20);
+    assert!(screen.contains("No to-dos yet — press n to add one"), "the terminal names its key:\n{screen}");
+}

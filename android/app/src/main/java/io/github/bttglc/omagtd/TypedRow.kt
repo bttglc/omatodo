@@ -1,5 +1,8 @@
 package io.github.bttglc.omagtd
 
+import uniffi.omagtd_ffi.LineChoice
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +51,7 @@ import uniffi.omagtd_ffi.SpanView
  * under it says what it means. Done adds it and opens a fresh row just after it; an empty Done,
  * Back or ✕ closes it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
     val colors = LocalColors.current
@@ -64,6 +68,18 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
     fun close() {
         worker.typing.value = null
         worker.preview.value = null
+    }
+
+    /** A tapped choice goes into the line in place of the words it completes or corrects. */
+    fun take(choice: LineChoice) {
+        val text = field.text
+        val (start, end) = choice.start.toInt().coerceIn(0, text.length) to choice.end.toInt().coerceIn(0, text.length)
+        val changed = text.substring(0, start) + choice.text + text.substring(end)
+        val cursor = start + choice.text.length
+        field = TextFieldValue(changed, TextRange(cursor))
+        question = null
+        worker.preview(changed, cursor, typing.place)
+        focus.requestFocus()
     }
 
     fun submit(createNew: Boolean?) {
@@ -110,6 +126,13 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
                 Modifier.size(48.dp).clickable { close() }.semantics { contentDescription = "Close the new to-do" },
                 contentAlignment = Alignment.Center,
             ) { Text("✕", color = colors.dim) }
+        }
+        // What a tap can put in the line: names to complete the word to, or what a typo meant.
+        val choices = if (typed.isEmpty()) emptyList() else preview?.choices ?: emptyList()
+        if (choices.isNotEmpty()) {
+            FlowRow(Modifier.padding(start = lead() - 12.dp, end = Sizes.edge).testTag("choices")) {
+                for (choice in choices) FrameButton(choice.label, onClick = { take(choice) })
+            }
         }
         val help = if (typed.isEmpty()) null else preview?.help
         if (!help.isNullOrEmpty()) {

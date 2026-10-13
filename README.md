@@ -238,8 +238,9 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
 - **Adding:** tap + for a new to-do at the end of the list, or drag + to where it should go:
   between two rows, under a heading, onto a day in Upcoming, or onto the Inbox target that shows at
   the bottom left. It is a row you type in place, read as the computer reads a line: the line under
-  it says what it will do, and a new project, area or tag is asked about first. Done adds it and
-  opens the next row; ✕ or Back closes it.
+  it says what it will do, and a new project, area or tag is asked about first. After `+`, `%` or
+  `#`, the matching names show under it: tap one to put it in (and a likely typo's name the same
+  way). Done adds it and opens the next row; ✕ or Back closes it.
 - **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
   checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
   else, or Back, to close it; what you typed is kept.

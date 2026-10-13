@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.performTouchInput
@@ -295,5 +296,25 @@ class ScreensTest {
         dark = true
         rule.waitForIdle()
         assertEquals("switches without a restart", Color(0xFF1A1B26), corner())
+    }
+
+    @Test
+    fun aTapPutsANameInTheLine() {
+        val w = worker()
+        w.core.addProject("Garden", null, w.clock.now())
+        w.core.addProject("Kitchen", null, w.clock.now())
+        show(w)
+        rule.onNodeWithContentDescription("New to-do").performClick()
+        // The names the word completes to, where the computer would take them with Tab.
+        type("Call +Gar")
+        rule.onNodeWithText("+Garden").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Call +Garden ")).assertExists()
+        // A likely typo's name, a tap away.
+        rule.onNode(hasSetTextAction()).performTextReplacement("Buy +Kitchn paint")
+        rule.waitForIdle()
+        rule.onNodeWithText("did you mean Kitchen?").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Buy +Kitchen paint")).assertExists()
     }
 }

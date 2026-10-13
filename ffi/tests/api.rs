@@ -899,3 +899,38 @@ fn the_pair_comes_back() {
     p.app.start_palette_pair().unwrap();
     assert_eq!(p.app.palette_choice(), PaletteChoice::Pair { light: "catppuccin-latte".into(), dark: "tokyo-night".into() }, "the pair chosen before");
 }
+
+#[test]
+fn an_empty_project_or_area_says_what_to_tap_not_what_to_press() {
+    let p = fresh();
+    let area = p.app.add_area("Home".into(), at(0)).unwrap();
+    let project = p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
+    for (place, said) in [(format!("project:{project}"), "No to-dos yet — tap + to add one"), (format!("area:{area}"), "Nothing in this area yet — tap + to add a to-do")] {
+        let rows = p.app.view(place.clone(), at(0)).unwrap().rows;
+        let empty = rows.iter().find(|r| r.kind == RowKind::Empty).unwrap_or_else(|| panic!("{place}: an empty row"));
+        assert_eq!(empty.title, said);
+    }
+}
+
+#[test]
+fn names_being_typed_are_offered_to_tap() {
+    let p = fresh();
+    p.app.add_project("Garden".into(), None, at(0)).unwrap();
+    p.app.add_project("Gardening club".into(), None, at(0)).unwrap();
+    let line = "Call +Gar";
+    let preview = p.app.preview(line.into(), 9, "inbox".into(), at(0)).unwrap();
+    let offered: Vec<_> = preview.choices.iter().map(|c| (c.label.as_str(), c.start, c.end, c.text.as_str())).collect();
+    assert_eq!(offered, vec![("+Garden", 5, 9, "+Garden "), ("+Gardening club", 5, 9, "+Gardening club ")], "a tap puts the name in, then a space");
+    assert_eq!(preview.help, "", "the names are the choices, not a line too");
+}
+
+#[test]
+fn a_likely_typo_is_a_tap_away_and_names_no_key() {
+    let p = fresh();
+    p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
+    let line = "Buy +Kitchn paint";
+    let preview = p.app.preview(line.into(), line.len() as u32, "inbox".into(), at(0)).unwrap();
+    let choice = preview.choices.first().expect("did you mean Kitchen?");
+    assert_eq!((choice.label.as_str(), choice.start, choice.end, choice.text.as_str()), ("did you mean Kitchen?", 4, 11, "+Kitchen"));
+    assert!(!preview.help.contains("Tab") && !preview.help.contains("did you mean"), "said by the choice, not the line: {}", preview.help);
+}
