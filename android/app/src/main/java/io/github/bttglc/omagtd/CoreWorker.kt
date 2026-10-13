@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.omagtd_ffi.AddResult
 import uniffi.omagtd_ffi.DoneResult
+import uniffi.omagtd_ffi.EditResult
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.LinePreview
 import uniffi.omagtd_ffi.ListScreen
@@ -75,6 +76,8 @@ class CoreWorker(
     val places = MutableStateFlow<List<PlaceRow>>(emptyList())
     val palettes = MutableStateFlow(uniffi.omagtd_ffi.Palettes(null, null))
     val preview = MutableStateFlow<LinePreview?>(null)
+    /** What the opened to-do's edited title means. */
+    val titlePreview = MutableStateFlow<LinePreview?>(null)
     /** "Completed · Undo" and the like, shown once. */
     val offer = MutableStateFlow<String?>(null)
     /** A problem in a line (the core's words), shown until the next refresh. */
@@ -209,6 +212,28 @@ class CoreWorker(
             val (text, at, list) = typed.getAndSet(null) ?: return@run null
             core.preview(text, at.toUInt(), list, clock.now())
         }) { if (it != null) preview.value = it }
+    }
+
+    private val titleTyped = AtomicReference<Triple<Long, String, Int>?>(null)
+
+    /** What an opened to-do's edited title means; only the newest line is read. */
+    fun previewTitle(id: Long, line: String, cursor: Int) {
+        if (titleTyped.getAndSet(Triple(id, line, cursor)) != null) return
+        run({ core ->
+            val (task, text, at) = titleTyped.getAndSet(null) ?: return@run null
+            core.editPreview(task, text, at.toUInt(), clock.now())
+        }) { if (it != null) titlePreview.value = it }
+    }
+
+    /** Saves an opened to-do's edited title, read as a new line is; [done] hears a question first. */
+    fun edit(id: Long, line: String, createNew: Boolean?, done: (EditResult) -> Unit = {}) {
+        run({ core -> core.edit(id, line, createNew, clock.now()) }) { result ->
+            done(result)
+            if (result is EditResult.Done) {
+                refresh()
+                soon()
+            }
+        }
     }
 
     /** Adds a typed line where the + button was dropped (or at the end); in a list narrowed to a tag, with that tag. */

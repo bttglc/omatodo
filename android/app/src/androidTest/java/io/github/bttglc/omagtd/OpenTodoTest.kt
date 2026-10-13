@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -85,6 +86,49 @@ class OpenTodoTest {
         val detail = w.core.detail(id, clock.now())
         assertEquals("Alpha two", detail.title)
         assertEquals("Bring the list", detail.notes)
+    }
+
+    /** The title reads as a new line does: markers move it, a schedule sets When, Done applies it. */
+    @Test
+    fun anEditedTitleReadsAsALine() {
+        val w = worker()
+        w.core.addProject("Kitchen", null, clock.now())
+        val id = w.added("Alpha")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("open-title").performTextReplacement("Alpha +Kitchen 9am")
+        rule.waitForIdle()
+        rule.onNodeWithTag("open-meaning").assert(hasText("→ Kitchen", substring = true))
+        rule.onNodeWithTag("open-title").performImeAction()
+        rule.waitForIdle()
+        val detail = w.core.detail(id, clock.now())
+        assertEquals("Alpha" to "Kitchen", detail.title to detail.placeTitle)
+        assertTrue(detail.`when`, detail.`when`.contains("09:00"))
+        rule.onNodeWithTag("open-title").assert(hasText("Alpha"))
+    }
+
+    /** A new name is asked about before anything is made; closing keeps its words as text. */
+    @Test
+    fun anEditedTitleAsksBeforeMakingANewName() {
+        val w = worker()
+        val id = w.added("Alpha")
+        w.added("Beta")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("open-title").performTextReplacement("Alpha +Garden")
+        rule.onNodeWithTag("open-title").performImeAction()
+        rule.waitForIdle()
+        rule.onNodeWithText("Create project \"Garden\"?").assertIsDisplayed()
+        rule.onNodeWithText("Create").performClick()
+        rule.waitForIdle()
+        assertEquals("Garden", w.core.detail(id, clock.now()).placeTitle)
+
+        val beta = w.core.view("today", clock.now()).rows.first { it.title == "Beta" }.id
+        openRow("Beta") // outside the card: closes it
+        openRow("Beta")
+        rule.onNodeWithTag("open-title").performTextReplacement("Beta +Shed")
+        openRow("Alpha") // outside the card: closes it
+        assertEquals("Beta +Shed", w.core.detail(beta, clock.now()).title)
     }
 
     /** A to-do arriving above an opened one (a sync, the linger) leaves its typing where it is. */

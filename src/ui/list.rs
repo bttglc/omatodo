@@ -138,11 +138,11 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
     };
 
     let mut lines = Vec::new();
-    // The new row colors what it recognized, and the line under it says what that means.
-    let new_spans = app.new_todo_spans();
-    let push_new_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
-        lines.push(editing_line(theme, icon_set, editor, width, &new_spans));
-        if let Some(help) = app.new_todo_help() {
+    // The title being typed colors what it recognized, and the line under it says what that means.
+    let line_spans = app.line_spans();
+    let push_typed_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
+        lines.push(editing_line(theme, icon_set, editor, width, &line_spans));
+        if let Some(help) = app.line_help() {
             let indent = INDENT + text::width(icons::checkbox(icon_set, Status::Open)) + 1;
             for line in super::help_lines(theme, &help, indent, width, 3) {
                 lines.push((line, Kind::Help));
@@ -154,7 +154,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
         let is_selected = Some(i) == selected;
         let highlight = is_selected && list_focused && new_row.is_none();
         if is_selected && let Some((true, editor)) = new_row {
-            push_new_row(&mut lines, editor);
+            push_typed_row(&mut lines, editor);
         }
         match row {
             Row::Header(title, key) => {
@@ -179,7 +179,7 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
                 if let Some((id, editor)) = editing_existing
                     && id == task.id
                 {
-                    lines.push(editing_line(theme, icon_set, editor, width, &[]));
+                    push_typed_row(&mut lines, editor);
                 } else {
                     let kind = if highlight { Kind::Selected } else { Kind::Plain };
                     lines.push((task_line(app, theme, icon_set, task, key, width), kind));
@@ -202,11 +202,11 @@ fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<L
             }
         }
         if is_selected && let Some((false, editor)) = new_row {
-            push_new_row(&mut lines, editor);
+            push_typed_row(&mut lines, editor);
         }
     }
     if selected.is_none() && let Some((_, editor)) = new_row {
-        push_new_row(&mut lines, editor);
+        push_typed_row(&mut lines, editor);
     }
     lines
 }

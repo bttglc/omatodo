@@ -327,6 +327,8 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             let (name, hint) = match mode {
                 Mode::EditTitle(_, crate::app::Target::New { .. }) if app.asking() => ("NEW", "Enter creates · Esc back to the line"),
                 Mode::EditTitle(_, crate::app::Target::New { .. }) => ("NEW", "Enter save · Esc cancel · Tab completes +project %area #tag"),
+                Mode::EditTitle(..) if app.asking() => ("EDIT", "Enter creates · Esc back to the line"),
+                Mode::EditTitle(..) if app.typing_line() => ("EDIT", "Enter save · Esc cancel · Tab completes +project %area #tag"),
                 Mode::EditTitle(..) => ("EDIT", "Enter save · Esc cancel"),
                 Mode::EditNotes(..) => ("NOTES", "Ctrl-S save · Esc Esc discard · Ctrl-O open in $EDITOR"),
                 Mode::Confirm(_) => ("CONFIRM", "y yes · any other key no"),

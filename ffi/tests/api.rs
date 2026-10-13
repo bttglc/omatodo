@@ -934,3 +934,38 @@ fn a_likely_typo_is_a_tap_away_and_names_no_key() {
     assert_eq!((choice.label.as_str(), choice.start, choice.end, choice.text.as_str()), ("did you mean Kitchen?", 4, 11, "+Kitchen"));
     assert!(!preview.help.contains("Tab") && !preview.help.contains("did you mean"), "said by the choice, not the line: {}", preview.help);
 }
+
+#[test]
+fn an_edited_title_reads_as_a_new_line() {
+    let p = fresh();
+    p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
+    let AddResult::Added { id, .. } = p.app.add("Buy paint".into(), "inbox".into(), None, at(0)).unwrap() else { panic!() };
+    let line = "Buy blue paint +Kitchen tomorrow 9am";
+    let preview = p.app.edit_preview(id, line.into(), line.encode_utf16().count() as u32, at(1)).unwrap();
+    assert!(preview.spans.iter().any(|s| s.kind == "project"));
+    assert_eq!(preview.help, "→ Kitchen · Tomorrow at 09:00");
+    assert_eq!(p.app.edit(id, line.into(), None, at(1)).unwrap(), EditResult::Done { title: "Buy blue paint".into() }, "the title it kept, for the field");
+    let detail = p.app.detail(id, at(1)).unwrap();
+    assert_eq!((detail.title.as_str(), detail.place_title.as_str(), detail.when.as_str()), ("Buy blue paint", "Kitchen", "Tomorrow at 09:00"));
+    assert!(p.app.undo(at(2)).unwrap());
+    let detail = p.app.detail(id, at(2)).unwrap();
+    assert_eq!((detail.title.as_str(), detail.when.as_str()), ("Buy paint", ""), "one undo puts it all back");
+}
+
+#[test]
+fn an_edited_title_naming_something_new_asks_first() {
+    let p = fresh();
+    let AddResult::Added { id, .. } = p.app.add("Plan trip".into(), "inbox".into(), None, at(0)).unwrap() else { panic!() };
+    let line = "Plan trip +Holiday";
+    assert_eq!(p.app.edit(id, line.into(), None, at(1)).unwrap(), EditResult::Ask { question: "Create project \"Holiday\"?".into() });
+    assert_eq!(p.app.edit(id, line.into(), Some(true), at(1)).unwrap(), EditResult::Done { title: "Plan trip".into() });
+    assert_eq!(p.app.detail(id, at(1)).unwrap().place_title, "Holiday");
+}
+
+#[test]
+fn a_projects_title_has_no_line_preview() {
+    let p = fresh();
+    let kitchen = p.app.add_project("Kitchen".into(), None, at(0)).unwrap();
+    let preview = p.app.edit_preview(kitchen, "Kitchen tomorrow".into(), 16, at(0)).unwrap();
+    assert!(preview.spans.is_empty() && preview.help.is_empty() && preview.choices.is_empty());
+}

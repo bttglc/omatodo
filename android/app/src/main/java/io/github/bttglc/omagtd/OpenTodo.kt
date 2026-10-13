@@ -42,6 +42,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import uniffi.omagtd_ffi.EditResult
+import uniffi.omagtd_ffi.LineChoice
 import uniffi.omagtd_ffi.MoveRow
 import uniffi.omagtd_ffi.TaskDetail
 
@@ -53,13 +65,19 @@ private enum class Chooser { Deadline, Tags, Move, Repeat }
 
 /**
  * A to-do opened in place: its title and notes (saved when it closes), its details with buttons to
- * add the missing ones, and Move and Trash. [onWhen] opens the When chooser.
+ * add the missing ones, and Move and Trash. [onWhen] opens the When chooser. The title reads as a
+ * new to-do's line does (`+project`, `%area`, `#tag`, a schedule), its meaning shown as it changes;
+ * Done applies it, asking first about a new name (closing keeps such words as text).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onToggle: (Boolean) -> Unit = {}, onWhen: () -> Unit) {
     val colors = LocalColors.current
     val id = detail.id
-    var title by remember(id) { mutableStateOf(detail.title) }
+    var title by remember(id) { mutableStateOf(TextFieldValue(detail.title, TextRange(detail.title.length))) }
+    var question by remember(id) { mutableStateOf<String?>(null) }
+    val preview by worker.titlePreview.collectAsState()
+    val focusManager = LocalFocusManager.current
     var notes by remember(id) { mutableStateOf(detail.notes) }
     var chooser by remember(id) { mutableStateOf<Chooser?>(null) }
     var addingItem by remember(id) { mutableStateOf(false) }
@@ -68,17 +86,51 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
     val saved by rememberUpdatedState(detail)
     DisposableEffect(id) {
         onDispose {
-            val (t, n) = typedTitle.trim() to typedNotes
+            val (t, n) = typedTitle.text.trim() to typedNotes
             val newTitle = t.isNotEmpty() && t != saved.title
             if (newTitle || n != saved.notes) {
                 worker.change { core, at ->
-                    if (newTitle) core.setTitle(id, t, at)
+                    // Not asked about: a new name's words stay text.
+                    if (newTitle) core.edit(id, t, false, at)
                     if (n != saved.notes) core.setNotes(id, n, at)
                 }
             }
+            worker.titlePreview.value = null
         }
     }
     val field = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground)
+    // The meaning shows once the title changes: an unchanged one is only its words.
+    val changed = title.text.trim() != detail.title
+
+    fun typed(value: TextFieldValue) {
+        title = value
+        question = null
+        worker.previewTitle(id, value.text, value.selection.end)
+    }
+
+    /** A tapped choice goes into the title in place of the words it completes or corrects. */
+    fun take(choice: LineChoice) {
+        val text = title.text
+        val (start, end) = choice.start.toInt().coerceIn(0, text.length) to choice.end.toInt().coerceIn(0, text.length)
+        val cursor = start + choice.text.length
+        typed(TextFieldValue(text.substring(0, start) + choice.text + text.substring(end), TextRange(cursor)))
+    }
+
+    fun submitTitle(createNew: Boolean?) {
+        val line = title.text.trim()
+        if (line.isEmpty() || line == detail.title) return
+        worker.edit(id, line, createNew) { result ->
+            when (result) {
+                is EditResult.Ask -> question = result.question
+                is EditResult.Done -> {
+                    question = null
+                    title = TextFieldValue(result.title, TextRange(result.title.length))
+                    focusManager.clearFocus()
+                }
+                EditResult.Nothing -> question = null
+            }
+        }
+    }
 
     Column(
         // In the terminal's pop-up frame.
@@ -97,15 +149,40 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             )
             BasicTextField(
                 value = title,
-                // A long title wraps, so all of it shows; Enter still never makes a second line.
-                onValueChange = { title = it.replace("\n", " ") },
+                // A long title wraps, so all of it shows; Enter is Done, never a second line.
+                onValueChange = { typed(it.copy(text = it.text.replace("\n", " "))) },
                 singleLine = false,
                 textStyle = field.copy(color = colors.bright, fontWeight = FontWeight.Bold),
                 cursorBrush = SolidColor(colors.accent),
+                visualTransformation = Spans(if (changed) preview?.spans.orEmpty() else emptyList(), colors),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submitTitle(null) }),
                 modifier = Modifier.weight(1f).testTag("open-title"),
             )
         }
         val words = lead() - frame
+        if (changed) {
+            // As under a new to-do: names a tap puts in, then what the title will do.
+            val choices = preview?.choices.orEmpty()
+            if (choices.isNotEmpty()) {
+                FlowRow(Modifier.padding(start = words - 12.dp).testTag("open-choices")) {
+                    for (choice in choices) FrameButton(choice.label, onClick = { take(choice) })
+                }
+            }
+            val help = preview?.help
+            if (!help.isNullOrEmpty()) {
+                Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = words, bottom = 4.dp).testTag("open-meaning"))
+            }
+        }
+        question?.let { q ->
+            Column(Modifier.padding(start = words, top = 4.dp, bottom = 8.dp)) {
+                Text(q, color = colors.bright, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FrameButton("Keep as text", onClick = { submitTitle(false) })
+                    FrameButton("Create", onClick = { submitTitle(true) }, main = true)
+                }
+            }
+        }
         Box(Modifier.padding(start = words, bottom = 8.dp)) {
             if (notes.isEmpty()) Text("Notes", color = colors.dim)
             BasicTextField(
