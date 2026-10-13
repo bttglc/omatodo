@@ -1,5 +1,9 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.IndicationNodeFactory
@@ -205,13 +209,37 @@ fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: 
     }
 }
 
-/** One of several choices: its box on the screen's edge (less [inset] in a frame), ticked when it is the one chosen. */
+/**
+ * One of several choices that exclude each other: a radio button (a ring, and a dot in it when
+ * chosen) on the screen's edge (less [inset] in a frame). The accent when chosen, the foreground
+ * when not; as large as a glyph, so it grows with the phone's font size. A checkbox is for picking
+ * several, a switch for one setting turned on or off.
+ */
 @Composable
-fun OptionBox(chosen: Boolean, inset: Dp = 0.dp) {
+fun RadioMark(chosen: Boolean, inset: Dp = 0.dp) {
     val colors = LocalColors.current
-    LeadGlyph(
-        Glyphs.check(chosen, canceled = false), colors.checkColor(chosen, canceled = false),
-        name = if (chosen) "chosen" else "not-chosen", inset = inset,
+    val size = with(LocalDensity.current) { Sizes.glyph.toDp() }
+    Box(Modifier.width(lead() - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
+        Canvas(Modifier.size(size).testTag(if (chosen) "radio-chosen" else "radio-not-chosen").semantics { hideFromAccessibility() }) {
+            val ring = 2.dp.toPx()
+            val color = if (chosen) colors.accent else colors.foreground
+            drawCircle(color, radius = (this.size.minDimension - ring) / 2, style = Stroke(ring))
+            if (chosen) drawCircle(color, radius = this.size.minDimension / 4)
+        }
+    }
+}
+
+/** A setting turned on or off at once: a switch in the palette's colors (the accent when on). */
+@Composable
+fun OnOffSwitch(on: Boolean) {
+    val colors = LocalColors.current
+    // The row is the control (label and all), so the switch itself takes no taps.
+    Switch(
+        checked = on, onCheckedChange = null, modifier = Modifier.testTag("switch"),
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = colors.background, checkedTrackColor = colors.accent, checkedBorderColor = colors.accent,
+            uncheckedThumbColor = colors.dim, uncheckedTrackColor = colors.background, uncheckedBorderColor = colors.dim,
+        ),
     )
 }
 

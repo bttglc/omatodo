@@ -225,7 +225,9 @@ the app keeps no rule of its own.
   size (`Sizes`: three sizes of type, glyphs sized to the words beside them, spacing on 4dp steps,
   the column a row's words start in), so all screens line up; screens never set their own text size
   (a unit test checks). Sizes are in sp and dp only: the phone's own font and display size scale
-  them, nothing scales with the screen's width. A row's details
+  them, nothing scales with the screen's width. Choices follow one rule: a radio button for one of
+  several (one unbroken list), a checkbox for any number (tags, a checklist, a to-do), a switch for
+  a setting that turns on or off at once. A row's details
   (tags, checklist, repeat, reminder, deadline, where it lives) are decided once, in
   `core::view::details`; the terminal and the phone each draw the parts with their glyphs.
 - **No network:** the manifest asks for no internet permission; nothing is backed up.

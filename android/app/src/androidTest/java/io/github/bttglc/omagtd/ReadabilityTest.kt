@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
@@ -126,17 +128,25 @@ class ReadabilityTest {
     }
 
     @Test
-    fun everyOptionShowsItsBox() {
+    fun oneOfSeveralIsARadioAndOnOffIsASwitch() {
         val w = worker()
         show(w, place = null)
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Settings").performClick()
         rule.waitForIdle()
-        // Two choices for when completed to-dos leave, three for how dates are typed: one ticked each.
-        assertEquals(2, rule.onAllNodesWithTag("glyph-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(3, rule.onAllNodesWithTag("glyph-not-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
-        val box = boundsOf("glyph-chosen")
-        assertEquals("the box on the left, at the edge", Sizes.edge.value, dp(box.left), 1f)
+        // Two choices for when completed to-dos leave, three for how dates are typed: one dot each.
+        assertEquals(2, rule.onAllNodesWithTag("radio-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(3, rule.onAllNodesWithTag("radio-not-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals("no checkbox for a choice of one", 0, rule.onAllNodesWithTag("glyph-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val dot = boundsOf("radio-chosen")
+        assertEquals("the dot on the left, at the edge", Sizes.edge.value, dp(dot.left), 1f)
+        // Reminders and the deadline notice turn on and off at once: switches, at the right.
+        val width = rule.onNodeWithTag("settings").fetchSemanticsNode().boundsInRoot.right
+        val switches = rule.onAllNodesWithTag("switch", useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(2, switches.size)
+        for (s in switches) assertEquals("at the right edge", Sizes.edge.value, dp(width - s.boundsInRoot.right), 1f)
+        rule.onNodeWithText("Reminders").assertIsOn().performClick()
+        rule.onNodeWithText("Reminders").assertIsOff()
     }
 
     @Test
@@ -215,5 +225,14 @@ class ReadabilityTest {
             val node = rule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
             assertTrue("\"$label\" inside its cell", node.boundsInRoot.right <= node.parent!!.boundsInRoot.right)
         }
+    }
+
+    @Test
+    fun theThemesChoicesAreOneUnbrokenList() {
+        // One choice among all of them, so no subhead splits it (NN/g: radio lists must appear unified).
+        rule.setContent { PaletteList(listOf("latte", "nord"), uniffi.omagtd_ffi.PaletteChoice.One("nord"), onClose = {}, onChoose = {}) }
+        rule.onNodeWithTag("section-rule", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(1, rule.onAllNodesWithTag("radio-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(3, rule.onAllNodesWithTag("radio-not-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

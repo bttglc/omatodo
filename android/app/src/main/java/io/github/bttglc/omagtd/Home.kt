@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
@@ -267,7 +268,8 @@ fun PaletteList(
     var side by remember { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
         TitleLine("Theme", onBack = onClose)
-        LazyColumn {
+        // Following the computer, the pair and each palette are one choice.
+        LazyColumn(Modifier.selectableGroup()) {
             item { Choice("Follow the computer", chosen = choice == PaletteChoice.Follow) { onChoose(null) } }
             item { Choice("Light and dark with the phone", chosen = choice is PaletteChoice.Pair) { onPair() } }
             (choice as? PaletteChoice.Pair)?.let { pair ->
@@ -282,9 +284,8 @@ fun PaletteList(
                         modifier = Modifier.padding(start = lead(), end = Sizes.edge, top = 8.dp, bottom = 8.dp),
                     )
                 }
-            } else {
-                item { SectionHeader("One palette", colors.accent, Modifier.padding(start = Sizes.edge, end = Sizes.edge, top = Sizes.section, bottom = 4.dp)) }
             }
+            // Each palette is another choice in the same list: no subhead splits it.
             items(names) { name -> Choice(name, chosen = choice == PaletteChoice.One(name)) { onChoose(name) } }
         }
     }
@@ -293,7 +294,7 @@ fun PaletteList(
             onDismissRequest = { side = null },
             title = if (light) "Light" else "Dark",
             text = {
-                Column {
+                Column(Modifier.selectableGroup()) {
                     val pair = choice as? PaletteChoice.Pair
                     val now = if (light) pair?.light else pair?.dark
                     for (name in names) Choice(name, chosen = name == now, inset = Sizes.edge) { side = null; onPairSide(light, name) }
@@ -325,7 +326,7 @@ private fun Choice(title: String, chosen: Boolean, inset: Dp = 0.dp, onChoose: (
         Modifier.fillMaxWidth().heightIn(min = Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OptionBox(chosen, inset)
-        Text(title, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        RadioMark(chosen, inset)
+        Text(title, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }

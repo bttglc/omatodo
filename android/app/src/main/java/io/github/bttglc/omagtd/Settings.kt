@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -26,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uniffi.omagtd_ffi.DayOrder
 import uniffi.omagtd_ffi.LogbookChoice
@@ -51,11 +51,15 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
         TitleLine("Settings", onBack = onClose)
         val s = settings ?: return@Column
         Heading("Completed to-dos leave their list")
-        Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
-        Option("At the end of the day", s.logbook == LogbookChoice.DAILY) { save(s.copy(logbook = LogbookChoice.DAILY)) }
+        Column(Modifier.selectableGroup()) {
+            Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
+            Option("At the end of the day", s.logbook == LogbookChoice.DAILY) { save(s.copy(logbook = LogbookChoice.DAILY)) }
+        }
         Heading("Dates typed as")
-        for ((label, order) in listOf("YYYY-MM-DD" to DayOrder.YEAR_MONTH_DAY, "DD-MM-YYYY" to DayOrder.DAY_MONTH_YEAR, "MM-DD-YYYY" to DayOrder.MONTH_DAY_YEAR)) {
-            Option(label, s.dateOrder == order) { save(s.copy(dateOrder = order)) }
+        Column(Modifier.selectableGroup()) {
+            for ((label, order) in listOf("YYYY-MM-DD" to DayOrder.YEAR_MONTH_DAY, "DD-MM-YYYY" to DayOrder.DAY_MONTH_YEAR, "MM-DD-YYYY" to DayOrder.MONTH_DAY_YEAR)) {
+                Option(label, s.dateOrder == order) { save(s.copy(dateOrder = order)) }
+            }
         }
         Heading("Notifications")
         Toggle("Reminders", s.reminders) { save(s.copy(reminders = it)) }
@@ -99,8 +103,8 @@ private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OptionBox(chosen)
-        Text(label, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        RadioMark(chosen)
+        Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }
 
@@ -109,10 +113,11 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     // One control for TalkBack: the label, a switch, and whether it is on. Drawn as the terminal's checkbox.
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(end = Sizes.edge),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .padding(start = lead(), end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LeadGlyph(Glyphs.check(done = on, canceled = false), colors.checkColor(done = on, canceled = false), name = if (on) "checked" else "unchecked")
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
+        OnOffSwitch(on)
     }
 }
