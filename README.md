@@ -257,9 +257,9 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
   it (tap the tag to show everything again).
 - **Ordering:** long-press a to-do and drag it to reorder; in Upcoming, drop it under another day
   to move it there.
-- **Completing:** tap a circle; the to-do stays a moment, then leaves for the Logbook. Undo is
+- **Completing:** tap a to-do's box; it stays a moment, then leaves for the Logbook. Undo is
   right there.
-- **Logbook and Trash:** tap a logged to-do's circle to reopen it. In the Trash, open a to-do (or
+- **Logbook and Trash:** tap a logged to-do's box to reopen it. In the Trash, open a to-do (or
   select several) and Put back; ⋮ › Empty Trash deletes them for good, on every device, after
   saying how many.
 - **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
@@ -267,7 +267,8 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
   the deadline notice and its time.
 - **From anywhere:** share text from another app to omagtd and it waits as a new to-do typed in
   the Inbox (read as a line, never added unseen); long-press omagtd's icon for New to-do; the Today
-  widget shows what's open today in the computer's colors, and a tap opens Today.
+  widget shows what's open today in your theme's colors (the light or dark one, with the pair), as
+  the terminal's ASCII mode draws it (`*`, `[ ]`), and a tap opens Today.
 - **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omagtd import` reads on a
   computer) or a backup (the whole database) through the share sheet, with the app you pick.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
