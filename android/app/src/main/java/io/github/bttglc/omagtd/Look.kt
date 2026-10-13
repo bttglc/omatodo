@@ -331,10 +331,12 @@ fun SectionHeader(
     glyphName: String? = null,
 ) {
     val colors = LocalColors.current
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName)
-        Text(title, color = titleColor, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Spacer(Modifier.size(8.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(colors.muted))
+    // The rule spans the line; the title sits over its start on the background, as `Title ────`.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.muted).testTag("section-rule"))
+        Row(Modifier.background(colors.background).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName)
+            Text(title, color = titleColor, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

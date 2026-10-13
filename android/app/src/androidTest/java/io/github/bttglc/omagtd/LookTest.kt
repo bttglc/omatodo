@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -107,5 +108,20 @@ class LookTest {
         rule.onNodeWithTag("glyph-today", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Back").performClick()
         assertTrue(back)
+    }
+
+    @Test
+    fun sectionRuleRunsToTheEdge() {
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalColors provides colors(full)) {
+                androidx.compose.foundation.layout.Box(Modifier.width(300.dp).testTag("line")) {
+                    SectionHeader("Taxes", titleColor = Color.White)
+                }
+            }
+        }
+        val line = rule.onNodeWithTag("line").getUnclippedBoundsInRoot()
+        val ruleBounds = rule.onNodeWithTag("section-rule", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(line.right.value, ruleBounds.right.value, 1f)
+        assertTrue("the rule fills what the title leaves: $ruleBounds", ruleBounds.right - ruleBounds.left > 200.dp)
     }
 }
