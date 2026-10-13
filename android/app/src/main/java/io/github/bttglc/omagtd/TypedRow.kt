@@ -128,8 +128,12 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
     }
 }
 
-/** The line's recognized words in their colors (the core's spans, in UTF-16 positions). */
-class Spans(private val spans: List<SpanView>, private val colors: OmagtdColors) : VisualTransformation {
+/**
+ * The line's recognized words in their colors (the core's spans, in UTF-16 positions). Equal while
+ * the spans are: a new transform on every keystroke made the field redo its work each time, and
+ * fast typing lost letters.
+ */
+data class Spans(private val spans: List<SpanView>, private val colors: OmagtdColors) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val styled = AnnotatedString.Builder(text).apply {
             for (span in spans) {

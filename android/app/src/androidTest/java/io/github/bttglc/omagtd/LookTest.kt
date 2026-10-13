@@ -149,4 +149,11 @@ class LookTest {
         assertEquals(line.right.value, ruleBounds.right.value, 1f)
         assertTrue("the rule fills what the title leaves: $ruleBounds", ruleBounds.right - ruleBounds.left > 200.dp)
     }
+
+    @Test
+    fun theTypedLinesColorsAreTheSameTransformWhileTheyDontChange() {
+        // A new transform on every keystroke made the field redo its work each time, and fast typing lost letters.
+        val spans = listOf(uniffi.omagtd_ffi.SpanView(5u, 10u, "tag"))
+        assertEquals(Spans(spans, colors(full)), Spans(spans.toList(), colors(full)))
+    }
 }
