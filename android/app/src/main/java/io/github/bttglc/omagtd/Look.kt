@@ -83,6 +83,11 @@ object Sizes {
     val glyph = 20.sp
     val smallGlyph = 16.sp
 
+    /** Home's places (the lists, areas and projects): where every visit starts. */
+    val place = 20.sp
+    val placeGlyph = 26.sp
+    val placeHeight = 56.dp
+
     /** The screen's side margin. */
     val edge = 16.dp
     /** Above and below a row's words. */
@@ -197,17 +202,21 @@ fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: Stri
 @Composable
 fun glyphCell(fontSize: TextUnit = Sizes.glyph): Dp = with(LocalDensity.current) { (fontSize * 1.6f).toDp() }
 
-/** Where a row's words start: after its checkbox or glyph, which sits on the screen's edge. */
+/** Where a row's words start: after its checkbox or glyph (of [fontSize]), which sits on the screen's edge. */
 @Composable
-fun lead(): Dp = maxOf(56.dp, Sizes.edge + glyphCell())
+fun lead(fontSize: TextUnit = Sizes.glyph): Dp = maxOf(56.dp, Sizes.edge + glyphCell(fontSize))
 
 /** A row's glyph on the screen's edge, in a cell as wide as the [lead] (less [inset], when drawn inside a frame). */
 @Composable
-fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, inset: Dp = 0.dp) {
-    Box(modifier.width(lead() - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
-        Glyph(glyph, color, name = name)
+fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, inset: Dp = 0.dp, fontSize: TextUnit = Sizes.glyph) {
+    Box(modifier.width(lead(fontSize) - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
+        Glyph(glyph, color, name = name, fontSize = fontSize)
     }
 }
+
+/** The words of home's places: larger than a list's rows. */
+@Composable
+fun placeStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = Sizes.place, lineHeight = 28.sp)
 
 /**
  * One of several choices that exclude each other: a radio button (a ring, and a dot in it when

@@ -204,7 +204,7 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     val project = place.id.startsWith("project:")
     val area = place.id.startsWith("area:")
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).background(colors.background).clickable(onClick = onOpen)
+        Modifier.fillMaxWidth().heightIn(min = Sizes.placeHeight).background(colors.background).clickable(onClick = onOpen)
             .padding(start = (24 * place.depth.toInt()).dp, end = Sizes.edge).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -212,20 +212,21 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
             project -> {
                 val done = place.done.toInt()
                 val total = done + place.count.toInt()
-                LeadGlyph(Glyphs.progress(done, total), colors.accent, Modifier.semantics { contentDescription = "$done of $total done" })
+                LeadGlyph(Glyphs.progress(done, total), colors.accent, Modifier.semantics { contentDescription = "$done of $total done" }, fontSize = Sizes.placeGlyph)
             }
-            area -> LeadGlyph(Glyphs.AREA, colors.dim, name = "area")
-            else -> LeadGlyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id)
+            area -> LeadGlyph(Glyphs.AREA, colors.dim, name = "area", fontSize = Sizes.placeGlyph)
+            else -> LeadGlyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id, fontSize = Sizes.placeGlyph)
         }
         Text(
             place.title,
+            style = placeStyle(),
             color = if (area) colors.bright else colors.foreground,
             fontWeight = if (area) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (place.count > 0u) Text(place.count.toString(), color = colors.dim)
+        if (place.count > 0u) Text(place.count.toString(), color = colors.dim, style = placeStyle())
     }
 }
 

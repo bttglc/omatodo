@@ -235,4 +235,16 @@ class ReadabilityTest {
         assertEquals(1, rule.onAllNodesWithTag("radio-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(3, rule.onAllNodesWithTag("radio-not-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
+
+    @Test
+    fun homesPlacesAreLargerThanRows() {
+        val w = worker()
+        show(w, place = null)
+        // Home is where every visit starts: its places read larger than a list's rows, 56dp tall.
+        val row = rule.onNodeWithTag("place-inbox").fetchSemanticsNode().boundsInRoot
+        assertTrue("56dp tall: ${dp(row.height)}", dp(row.height) >= 56f - 0.5f)
+        assertEquals(Sizes.place, layout(rule.onNodeWithText("Inbox", useUnmergedTree = true)).layoutInput.style.fontSize)
+        val glyph = boundsOf("glyph-inbox")
+        assertEquals("its glyph as large as the words", with(rule.density) { (Sizes.placeGlyph * 1.6f).toDp().value }, dp(glyph.width), 1f)
+    }
 }
