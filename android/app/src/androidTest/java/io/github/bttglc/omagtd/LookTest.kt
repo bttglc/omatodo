@@ -1,0 +1,80 @@
+package io.github.bttglc.omagtd
+
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.PaletteView
+
+@RunWith(AndroidJUnit4::class)
+class LookTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val full = mapOf(
+        "background" to "#1a1b26", "foreground" to "#a9b1d6", "accent" to "#7aa2f7", "dim" to "#565f89",
+        "dark_foreground" to "#565f89", "muted" to "#3b4261", "selection" to "#283457",
+        "red" to "#f7768e", "yellow" to "#e0af68", "green" to "#9ece6a", "cyan" to "#7dcfff",
+        "blue" to "#7aa2f7", "magenta" to "#bb9af7", "brown" to "#75493d", "orange" to "#ff9e64",
+    )
+
+    private fun colors(map: Map<String, String>) = colorsFrom(PaletteView("test", map), dark = true)
+
+    private fun hex(text: String) = Color(0xFF000000 or text.removePrefix("#").toLong(16))
+
+    @Test
+    fun listColorsFollowTheTerminal() {
+        val c = colors(full)
+        assertEquals(hex("#7aa2f7"), c.listColor("inbox"))
+        assertEquals(hex("#e0af68"), c.listColor("today"))
+        assertEquals(hex("#f7768e"), c.listColor("upcoming"))
+        assertEquals(hex("#7dcfff"), c.listColor("anytime"))
+        assertEquals(hex("#75493d"), c.listColor("someday"))
+        assertEquals(hex("#9ece6a"), c.listColor("logbook"))
+        assertEquals(c.dim, c.listColor("trash"))
+    }
+
+    @Test
+    fun somedayFallsBackToYellow() {
+        assertEquals(hex("#e0af68"), colors(full - "brown" - "orange").listColor("someday"))
+        assertEquals(hex("#ff9e64"), colors(full - "brown").listColor("someday"))
+    }
+
+    @Test
+    fun checkboxColors() {
+        val c = colors(full)
+        assertEquals(c.foreground, c.checkColor(done = false, canceled = false))
+        assertEquals(c.accent, c.checkColor(done = true, canceled = false))
+        assertEquals(c.dim, c.checkColor(done = true, canceled = true))
+    }
+
+    @Test
+    fun typographyIsTheMonoFont() {
+        val type = omagtdTypography()
+        assertEquals(MonoFamily, type.bodyLarge.fontFamily)
+        assertEquals(MonoFamily, type.labelLarge.fontFamily)
+        assertEquals(20.sp, type.titleLarge.fontSize)
+        assertEquals(FontWeight.Bold, type.titleLarge.fontWeight)
+        assertEquals(15.sp, type.bodyLarge.fontSize)
+        assertEquals(13.sp, type.bodySmall.fontSize)
+    }
+
+    @Test
+    fun fallbackGlyphsDraw() {
+        rule.setContent { Text("Привет 日本 🙂", style = omagtdTypography().bodyLarge, modifier = Modifier.testTag("other")) }
+        val bounds = rule.onNodeWithTag("other").getUnclippedBoundsInRoot()
+        assertTrue("drawn with some width", bounds.right - bounds.left > 40.dp)
+    }
+}

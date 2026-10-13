@@ -24,6 +24,8 @@ data class OmagtdColors(
     val cyan: Color,
     val blue: Color,
     val magenta: Color,
+    /** Someday's color: the palette's brown, else its orange, else its yellow (as the terminal). */
+    val brown: Color = yellow,
 ) {
     val dark: Boolean get() = background.luminance() < 0.5f
 
@@ -83,6 +85,7 @@ fun colorsFrom(palette: PaletteView?, dark: Boolean): OmagtdColors {
         cyan = hex(c["cyan"]) ?: plain.cyan,
         blue = hex(c["blue"]) ?: plain.blue,
         magenta = hex(c["magenta"]) ?: plain.magenta,
+        brown = hex(c["brown"]) ?: hex(c["orange"]) ?: hex(c["yellow"]) ?: plain.yellow,
     )
 }
 

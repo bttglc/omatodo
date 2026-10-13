@@ -13,7 +13,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -78,37 +83,54 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
         }
     }
     CompositionLocalProvider(LocalColors provides colors) {
-        MaterialTheme(colorScheme = colors.scheme) {
-            Box(Modifier.fillMaxSize().background(colors.background)) {
-                when {
-                    !setUp -> SetupScreen(worker)
-                    settingUp -> SetupScreen(worker, startAt = true)
-                    settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
-                    settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
-                    settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
-                    searching -> SearchScreen(worker)
-                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
-                    else -> ListScreen(worker)
-                }
-                question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
-                if (asking) {
-                    AlertDialog(
-                        onDismissRequest = { asking = false; notices.markAsked() },
-                        text = { Text("omagtd shows a reminder as a notification at its time. Allow notifications?") },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                asking = false
-                                notices.markAsked()
-                                if (Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }) { Text("Allow") }
-                        },
-                        dismissButton = { TextButton(onClick = { asking = false; notices.markAsked() }) { Text("Not now") } },
-                    )
+        MaterialTheme(colorScheme = colors.scheme, typography = omagtdTypography(), shapes = omagtdShapes) {
+            CompositionLocalProvider(LocalRippleConfiguration provides null, LocalIndication provides PressIndication(colors.selection)) {
+                SystemBars(colors.dark)
+                Box(Modifier.fillMaxSize().background(colors.background)) {
+                    when {
+                        !setUp -> SetupScreen(worker)
+                        settingUp -> SetupScreen(worker, startAt = true)
+                        settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
+                        settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
+                        settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
+                        searching -> SearchScreen(worker)
+                        atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
+                        else -> ListScreen(worker)
+                    }
+                    question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
+                    if (asking) {
+                        AlertDialog(
+                            onDismissRequest = { asking = false; notices.markAsked() },
+                            text = { Text("omagtd shows a reminder as a notification at its time. Allow notifications?") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    asking = false
+                                    notices.markAsked()
+                                    if (Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }) { Text("Allow") }
+                            },
+                            dismissButton = { TextButton(onClick = { asking = false; notices.markAsked() }) { Text("Not now") } },
+                        )
+                    }
                 }
             }
         }
     }
     LaunchedEffect(worker.sync.collectAsState().value) {
         if (worker.sync.value is uniffi.omagtd_ffi.SyncSetup.On) settingUp = false
+    }
+}
+
+/** The status and navigation bars' icons, dark on a light palette and light on a dark one. */
+@Composable
+private fun SystemBars(dark: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
 }
