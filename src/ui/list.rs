@@ -9,11 +9,12 @@ use ratatui::Frame;
 use super::{icons, selection_style, text, UiState};
 use crate::app::{App, Focus, Mode, Row, Target};
 use crate::config::Icons;
-use crate::domain::rules::{bucket, is_today, progress, Bucket};
+use crate::domain::rules::progress;
 use crate::domain::sections::SectionKey;
 use crate::domain::sidebar::Place;
 use crate::domain::task::{Kind as TaskKind, ListId, Status, Task};
 use crate::theme::{list_color, Theme};
+use crate::view::{appointment_time, details, today_star, DetailKind};
 
 /// Columns before a row's checkbox.
 const INDENT: usize = 2;
@@ -267,7 +268,7 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
     let mut used = INDENT + text::width(checkbox) + 1;
 
     // Today items carry a star outside the Today list.
-    if app.place() != Place::List(ListId::Today) && is_today(task, app.ctx()) {
+    if today_star(task, app.place(), app.ctx()) {
         let (glyph, color) = (icons::list(icon_set, ListId::Today), theme.yellow);
         spans.push(Span::styled(glyph, Style::new().fg(color)));
         spans.push(Span::raw(" "));
@@ -309,100 +310,36 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
     Line::from(spans)
 }
 
-/// The time an open to-do with a day is set for, shown before its title.
-fn appointment_time(task: &Task) -> Option<chrono::NaiveTime> {
-    task.reminder.filter(|_| task.start_date.is_some() && task.status == Status::Open)
-}
-
-/// "today", "tomorrow", "3 days left", "2 days ago".
-pub fn relative_day(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
-    match (day - today).num_days() {
-        0 => "today".to_string(),
-        1 => "tomorrow".to_string(),
-        -1 => "yesterday".to_string(),
-        n if n > 1 => format!("{n} days left"),
-        n => format!("{} days ago", -n),
-    }
-}
-
-/// Right-aligned details, each in its own color: tags, checklist progress, deadline, then
-/// where the task lives and the date its section doesn't show.
+/// Right-aligned details, each in its own color: the core's parts with their glyphs.
 fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
     let theme = app.theme();
     let icon_set = app.config().icons;
-    let world = app.world();
+    let parts = details(task, app.place(), key, app.world(), app.ctx(), app.offset());
     let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut push = |text: String, style: Style| {
-        if text.is_empty() {
-            return;
-        }
+    for part in parts {
+        let glyph = match part.kind {
+            DetailKind::Checklist => Some(icons::checklist(icon_set)),
+            DetailKind::Repeat => Some(icons::repeat(icon_set)),
+            DetailKind::Reminder => Some(icons::bell(icon_set)),
+            DetailKind::Deadline | DetailKind::Due => Some(icons::flag(icon_set)),
+            DetailKind::Tags | DetailKind::Where => None,
+        };
+        let text = match (glyph, part.text.is_empty()) {
+            (Some(glyph), true) => glyph.to_string(),
+            (Some(glyph), false) => format!("{glyph} {}", part.text),
+            (None, _) => part.text,
+        };
+        let style = match part.kind {
+            DetailKind::Reminder => Style::new().fg(theme.yellow),
+            DetailKind::Due => Style::new().fg(theme.red),
+            _ => Style::new().fg(theme.dim),
+        };
         if !spans.is_empty() {
             spans.push(Span::raw("  "));
         }
         spans.push(Span::styled(text, style));
-    };
-    let dim = Style::new().fg(theme.dim);
-    let tags: Vec<String> = world.tags_of(task.id).iter().map(|t| format!("#{}", t.title)).collect();
-    push(tags.join(" "), dim);
-    let checklist = world.checklist(task.id);
-    if !checklist.is_empty() {
-        let done = checklist.iter().filter(|i| i.done).count();
-        push(format!("{} {done}/{}", icons::checklist(icon_set), checklist.len()), dim);
     }
-    if let Some(rule) = task.repeat_rule.as_deref().and_then(|r| crate::domain::repeat::parse_rule(r).ok().flatten()) {
-        let next = task.start_date.map(|d| format!(" · next {}", d.format("%a, %b %-d"))).unwrap_or_default();
-        push(format!("{} {}{next}", icons::repeat(icon_set), crate::domain::repeat::describe(&rule)), dim);
-        return spans;
-    }
-    if task.repeat_template.is_some() {
-        push(icons::repeat(icon_set).to_string(), dim);
-    }
-    if let Some(time) = task.reminder
-        && task.status == Status::Open
-        && appointment_time(task).is_none()
-    {
-        push(format!("{} {}", icons::bell(icon_set), time.format("%H:%M")), Style::new().fg(theme.yellow));
-    }
-    if let Some(deadline) = task.deadline
-        && task.status == Status::Open
-    {
-        let due = deadline <= app.ctx().today;
-        let style = if due { Style::new().fg(theme.red) } else { dim };
-        push(format!("{} {}", icons::flag(icon_set), relative_day(deadline, app.ctx().today)), style);
-    }
-    push(meta_text(app, task, key), dim);
     spans
-}
-
-/// Right-aligned detail: where the task lives (in flat lists), and the date the section doesn't show.
-fn meta_text(app: &App, task: &Task, key: &SectionKey) -> String {
-    let world = app.world();
-    let ctx = app.ctx();
-    let mut parts: Vec<String> = Vec::new();
-    let place = app.place();
-    let flat = matches!(place, Place::List(ListId::Today | ListId::Upcoming | ListId::Logbook | ListId::Trash));
-    if flat {
-        let parent = world.project_of(task).map(|p| p.title.clone()).or_else(|| world.area_of(task).map(|a| a.title.clone()));
-        parts.extend(parent);
-    }
-    let date = match place {
-        Place::List(ListId::Logbook) => task
-            .stop_time
-            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-            .map(|t| t.with_timezone(&chrono::Local).format("%b %-d").to_string()),
-        Place::List(ListId::Upcoming) if !matches!(key, SectionKey::Day(_)) => {
-            task.start_date.map(|d| d.format("%a, %b %-d").to_string())
-        }
-        Place::List(ListId::Today) => task.start_date.filter(|d| *d < ctx.today).map(|d| d.format("%b %-d").to_string()),
-        Place::Project(_) | Place::Area(_) if task.status == Status::Open => match bucket(task, ctx) {
-            Bucket::Upcoming => task.start_date.map(|d| d.format("%a, %b %-d").to_string()),
-            Bucket::Someday => Some("Someday".to_string()),
-            _ => None,
-        },
-        _ => None,
-    };
-    parts.extend(date);
-    parts.join("  ")
 }
 
 fn editing_line(

@@ -5,6 +5,7 @@ pub mod actions;
 pub mod backup;
 pub mod capture;
 pub mod clock;
+pub mod details;
 pub mod domain;
 pub mod export;
 pub mod find;

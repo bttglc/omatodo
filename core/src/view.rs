@@ -2,6 +2,8 @@
 
 use chrono::FixedOffset;
 
+pub use crate::details::{appointment_time, details, relative_day, today_star, Detail, DetailKind};
+
 use anyhow::Result;
 
 use crate::domain::rules::{is_live, list_tasks, log_cutoff, parent_active, Ctx, LogbookMode};

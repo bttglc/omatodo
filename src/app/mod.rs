@@ -674,6 +674,11 @@ impl App {
         &self.ctx
     }
 
+    /// The local time's offset from UTC, as of the last refresh.
+    pub fn offset(&self) -> FixedOffset {
+        self.offset
+    }
+
     pub fn should_quit(&self) -> bool {
         self.quit
     }
