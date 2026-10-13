@@ -1,11 +1,13 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,7 +52,6 @@ private enum class Chooser { Deadline, Tags, Move, Repeat }
  * A to-do opened in place: its title and notes (saved when it closes), its details with buttons to
  * add the missing ones, and Move and Trash. [onWhen] opens the When chooser.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onToggle: (Boolean) -> Unit = {}, onWhen: () -> Unit) {
     val colors = LocalColors.current
@@ -112,35 +113,46 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             )
         }
         Column(Modifier.padding(start = words)) {
-            if (detail.`when`.isNotEmpty()) Detail(detail.`when`, colors.accent, onTap = onWhen)
-            detail.repeat?.let { Detail("${Glyphs.REPEAT} $it", colors.dim, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
-            detail.deadline?.let { Detail("${Glyphs.FLAG} $it", colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }
+            val day = detail.`when`
+            if (day.isNotEmpty()) {
+                val (glyph, color) = when {
+                    day.startsWith("Today") -> Glyphs.STAR to colors.yellow
+                    day.startsWith("Someday") -> Glyphs.list("someday") to colors.brown
+                    else -> Glyphs.list("upcoming") to colors.red
+                }
+                Detail(glyph, color, "when", day, colors.accent, onTap = onWhen)
+            }
+            detail.repeat?.let { Detail(Glyphs.REPEAT, colors.dim, "repeat", it, colors.dim, Modifier.testTag("open-repeat")) { chooser = Chooser.Repeat } }
+            detail.deadline?.let { Detail(Glyphs.FLAG, colors.red, "deadline", it, colors.red, Modifier.testTag("open-deadline")) { chooser = Chooser.Deadline } }
             if (detail.tags.isNotEmpty()) {
-                Row(Modifier.clickable { chooser = Chooser.Tags }.padding(vertical = 6.dp)) {
-                    for (tag in detail.tags) Text("#$tag", color = colors.dim, modifier = Modifier.padding(end = 10.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = Sizes.touch).clickable { chooser = Chooser.Tags }, verticalAlignment = Alignment.CenterVertically) {
+                    for (tag in detail.tags) Text("#$tag", color = colors.dim, modifier = Modifier.padding(end = 12.dp))
                 }
             }
             Checklist(worker, id, detail.checklist, adding = addingItem) { addingItem = it }
-            FlowRow {
-                if (detail.`when`.isEmpty()) Action("When", onWhen)
-                if (detail.deadline == null) Action("Deadline") { chooser = Chooser.Deadline }
-                if (detail.tags.isEmpty()) Action("Tags") { chooser = Chooser.Tags }
-                if (detail.checklist.isEmpty() && !addingItem && !detail.isProject) Action("Checklist") { addingItem = true }
-                if (detail.repeat == null && !detail.isProject) Action("Repeat") { chooser = Chooser.Repeat }
+            // What it can still be given, two to a line, each with the glyph its detail shows.
+            val missing = buildList {
+                if (detail.`when`.isEmpty()) add(Action("when", Glyphs.list("upcoming"), "When", onTap = onWhen))
+                if (detail.deadline == null) add(Action("deadline", Glyphs.FLAG, "Deadline") { chooser = Chooser.Deadline })
+                if (detail.tags.isEmpty()) add(Action("tags", "#", "Tags") { chooser = Chooser.Tags })
+                if (detail.checklist.isEmpty() && !addingItem && !detail.isProject) add(Action("checklist", Glyphs.CHECKLIST, "Checklist") { addingItem = true })
+                if (detail.repeat == null && !detail.isProject) add(Action("repeat", Glyphs.REPEAT, "Repeat") { chooser = Chooser.Repeat })
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Action("Move") { chooser = Chooser.Move }
-                Spacer(Modifier.weight(1f))
-                if (inTrash) {
-                    Action("Put back") {
-                        worker.openTodo(null)
-                        worker.change { core, at -> core.putBack(listOf(id), at) }
-                    }
-                } else {
-                    Action("Trash") {
-                        worker.openTodo(null)
-                        worker.change("Trashed") { core, at -> core.trash(listOf(id), at) }
-                    }
+            val last = if (inTrash) {
+                Action("put-back", "↩", "Put back") {
+                    worker.openTodo(null)
+                    worker.change { core, at -> core.putBack(listOf(id), at) }
+                }
+            } else {
+                Action("trash", Glyphs.list("trash"), "Trash", colors.red) {
+                    worker.openTodo(null)
+                    worker.change("Trashed") { core, at -> core.trash(listOf(id), at) }
+                }
+            }
+            for (pair in missing.chunked(2) + listOf(listOf(Action("move", "→", "Move") { chooser = Chooser.Move }, last))) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (action in pair) ActionCell(action, Modifier.weight(1f))
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -158,12 +170,26 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
     }
 }
 
+/** A detail it has, with its glyph: tap to change it. */
 @Composable
-private fun Detail(text: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier, onTap: () -> Unit) {
-    Text(text, color = color, modifier = modifier.fillMaxWidth().clickable(onClick = onTap).padding(vertical = 6.dp))
+private fun Detail(glyph: String, glyphColor: Color, name: String, text: String, color: Color, modifier: Modifier = Modifier, onTap: () -> Unit) {
+    Row(modifier.fillMaxWidth().heightIn(min = Sizes.touch).clickable(onClick = onTap), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(glyph, glyphColor, name = name)
+        Text(text, color = color)
+    }
 }
 
+/** A button on the opened to-do: its glyph and word, in the accent unless it is [color]ed (Trash, in red). */
+private class Action(val name: String, val glyph: String, val label: String, val color: Color? = null, val onTap: () -> Unit)
+
 @Composable
-private fun Action(label: String, onTap: () -> Unit) {
-    TextButton(onClick = onTap) { Text(label, color = LocalColors.current.accent) }
+private fun ActionCell(action: Action, modifier: Modifier) {
+    val color = action.color ?: LocalColors.current.accent
+    Row(
+        modifier.heightIn(min = Sizes.touch).clickable(onClick = action.onTap).semantics { role = Role.Button }.testTag("action-${action.name}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(action.glyph, color, name = "action-${action.name}")
+        Text(action.label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
