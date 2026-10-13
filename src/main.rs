@@ -281,7 +281,13 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
 
 /// The colors omagtd shows here (for the phone).
 fn palettes() -> omagtd::sync::format::ThemeFile {
-    omagtd::theme::palettes(Config::load().0.theme.as_deref())
+    let config = Config::load().0;
+    omagtd::theme::palettes(config.shown_theme(system_light(&config)).as_deref())
+}
+
+/// Whether the system prefers light; asked only when the settings follow it (it runs `gsettings`).
+fn system_light(config: &Config) -> bool {
+    config.theme == omagtd::config::ThemeChoice::System && theme::scheme::prefers_light()
 }
 
 /// A short-lived command sends what it changed before it exits (the window may be closed).
@@ -359,7 +365,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let store = Store::open(&path)?;
     require_terminal()?;
     let config = Config::load().0;
-    let (theme, _) = Theme::load_choice(config.theme.as_deref());
+    let (theme, _) = Theme::load_choice(config.shown_theme(system_light(&config)).as_deref());
     let places = omagtd::capture::places(&store)?;
     let mut quick = Quick { order: config.date_order, places, ..Quick::default() };
     let mut terminal = ratatui::init();
@@ -411,8 +417,11 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     require_terminal()?;
     let backup_problem = backup(&store, &path, clock.now().date_naive());
     let (config, config_warning) = Config::load();
-    let (theme, theme_warning) = Theme::load_choice(config.theme.as_deref());
+    let light = system_light(&config);
+    let (theme, theme_warning) = Theme::load_choice(config.shown_theme(light).as_deref());
+    let following_system = config.theme == omagtd::config::ThemeChoice::System;
     let mut app = App::new(store, config, theme, clock.now())?;
+    app.handle(AppEvent::SchemeChanged(light), clock.now());
     if let Some(path) = omagtd::config::config_path() {
         app.set_config_path(path);
     }
@@ -464,6 +473,15 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let _watcher = theme::watch::spawn(move || {
         let _ = theme_tx.send(AppEvent::ThemeChanged);
     });
+    // The system's light or dark preference, watched only while the theme follows it.
+    let scheme_tx = tx.clone();
+    let watch_scheme = move || {
+        let tx = scheme_tx.clone();
+        theme::scheme::watch(move |light| {
+            let _ = tx.send(AppEvent::SchemeChanged(light));
+        })
+    };
+    let mut _scheme_watch = if following_system { watch_scheme() } else { None };
     let sync_tx = tx.clone();
     let watch = move |root: &std::path::Path| {
         let tx = sync_tx.clone();
@@ -506,6 +524,11 @@ fn run(db: Option<PathBuf>) -> Result<()> {
             // Drain whatever else is queued before redrawing (key repeat, paste).
             while let Ok(event) = rx.try_recv() {
                 dirty |= app.handle(event, clock.now());
+            }
+            // The light and dark pair was chosen in Settings: watch the system's preference.
+            if app.wants_scheme_watch() && _scheme_watch.is_none() {
+                _scheme_watch = watch_scheme();
+                dirty |= app.handle(AppEvent::SchemeChanged(theme::scheme::prefers_light()), clock.now());
             }
             // Sync was turned on in Settings: watch its folder from now on.
             if let Some(root) = app.take_watch_request() {

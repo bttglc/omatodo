@@ -164,6 +164,8 @@ pub enum AppEvent {
     CountriesFetched(Result<Vec<(String, String)>, String>),
     HolidaysFetched { country: String, year: i32, result: Result<Vec<(Day, String)>, String> },
     ThemeChanged,
+    /// The system's light or dark preference changed (true: light).
+    SchemeChanged(bool),
     Tick,
     Resize,
     /// Something changed in the sync folder (another device's files arrived).
@@ -207,6 +209,9 @@ pub struct App {
     store: Store,
     config: Config,
     theme: Theme,
+    /// Whether the system prefers light (only the light and dark pair asks).
+    prefers_light: bool,
+    scheme_watch_wanted: bool,
     place: Place,
     history: Vec<Place>,
     focus: Focus,
@@ -294,6 +299,8 @@ impl App {
             store,
             config,
             theme,
+            prefers_light: false,
+            scheme_watch_wanted: false,
             place: Place::List(ListId::Today),
             history: Vec::new(),
             focus: Focus::List,
@@ -361,15 +368,19 @@ impl App {
                 self.recording(|app| app.on_key(key, now))
             }
             // A theme chosen in settings stays put when Omarchy switches its own.
-            AppEvent::ThemeChanged if self.config.theme.is_some() => {
+            AppEvent::ThemeChanged if matches!(self.config.theme, crate::config::ThemeChoice::Named(_)) => {
                 self.palettes = None;
                 Ok(())
             }
             AppEvent::ThemeChanged => {
-                self.palettes = None;
-                let (theme, warning) = Theme::load();
-                self.theme = theme;
-                self.status = warning;
+                self.reload_theme();
+                Ok(())
+            }
+            AppEvent::SchemeChanged(light) => {
+                self.prefers_light = light;
+                if self.config.theme == crate::config::ThemeChoice::System {
+                    self.reload_theme();
+                }
                 Ok(())
             }
             AppEvent::Paste(text) => {
@@ -666,6 +677,29 @@ impl App {
         &self.theme
     }
 
+    /// Whether the system prefers light, as last told (`AppEvent::SchemeChanged`).
+    pub fn prefers_light(&self) -> bool {
+        self.prefers_light
+    }
+
+    /// The installed theme shown now (`None`: Omarchy's current one).
+    pub fn shown_theme(&self) -> Option<String> {
+        self.config.shown_theme(self.prefers_light)
+    }
+
+    /// True once after the light and dark pair is chosen: the system's preference must be watched.
+    pub fn wants_scheme_watch(&mut self) -> bool {
+        std::mem::take(&mut self.scheme_watch_wanted)
+    }
+
+    /// Loads the theme the settings say to show now (the palettes for the phone follow).
+    fn reload_theme(&mut self) {
+        self.palettes = None;
+        let (theme, warning) = Theme::load_choice(self.shown_theme().as_deref());
+        self.theme = theme;
+        self.status = warning;
+    }
+
     pub fn config(&self) -> &Config {
         &self.config
     }
@@ -807,7 +841,7 @@ impl App {
         }
         self.sync_due = false;
         self.last_sync_ms = now_ms;
-        let palettes = self.palettes.get_or_insert_with(|| crate::theme::palettes(self.config.theme.as_deref()));
+        let palettes = self.palettes.get_or_insert_with(|| crate::theme::palettes(self.config.shown_theme(self.prefers_light).as_deref()));
         if let Some(runner) = &self.sync_runner {
             self.sync_running = Some((self.store.data_version().unwrap_or_default(), now_ms));
             runner(SyncRound { now_ms, palettes: palettes.clone() });
@@ -1315,8 +1349,9 @@ impl App {
     /// Keys in the settings popup: j/k move, l/h (or Enter/Space) change the value, Esc closes.
     /// Every change applies at once and is saved.
     fn on_settings_key(&mut self, cursor: usize, key: KeyEvent) -> Result<()> {
-        use settings::{change, ROWS};
-        let last = ROWS.len() - 1;
+        use settings::{change, rows};
+        let rows_now = rows(&self.config);
+        let last = rows_now.len() - 1;
         let forward = match key.code {
             KeyCode::Esc | KeyCode::Char('q' | ',') => return Ok(()),
             KeyCode::Char('j') | KeyCode::Down => {
@@ -1335,7 +1370,7 @@ impl App {
             }
         };
         self.mode = Mode::Settings(cursor);
-        let row = ROWS[cursor.min(last)];
+        let row = rows_now[cursor.min(last)];
         if row == settings::Row::Holidays {
             self.open_country_picker();
             return Ok(());
@@ -1344,13 +1379,15 @@ impl App {
             self.open_sync();
             return Ok(());
         }
-        let themes: Vec<String> = crate::theme::installed_themes().into_iter().map(|(name, _)| name).collect();
-        change(row, &mut self.config, forward, &themes);
-        if row == settings::Row::Theme {
-            self.palettes = None;
-            let (theme, warning) = Theme::load_choice(self.config.theme.as_deref());
-            self.theme = theme;
-            self.status = warning;
+        let was_pair = self.config.theme == crate::config::ThemeChoice::System;
+        let themes = crate::theme::installed_with_modes();
+        change(row, &mut self.config, forward, &themes, crate::theme::omarchy_current_name().as_deref());
+        if matches!(row, settings::Row::Theme | settings::Row::LightTheme | settings::Row::DarkTheme) {
+            let pair = self.config.theme == crate::config::ThemeChoice::System;
+            self.scheme_watch_wanted |= pair && !was_pair;
+            self.reload_theme();
+            // The pair's rows come and go with it: the cursor stays on a row.
+            self.mode = Mode::Settings(cursor.min(rows(&self.config).len() - 1));
         }
         self.save_config();
         Ok(())

@@ -1,6 +1,7 @@
 //! Colors from the active Omarchy theme (`colors.toml`), with ANSI fallbacks so omagtd also
 //! looks right in any terminal. The background is never painted.
 
+pub mod scheme;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -207,6 +208,34 @@ fn current_name(dir: &Path) -> Option<String> {
     named.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).or_else(linked)
 }
 
+/// Whether a theme is light: its `mode` says so (Omarchy's themes do), else its background is light.
+pub fn mode_is_light(colors_toml: &Path) -> bool {
+    let Some(table) = std::fs::read_to_string(colors_toml).ok().and_then(|t| t.parse::<toml::Table>().ok()) else {
+        return false;
+    };
+    if let Some(mode) = table.get("mode").and_then(|m| m.as_str()) {
+        return mode == "light";
+    }
+    let Some(Color::Rgb(r, g, b)) = table.get("background").and_then(|v| v.as_str()).and_then(parse_hex) else {
+        return false;
+    };
+    let linear = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.5
+}
+
+/// Installed themes with whether each is light (for the light and dark pair).
+pub fn installed_with_modes() -> Vec<(String, bool)> {
+    installed_themes().into_iter().map(|(name, path)| (name, mode_is_light(&path))).collect()
+}
+
+/// Omarchy's current theme's name, if it can be told.
+pub fn omarchy_current_name() -> Option<String> {
+    theme_dir_candidates().into_iter().find(|d| d.is_dir()).and_then(|dir| current_name(&dir))
+}
+
 /// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omagtd.
 pub fn installed_themes() -> Vec<(String, PathBuf)> {
     installed_themes_in(&theme_roots())
@@ -249,6 +278,21 @@ pub fn list_color(theme: &Theme, list: ListId) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mode_from_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        assert!(mode_is_light(&write("latte.toml", &fixture("catppuccin-latte"))));
+        assert!(!mode_is_light(&write("night.toml", &fixture("tokyo-night"))));
+        assert!(mode_is_light(&write("marked.toml", "mode = \"light\"\nbackground = \"#000000\"\n")), "the theme's word wins");
+        assert!(mode_is_light(&write("bright.toml", "background = \"#f0f0f0\"\n")), "else its background");
+        assert!(!mode_is_light(&write("plain.toml", "accent = \"#123456\"\n")));
+    }
     use crate::domain::task::ListId;
     use ratatui::style::Color;
     use std::path::PathBuf;

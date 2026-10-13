@@ -14,6 +14,18 @@ pub enum Icons {
     Ascii,
 }
 
+/// Which Omarchy theme omagtd shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ThemeChoice {
+    /// Omarchy's current theme (`theme = "omarchy"`).
+    #[default]
+    Omarchy,
+    /// One installed theme (`theme = "<name>"`).
+    Named(String),
+    /// `light_theme` while the system prefers light, `dark_theme` otherwise (`theme = "system"`).
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub logbook: LogbookMode,
@@ -22,8 +34,10 @@ pub struct Config {
     pub key_hints: bool,
     /// How numeric dates are typed: `date_format = "DD-MM-YYYY"`.
     pub date_order: DateOrder,
-    /// An installed Omarchy theme to use instead of following Omarchy's current one.
-    pub theme: Option<String>,
+    pub theme: ThemeChoice,
+    /// The pair `theme = "system"` switches between (kept while another choice is made).
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
     /// Country code whose public holidays are shown (`holidays = "IT"`); none until chosen.
     pub holidays: Option<String>,
     /// Ask about holidays at start while no country is chosen.
@@ -41,7 +55,9 @@ impl Default for Config {
             icons: Icons::default(),
             key_hints: true,
             date_order: DateOrder::default(),
-            theme: None,
+            theme: ThemeChoice::Omarchy,
+            light_theme: None,
+            dark_theme: None,
             holidays: None,
             holiday_prompt: true,
             notify_reminders: true,
@@ -54,6 +70,17 @@ impl Default for Config {
 const HEADER: &str = "# omagtd settings. The settings popup (press , in omagtd) writes this file; editing it by hand works too.\n";
 
 impl Config {
+    /// The installed theme to show (`None`: Omarchy's current one); `light` is whether the system
+    /// prefers light, used only by the pair. A side of the pair not chosen yet follows Omarchy.
+    pub fn shown_theme(&self, light: bool) -> Option<String> {
+        match &self.theme {
+            ThemeChoice::Omarchy => None,
+            ThemeChoice::Named(name) => Some(name.clone()),
+            ThemeChoice::System if light => self.light_theme.clone(),
+            ThemeChoice::System => self.dark_theme.clone(),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Config, String> {
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
         let mut config = Config::default();
@@ -95,8 +122,11 @@ impl Config {
                         _ => return Err(format!("date_format must be YYYY-MM-DD, DD-MM-YYYY or MM-DD-YYYY (got {other:?})")),
                     }
                 }
-                ("theme", "omarchy") => config.theme = None,
-                ("theme", name) => config.theme = Some(name.to_string()),
+                ("theme", "omarchy") => config.theme = ThemeChoice::Omarchy,
+                ("theme", "system") => config.theme = ThemeChoice::System,
+                ("theme", name) => config.theme = ThemeChoice::Named(name.to_string()),
+                ("light_theme", name) => config.light_theme = Some(name.to_string()).filter(|n| !n.is_empty()),
+                ("dark_theme", name) => config.dark_theme = Some(name.to_string()).filter(|n| !n.is_empty()),
                 ("holidays", "" | "none") => config.holidays = None,
                 ("holidays", code) if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) => {
                     config.holidays = Some(code.to_ascii_uppercase())
@@ -115,7 +145,7 @@ impl Config {
     }
 
     /// Every setting as config.toml spells it, in file order.
-    fn entries(&self) -> [(&'static str, toml::Value); 10] {
+    fn entries(&self) -> [(&'static str, toml::Value); 12] {
         let logbook = match self.logbook {
             LogbookMode::Immediately => "immediately",
             LogbookMode::Daily => "daily",
@@ -124,6 +154,11 @@ impl Config {
         let icons = match self.icons {
             Icons::Nerd => "nerd",
             Icons::Ascii => "ascii",
+        };
+        let theme = match &self.theme {
+            ThemeChoice::Omarchy => "omarchy",
+            ThemeChoice::Named(name) => name.as_str(),
+            ThemeChoice::System => "system",
         };
         let date_format = match self.date_order {
             DateOrder::YearMonthDay => "YYYY-MM-DD",
@@ -135,7 +170,9 @@ impl Config {
             ("icons", icons.into()),
             ("key_hints", self.key_hints.into()),
             ("date_format", date_format.into()),
-            ("theme", self.theme.as_deref().unwrap_or("omarchy").into()),
+            ("theme", theme.into()),
+            ("light_theme", self.light_theme.as_deref().unwrap_or("").into()),
+            ("dark_theme", self.dark_theme.as_deref().unwrap_or("").into()),
             ("holidays", self.holidays.as_deref().unwrap_or("none").into()),
             ("holiday_prompt", self.holiday_prompt.into()),
             ("notify_reminders", self.notify_reminders.into()),
@@ -307,14 +344,14 @@ mod tests {
     #[test]
     fn new_settings_parse_with_defaults() {
         let c = Config::default();
-        assert_eq!((c.theme.as_deref(), c.holidays.as_deref()), (None, None));
+        assert_eq!((&c.theme, c.holidays.as_deref()), (&ThemeChoice::Omarchy, None));
         assert!(c.holiday_prompt && c.notify_reminders && c.notify_deadlines);
         assert_eq!(c.deadline_time, chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap());
         let c = Config::parse(
             "theme = \"tokyo-night\"\nholidays = \"it\"\nholiday_prompt = false\nnotify_deadlines = false\ndeadline_time = \"07:30\"",
         )
         .unwrap();
-        assert_eq!((c.theme.as_deref(), c.holidays.as_deref()), (Some("tokyo-night"), Some("IT")));
+        assert_eq!((&c.theme, c.holidays.as_deref()), (&ThemeChoice::Named("tokyo-night".into()), Some("IT")));
         assert!(!c.holiday_prompt && c.notify_reminders && !c.notify_deadlines);
         assert_eq!(c.deadline_time, chrono::NaiveTime::from_hms_opt(7, 30, 0).unwrap());
         assert_eq!(Config::parse("theme = \"omarchy\"\nholidays = \"none\"").unwrap(), Config::default());
@@ -324,13 +361,39 @@ mod tests {
     }
 
     #[test]
+    fn theme_choices_round_trip() {
+        let c = Config::parse("theme = \"system\"\nlight_theme = \"catppuccin-latte\"\ndark_theme = \"tokyo-night\"").unwrap();
+        assert_eq!(c.theme, ThemeChoice::System);
+        assert_eq!((c.light_theme.as_deref(), c.dark_theme.as_deref()), (Some("catppuccin-latte"), Some("tokyo-night")));
+        assert_eq!(Config::parse(&c.to_toml()), Ok(c));
+        assert_eq!(Config::parse("theme = \"rose-pine\"").unwrap().theme, ThemeChoice::Named("rose-pine".into()), "older files read unchanged");
+        assert_eq!(Config::parse("light_theme = \"\"").unwrap().light_theme, None);
+    }
+
+    #[test]
+    fn shown_theme_by_choice_and_preference() {
+        let mut c = Config::default();
+        assert_eq!(c.shown_theme(true), None, "Omarchy's own");
+        c.theme = ThemeChoice::Named("nord".into());
+        assert_eq!(c.shown_theme(true).as_deref(), Some("nord"));
+        c.theme = ThemeChoice::System;
+        (c.light_theme, c.dark_theme) = (Some("latte".into()), Some("night".into()));
+        assert_eq!(c.shown_theme(true).as_deref(), Some("latte"));
+        assert_eq!(c.shown_theme(false).as_deref(), Some("night"));
+        c.dark_theme = None;
+        assert_eq!(c.shown_theme(false), None, "a side not chosen yet follows Omarchy");
+    }
+
+    #[test]
     fn config_round_trips() {
         let config = Config {
             logbook: LogbookMode::Manual,
             icons: Icons::Ascii,
             key_hints: false,
             date_order: crate::domain::parse::DateOrder::DayMonthYear,
-            theme: Some("rose-pine".into()),
+            theme: ThemeChoice::Named("rose-pine".into()),
+            light_theme: Some("catppuccin-latte".into()),
+            dark_theme: None,
             holidays: Some("IT".into()),
             holiday_prompt: false,
             notify_reminders: false,

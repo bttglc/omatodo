@@ -237,9 +237,10 @@ pub fn sync_question(frame: &mut Frame, area: Rect, app: &App, question: &crate:
 
 /// The settings popup: one row per setting, its value on the right, the cursor row highlighted.
 pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
-    use crate::app::settings::{label, value, ROWS};
+    use crate::app::settings::{label, rows, value};
     let theme = app.theme();
-    let rect = centered(area, 60.min(area.width), ROWS.len() as u16 + 4);
+    let rows = rows(app.config());
+    let rect = centered(area, 60.min(area.width), rows.len() as u16 + 4);
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, " Settings ".to_string())
 ;
@@ -248,7 +249,7 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
     if inner.height == 0 || inner.width < 10 {
         return;
     }
-    for (i, row) in ROWS.iter().enumerate() {
+    for (i, row) in rows.iter().enumerate() {
         let y = inner.y + 1 + i as u16;
         if y >= inner.bottom() {
             break;
@@ -258,7 +259,7 @@ pub fn settings(frame: &mut Frame, area: Rect, app: &App, cursor: usize) {
                 .sync_folder()
                 .and_then(|root| root.parent().map(crate::app::sync_ui::short_path))
                 .unwrap_or_else(|| "Off".to_string()),
-            _ => value(*row, app.config()),
+            _ => value(*row, app.config(), app.prefers_light()),
         };
         let name = text::fit(label(*row), (inner.width as usize).saturating_sub(text::width(&shown) + 4));
         let gap = (inner.width as usize).saturating_sub(text::width(&name) + text::width(&shown) + 3);

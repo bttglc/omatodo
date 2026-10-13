@@ -2,13 +2,16 @@
 
 use chrono::Duration;
 
-use crate::config::{Config, Icons};
+use crate::config::{Config, Icons, ThemeChoice};
 use crate::domain::parse::DateOrder;
 use crate::domain::rules::LogbookMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Theme,
+    /// The pair's light theme (shown while the theme follows the system).
+    LightTheme,
+    DarkTheme,
     DateFormat,
     Logbook,
     Icons,
@@ -23,7 +26,8 @@ pub enum Row {
     Sync,
 }
 
-pub const ROWS: [Row; 11] = [
+/// Every row but the pair's, which follow Theme while the theme follows the system.
+const ROWS: [Row; 11] = [
     Row::Theme,
     Row::DateFormat,
     Row::Logbook,
@@ -37,9 +41,20 @@ pub const ROWS: [Row; 11] = [
     Row::Sync,
 ];
 
+/// The popup's rows for these settings.
+pub fn rows(config: &Config) -> Vec<Row> {
+    let mut rows = ROWS.to_vec();
+    if config.theme == ThemeChoice::System {
+        rows.splice(1..1, [Row::LightTheme, Row::DarkTheme]);
+    }
+    rows
+}
+
 pub fn label(row: Row) -> &'static str {
     match row {
         Row::Theme => "Theme",
+        Row::LightTheme => "Light theme",
+        Row::DarkTheme => "Dark theme",
         Row::DateFormat => "Date format",
         Row::Logbook => "Move completed to Logbook",
         Row::Icons => "Icons",
@@ -57,9 +72,17 @@ fn on_off(on: bool) -> String {
     if on { "On".to_string() } else { "Off".to_string() }
 }
 
-pub fn value(row: Row, config: &Config) -> String {
+/// `row`'s value as shown; `light` is whether the system prefers light now.
+pub fn value(row: Row, config: &Config, light: bool) -> String {
+    let unset = || "None yet".to_string();
     match row {
-        Row::Theme => config.theme.clone().unwrap_or_else(|| "Follow Omarchy".to_string()),
+        Row::Theme => match &config.theme {
+            ThemeChoice::Omarchy => "Follow Omarchy".to_string(),
+            ThemeChoice::Named(name) => name.clone(),
+            ThemeChoice::System => format!("By the system \u{b7} {}", if light { "light" } else { "dark" }),
+        },
+        Row::LightTheme => config.light_theme.clone().unwrap_or_else(unset),
+        Row::DarkTheme => config.dark_theme.clone().unwrap_or_else(unset),
         Row::DateFormat => match config.date_order {
             DateOrder::YearMonthDay => "YYYY-MM-DD",
             DateOrder::DayMonthYear => "DD-MM-YYYY",
@@ -95,14 +118,25 @@ fn step<T: PartialEq + Clone>(options: &[T], current: &T, forward: bool) -> T {
     options[if forward { (i + 1) % n } else { (i + n - 1) % n }].clone()
 }
 
-/// Changes `row` one step; `themes` are the installed theme names.
-pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[String]) {
+/// Changes `row` one step; `themes` are the installed themes (name, whether it is light), and
+/// `omarchy_current` Omarchy's current theme (the pair's first dark one when it is dark).
+pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[(String, bool)], omarchy_current: Option<&str>) {
+    let names: Vec<Option<String>> = themes.iter().map(|(name, _)| Some(name.clone())).collect();
     match row {
         Row::Theme => {
-            let mut options = vec![None];
-            options.extend(themes.iter().cloned().map(Some));
+            let mut options = vec![ThemeChoice::Omarchy, ThemeChoice::System];
+            options.extend(themes.iter().map(|(name, _)| ThemeChoice::Named(name.clone())));
             config.theme = step(&options, &config.theme, forward);
+            if config.theme == ThemeChoice::System {
+                let first = |light: bool| themes.iter().find(|(_, l)| *l == light).map(|(name, _)| name.clone());
+                let current_dark = omarchy_current.filter(|c| themes.iter().any(|(n, l)| n == c && !l)).map(str::to_string);
+                config.light_theme = config.light_theme.take().or_else(|| first(true));
+                config.dark_theme = config.dark_theme.take().or(current_dark).or_else(|| first(false));
+            }
         }
+        Row::LightTheme if !names.is_empty() => config.light_theme = step(&names, &config.light_theme, forward),
+        Row::DarkTheme if !names.is_empty() => config.dark_theme = step(&names, &config.dark_theme, forward),
+        Row::LightTheme | Row::DarkTheme => {}
         Row::DateFormat => {
             let options = [DateOrder::YearMonthDay, DateOrder::DayMonthYear, DateOrder::MonthDayYear];
             config.date_order = step(&options, &config.date_order, forward);
@@ -122,5 +156,45 @@ pub fn change(row: Row, config: &mut Config, forward: bool, themes: &[String]) {
         Row::Holidays => {}
         Row::HolidayPrompt => config.holiday_prompt = !config.holiday_prompt,
         Row::Sync => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ThemeChoice;
+
+    fn themes() -> Vec<(String, bool)> {
+        vec![("latte".into(), true), ("night".into(), false), ("nord".into(), false)]
+    }
+
+    #[test]
+    fn pair_rows_appear_and_cycle() {
+        let mut c = Config::default();
+        assert_eq!(rows(&c).len(), 11, "no pair rows while following Omarchy");
+        change(Row::Theme, &mut c, true, &themes(), None);
+        assert_eq!(c.theme, ThemeChoice::System, "right after Follow Omarchy");
+        assert_eq!(rows(&c)[..3], [Row::Theme, Row::LightTheme, Row::DarkTheme]);
+        assert_eq!(value(Row::Theme, &c, false), "By the system \u{b7} dark");
+        assert_eq!(value(Row::Theme, &c, true), "By the system \u{b7} light");
+        change(Row::LightTheme, &mut c, true, &themes(), None);
+        assert_eq!(c.light_theme.as_deref(), Some("night"), "any installed theme, in order");
+        change(Row::Theme, &mut c, true, &themes(), None);
+        assert_eq!(c.theme, ThemeChoice::Named("latte".into()));
+        assert_eq!(rows(&c).len(), 11);
+        assert_eq!(c.light_theme.as_deref(), Some("night"), "the pair is remembered");
+        change(Row::Theme, &mut c, false, &themes(), None);
+        change(Row::Theme, &mut c, false, &themes(), None);
+        assert_eq!(c.theme, ThemeChoice::Omarchy);
+    }
+
+    #[test]
+    fn first_pick_fills_by_mode() {
+        let mut c = Config::default();
+        change(Row::Theme, &mut c, true, &themes(), Some("nord"));
+        assert_eq!((c.light_theme.as_deref(), c.dark_theme.as_deref()), (Some("latte"), Some("nord")), "Omarchy's current one when dark");
+        let mut c = Config::default();
+        change(Row::Theme, &mut c, true, &themes(), Some("latte"));
+        assert_eq!(c.dark_theme.as_deref(), Some("night"), "else the first dark one");
     }
 }

@@ -1620,3 +1620,46 @@ fn a_sync_round_runs_off_the_window_and_its_result_comes_back() {
     keys(&mut app, "u", now);
     assert_eq!(app.status(), Some("Undone: added \"Buy milk\""), "sending its own edit doesn't cost the window its undo");
 }
+
+#[test]
+fn cursor_stays_in_range_when_rows_go() {
+    let now = at(10, 10);
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.theme = crate::config::ThemeChoice::System;
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap();
+    app.set_config_path(dir.path().join("config.toml"));
+    keys(&mut app, ",", now);
+    keys(&mut app, &"j".repeat(12), now);
+    assert!(matches!(app.mode(), Mode::Settings(12)), "the last of 13 rows");
+    keys(&mut app, &"k".repeat(12), now);
+    keys(&mut app, "l", now);
+    assert_eq!(crate::app::settings::rows(app.config()).len(), 11);
+    keys(&mut app, &"j".repeat(20), now);
+    assert!(matches!(app.mode(), Mode::Settings(10)), "the cursor stops at the last of 11");
+}
+
+#[test]
+fn pair_with_a_missing_theme() {
+    let now = at(10, 10);
+    let mut config = Config::default();
+    config.theme = crate::config::ThemeChoice::System;
+    config.light_theme = Some("not-installed-anywhere".into());
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now).unwrap();
+    app.handle(AppEvent::SchemeChanged(true), now);
+    assert!(app.status().is_some_and(|s| s.contains("not installed")), "{:?}", app.status());
+}
+
+#[test]
+fn a_scheme_change_only_matters_for_the_pair() {
+    let now = at(10, 10);
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+    assert!(!app.wants_scheme_watch());
+    app.handle(AppEvent::SchemeChanged(true), now);
+    assert!(app.prefers_light());
+    let dir = tempfile::tempdir().unwrap();
+    app.set_config_path(dir.path().join("config.toml"));
+    keys(&mut app, ",l", now);
+    assert!(app.wants_scheme_watch(), "choosing the pair asks for the watcher");
+    assert!(!app.wants_scheme_watch(), "once");
+}

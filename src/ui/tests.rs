@@ -746,7 +746,7 @@ fn typed(app: &mut App, text: &str) {
 fn at_sync_row(app: &mut App, data: &std::path::Path) {
     app.set_sync_context(data.to_path_buf(), "machine".into());
     typed(app, ",");
-    for _ in 0..crate::app::settings::ROWS.len() {
+    for _ in 0..crate::app::settings::rows(app.config()).len() {
         typed(app, "j");
     }
 }
@@ -1014,4 +1014,15 @@ fn after_a_new_key_elsewhere_this_device_asks_for_the_new_passphrase() {
     typed(&mut app, "a brand new passphrase\n");
     assert_eq!(app.status(), Some("Sync is on"));
     assert!(app.tasks().iter().any(|t| t.title == "From the phone"), "back in, with what the phone had");
+}
+
+#[test]
+fn theme_row_says_which_is_showing() {
+    let mut config = crate::config::Config::default();
+    config.theme = crate::config::ThemeChoice::System;
+    let mut app = App::new(Store::in_memory().unwrap(), config, Theme::ansi(), now()).unwrap();
+    typed(&mut app, ",");
+    let screen = render(&app, 121, 34);
+    assert!(screen.contains("By the system · dark"), "{screen}");
+    assert!(screen.contains("Light theme") && screen.contains("Dark theme"), "{screen}");
 }
