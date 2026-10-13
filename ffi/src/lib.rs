@@ -10,4 +10,4 @@ mod rows;
 
 pub use api::*;
 pub use foreign::{FolderEntry, FolderStorage, KeySafe, StorageError};
-pub use rows::{Insert, ListScreen, PlaceRow, RowKind, RowView};
+pub use rows::{DetailKind, HeaderKind, Insert, ListScreen, PlaceRow, RowDetail, RowKind, RowView};

@@ -480,7 +480,8 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
                         fontWeight = if (row.isProject) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
-                if (row.detail.isNotEmpty()) Text(row.detail, color = colors.dim, fontSize = 13.sp)
+                val details = row.parts.filter { it.text.isNotEmpty() }.joinToString("  ") { it.text }
+                if (details.isNotEmpty()) Text(details, color = colors.dim, fontSize = 13.sp)
             }
         }
     }

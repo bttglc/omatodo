@@ -130,7 +130,7 @@ fn today_rows_match_the_terminal_view() {
     let rows = p.app.view("today".into(), at(0)).unwrap().rows;
     let standup = rows.iter().find(|r| r.title == "Standup").unwrap();
     assert_eq!(standup.timed.as_deref(), Some("09:30"));
-    assert!(rows.iter().find(|r| r.title == "Pay rent").unwrap().detail.contains("due"));
+    assert!(rows.iter().find(|r| r.title == "Pay rent").unwrap().parts.iter().any(|d| matches!(d.kind, DetailKind::Due | DetailKind::Deadline)));
 }
 
 #[test]
@@ -799,4 +799,62 @@ fn a_new_key_on_one_phone_asks_the_other_for_the_new_passphrase() {
     b.app.sync_rejoin("a brand new passphrase".into(), at(5)).unwrap();
     a.app.sync_round(at(6)).unwrap();
     assert!(titles(&a.app, "inbox").contains(&"From the tablet".to_string()));
+}
+
+fn row(app: &Omagtd, place: &str, title: &str) -> RowView {
+    app.view(place.into(), at(0)).unwrap().rows.into_iter().find(|r| r.title == title).unwrap_or_else(|| panic!("no {title} in {place}"))
+}
+
+fn part_kinds(row: &RowView) -> Vec<DetailKind> {
+    row.parts.iter().map(|p| p.kind).collect()
+}
+
+#[test]
+fn row_parts_say_what_the_terminal_says() {
+    let p = fresh();
+    added(&p.app, "Pay rent by today #bills", "anytime");
+    let r = row(&p.app, "anytime", "Pay rent");
+    assert_eq!(part_kinds(&r), [DetailKind::Tags, DetailKind::Due]);
+    assert_eq!((r.parts[0].text.as_str(), r.parts[1].text.as_str()), ("#bills", "today"));
+    assert_eq!(r.timed, None);
+}
+
+#[test]
+fn appointment_time_comes_first() {
+    let p = fresh();
+    added(&p.app, "Standup today 9:30", "inbox");
+    let r = row(&p.app, "today", "Standup");
+    assert_eq!(r.timed.as_deref(), Some("09:30"));
+    assert!(!part_kinds(&r).contains(&DetailKind::Reminder));
+}
+
+#[test]
+fn row_flags() {
+    let p = fresh();
+    let id = added(&p.app, "Read today", "inbox");
+    p.app.set_notes(id, "chapter 3".into(), at(0)).unwrap();
+    let r = row(&p.app, "anytime", "Read");
+    assert!(r.today && r.notes && !r.canceled);
+    assert!(!row(&p.app, "today", "Read").today, "no star in Today itself");
+    let project = p.app.add_project("Garden".into(), None, at(0)).unwrap();
+    p.app.close_project(project, true, true, at(0)).unwrap();
+    // Logged the next day (the default Logbook timing).
+    let r = p.app.view("logbook".into(), at(24 * 60)).unwrap().rows.into_iter().find(|r| r.title == "Garden").unwrap();
+    assert!(r.canceled && r.done);
+}
+
+#[test]
+fn header_kinds() {
+    let p = fresh();
+    let area = p.app.add_area("Home".into(), at(0)).unwrap();
+    let project = p.app.add_project("Kitchen".into(), Some(area), at(0)).unwrap();
+    added(&p.app, "Tiles +Kitchen", "inbox");
+    added(&p.app, "Paint %Home", "inbox");
+    let rows = p.app.view("anytime".into(), at(0)).unwrap().rows;
+    let header = |title: &str| rows.iter().find(|r| r.kind == RowKind::Header && r.title == title).unwrap_or_else(|| panic!("{title}: {rows:?}")).header.clone();
+    assert_eq!(header("Kitchen"), HeaderKind::Project { done: 0, total: 1 });
+    assert_eq!(header("Home"), HeaderKind::Area);
+    p.app.add_heading(format!("project:{project}"), "Walls".into(), at(0)).unwrap();
+    let rows = p.app.view(format!("project:{project}"), at(0)).unwrap().rows;
+    assert_eq!(rows.iter().find(|r| r.title == "Walls").unwrap().header, HeaderKind::Heading);
 }

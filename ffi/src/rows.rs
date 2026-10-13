@@ -1,14 +1,13 @@
 //! The core's places and list rows, shaped for the phone's screens. What is in a list and in what
 //! order is the core's (`view::View::build`, the same as the terminal's); this only says it.
 
-use omagtd_core::capture::day_words;
-use omagtd_core::domain::day::{self, Day};
+use omagtd_core::domain::day;
 use omagtd_core::domain::sections::SectionKey;
 use omagtd_core::domain::rules::{open_count, progress, Ctx};
 use omagtd_core::domain::sidebar::{place_title, sidebar_entries, Place, SidebarEntry};
 use omagtd_core::domain::task::{Kind, ListId, Status, Task};
 use omagtd_core::domain::world::World;
-use omagtd_core::view::{Row, View};
+use omagtd_core::view::{self, appointment_time, details, today_star, Row, View};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaceRow {
@@ -36,18 +35,55 @@ pub enum RowKind {
     Info,
 }
 
+/// What a part of a row's details is (the core's `DetailKind`): picks its glyph and color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DetailKind {
+    Tags,
+    Checklist,
+    Repeat,
+    Reminder,
+    Deadline,
+    Due,
+    Where,
+}
+
+/// One part of the details under a to-do's title, as the terminal shows them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RowDetail {
+    pub kind: DetailKind,
+    pub text: String,
+}
+
+/// What a header stands for, which decides its glyph.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum HeaderKind {
+    Plain,
+    /// A project, with how far along it is.
+    Project { done: u32, total: u32 },
+    Area,
+    Heading,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RowView {
     pub kind: RowKind,
     /// The to-do's id (0 for other rows).
     pub id: i64,
     pub title: String,
-    /// The dim line under it: project or area, tags, deadline.
-    pub detail: String,
+    /// The details under it: tags, checklist, repeat, reminder, deadline, where it is.
+    pub parts: Vec<RowDetail>,
+    /// Completed or canceled.
     pub done: bool,
-    /// A timed to-do's time ("09:30"), shown before its title.
+    pub canceled: bool,
+    /// In Today, shown in another list (Today's star).
+    pub today: bool,
+    /// It has notes.
+    pub notes: bool,
+    /// An appointment's time ("09:30"), shown before its title.
     pub timed: Option<String>,
     pub is_project: bool,
+    /// What a header row stands for (`Plain` for other rows).
+    pub header: HeaderKind,
     /// Where a new to-do dropped just below this row goes.
     pub drop_below: Insert,
 }
@@ -133,21 +169,34 @@ fn add_hint(place: Place, world: &World) -> Option<String> {
     }
 }
 
-/// The dim line under a to-do: where it is (unless that is the list shown), its tags, its deadline.
-fn detail(task: &Task, place: Place, world: &World, today: Day) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    match (task.project, task.area) {
-        (Some(project), _) if place != Place::Project(project) => parts.push(place_title(world, Place::Project(project))),
-        (None, Some(area)) if place != Place::Area(area) => parts.push(place_title(world, Place::Area(area))),
-        _ => {}
+fn parts(task: &Task, place: Place, key: &SectionKey, world: &World, ctx: &Ctx, offset: chrono::FixedOffset) -> Vec<RowDetail> {
+    details(task, place, key, world, ctx, offset)
+        .into_iter()
+        .map(|d| RowDetail {
+            kind: match d.kind {
+                view::DetailKind::Tags => DetailKind::Tags,
+                view::DetailKind::Checklist => DetailKind::Checklist,
+                view::DetailKind::Repeat => DetailKind::Repeat,
+                view::DetailKind::Reminder => DetailKind::Reminder,
+                view::DetailKind::Deadline => DetailKind::Deadline,
+                view::DetailKind::Due => DetailKind::Due,
+                view::DetailKind::Where => DetailKind::Where,
+            },
+            text: d.text,
+        })
+        .collect()
+}
+
+fn header_kind(key: &SectionKey, world: &World) -> HeaderKind {
+    match key {
+        SectionKey::Project(id) => {
+            let (done, total) = progress(world, *id);
+            HeaderKind::Project { done: done as u32, total: total as u32 }
+        }
+        SectionKey::Area(_) => HeaderKind::Area,
+        SectionKey::Heading(_) => HeaderKind::Heading,
+        _ => HeaderKind::Plain,
     }
-    parts.extend(world.tags_of(task.id).iter().map(|t| format!("#{}", t.title)));
-    if let Some(deadline) = task.deadline {
-        let words = day_words(deadline, today);
-        let words = if (0..=1).contains(&(deadline - today).num_days()) { words.to_lowercase() } else { words };
-        parts.push(format!("due {words}"));
-    }
-    parts.join(" · ")
 }
 
 pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: chrono::FixedOffset) -> ListScreen {
@@ -161,10 +210,14 @@ pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: 
                 kind,
                 id: 0,
                 title,
-                detail: String::new(),
+                parts: Vec::new(),
                 done: false,
+                canceled: false,
+                today: false,
+                notes: false,
                 timed: None,
                 is_project: false,
+                header: HeaderKind::Plain,
                 drop_below: below.clone(),
             };
             match row {
@@ -174,19 +227,23 @@ pub fn screen(place: Place, tag: Option<i64>, world: &World, ctx: &Ctx, offset: 
                         SectionKey::Day(d) | SectionKey::Range(d, _) => Insert::Day { day: day::to_text(d) },
                         _ => below.clone(),
                     };
-                    plain(RowKind::Header, title, &below)
+                    RowView { header: header_kind(&key, world), ..plain(RowKind::Header, title, &below) }
                 }
                 Row::Empty(text) => plain(RowKind::Empty, text, &below),
                 Row::Info(text) => plain(RowKind::Info, text, &below),
-                Row::Task(task, _) => {
+                Row::Task(task, key) => {
                     below = Insert::After { id: task.id };
                     RowView {
                         kind: RowKind::Task,
                         id: task.id,
-                        detail: detail(&task, place, world, ctx.today),
+                        parts: parts(&task, place, &key, world, ctx, offset),
                         done: task.status != Status::Open,
-                        timed: task.reminder.map(|t| t.format("%H:%M").to_string()),
+                        canceled: task.status == Status::Canceled,
+                        today: today_star(&task, place, ctx),
+                        notes: !task.notes.trim().is_empty() && task.kind != Kind::Project,
+                        timed: appointment_time(&task).map(|t| t.format("%H:%M").to_string()),
                         is_project: task.kind == Kind::Project,
+                        header: HeaderKind::Plain,
                         title: task.title,
                         drop_below: below.clone(),
                     }
