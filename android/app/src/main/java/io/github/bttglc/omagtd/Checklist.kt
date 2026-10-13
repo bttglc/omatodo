@@ -120,7 +120,7 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
     }
     Row(Modifier.fillMaxWidth().background(colors.background), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(40.dp).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
+            Modifier.size(Sizes.touch).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
                 .semantics { contentDescription = (if (item.done) "Untick " else "Tick ") + item.title },
             contentAlignment = Alignment.Center,
         ) {
@@ -144,11 +144,11 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
             modifier = Modifier.weight(1f).testTag("check-${item.id}"),
         )
         Box(
-            Modifier.size(40.dp).then(handle()).semantics { contentDescription = "Move ${item.title}" },
+            Modifier.size(Sizes.touch).then(handle()).semantics { contentDescription = "Move ${item.title}" },
             contentAlignment = Alignment.Center,
         ) { Text("≡", color = colors.dim) }
         Box(
-            Modifier.size(40.dp).clickable { remove(worker, item) }.semantics { contentDescription = "Remove ${item.title}" },
+            Modifier.size(Sizes.touch).clickable { remove(worker, item) }.semantics { contentDescription = "Remove ${item.title}" },
             contentAlignment = Alignment.Center,
         ) { Text("✕", color = colors.dim) }
     }
@@ -161,7 +161,7 @@ private fun NewItem(worker: CoreWorker, task: Long, focusNow: Boolean, onClose: 
     var words by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusNow) { if (focusNow) focus.requestFocus() }
-    Box(Modifier.fillMaxWidth().padding(start = 40.dp, top = 6.dp, bottom = 6.dp)) {
+    Box(Modifier.fillMaxWidth().padding(start = Sizes.touch, top = 12.dp, bottom = 12.dp)) {
         if (words.isEmpty()) Text("New item", color = colors.dim)
         BasicTextField(
             value = words,

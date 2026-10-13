@@ -1,0 +1,150 @@
+package io.github.bttglc.omagtd
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.omagtd_ffi.Moment
+import uniffi.omagtd_ffi.Omagtd
+
+/** The phone reads as comfortably as the terminal: one alignment, Back everywhere, clear choices, room to touch. */
+@RunWith(AndroidJUnit4::class)
+class ReadabilityTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private class TestClock : Clock {
+        override fun now() = Moment(1_791_788_400_000, 120)
+    }
+
+    private fun worker(): CoreWorker {
+        val dir = Folders.context.cacheDir.resolve("readability-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        return CoreWorker(core, TestClock())
+    }
+
+    private fun show(worker: CoreWorker, place: String? = "today") {
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = worker.isIdle
+        })
+        if (place != null) worker.open(place) else worker.home()
+        rule.setContent { OmagtdApp(worker) }
+        rule.waitForIdle()
+    }
+
+    private fun boundsOf(tag: String, index: Int = 0): Rect =
+        rule.onAllNodesWithTag(tag, useUnmergedTree = true)[index].fetchSemanticsNode().boundsInRoot
+
+    private fun dp(px: Float) = with(rule.density) { px.toDp().value }
+
+    @Test
+    fun checkboxesShareOneColumn() {
+        val w = worker()
+        w.core.add("Existing", "today", null, w.clock.now())
+        show(w)
+        val row = boundsOf("glyph-check")
+        val title = rule.onNodeWithText("Existing").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithContentDescription("New to-do").performClick()
+        rule.waitForIdle()
+        val typed = boundsOf("glyph-check", 1)
+        val field = rule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        assertEquals("the typed row's checkbox under the list's", dp(row.left), dp(typed.left), 1f)
+        assertEquals("the typed words under the titles", dp(title.left), dp(field.left), 1f)
+        rule.onNodeWithContentDescription("Close the new to-do").performClick()
+        rule.onNodeWithText("Existing").performClick()
+        rule.waitForIdle()
+        val opened = boundsOf("glyph-check")
+        assertEquals("the opened to-do's checkbox in the same column", dp(row.left), dp(opened.left), 1f)
+        assertEquals("a row's checkbox sits on the screen's edge", Sizes.edge.value, dp(row.left), 1f)
+    }
+
+    @Test
+    fun settingsScreensGoBack() {
+        val w = worker()
+        show(w, place = null)
+        for (item in listOf("Settings", "Theme", "Sync")) {
+            rule.onNodeWithContentDescription("Menu").performClick()
+            rule.onNodeWithText(item).performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Close").assertDoesNotExist()
+            rule.onNodeWithContentDescription("Back").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithTag("home").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun menusKeepOffTheEdge() {
+        val w = worker()
+        show(w, place = null)
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.waitForIdle()
+        val width = rule.onNodeWithTag("home").fetchSemanticsNode().boundsInWindow.right
+        val item = rule.onNodeWithText("Settings").fetchSemanticsNode().boundsInWindow
+        assertTrue("the menu ends ${dp(width - item.right)}dp from the edge", dp(width - item.right) >= Sizes.edge.value - 1f)
+        rule.onAllNodesWithTag("menu-rule", useUnmergedTree = true).fetchSemanticsNodes().let { rules ->
+            assertEquals("Search │ New project, New area │ the rest", 2, rules.size)
+        }
+    }
+
+    @Test
+    fun openedTodoActionsCarryTheirGlyphs() {
+        val w = worker()
+        w.core.add("Call mom", "today", null, w.clock.now())
+        show(w)
+        rule.onNodeWithText("Call mom").performClick()
+        rule.waitForIdle()
+        for (name in listOf("deadline", "tags", "checklist", "repeat", "move", "trash")) {
+            rule.onNodeWithTag("glyph-action-$name", useUnmergedTree = true).assertExists()
+        }
+        rule.onNodeWithTag("glyph-when", useUnmergedTree = true).assertExists()
+        val trash = rule.onNodeWithTag("action-trash").captureToImage().toPixelMap()
+        val reds = setOf(colorsFrom(null, dark = true).red, colorsFrom(null, dark = false).red)
+        val found = (0 until trash.width).any { x -> (0 until trash.height).any { y -> trash[x, y] in reds } }
+        assertTrue("Trash is drawn in the palette's red", found)
+    }
+
+    @Test
+    fun everyOptionShowsItsBox() {
+        val w = worker()
+        show(w, place = null)
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
+        // Two choices for when completed to-dos leave, three for how dates are typed: one ticked each.
+        assertEquals(2, rule.onAllNodesWithTag("glyph-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(3, rule.onAllNodesWithTag("glyph-not-chosen", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val box = boundsOf("glyph-chosen")
+        assertEquals("the box on the left, at the edge", Sizes.edge.value, dp(box.left), 1f)
+    }
+
+    @Test
+    fun checklistButtonsAreLargeEnoughToTouch() {
+        val w = worker()
+        val id = (w.core.add("Passport", "today", true, w.clock.now()) as uniffi.omagtd_ffi.AddResult.Added).id
+        w.core.addCheck(id, "Photos", null, w.clock.now())
+        show(w)
+        rule.onNodeWithText("Passport").performClick()
+        rule.waitForIdle()
+        for (label in listOf("Tick Photos", "Move Photos", "Remove Photos")) {
+            rule.onNodeWithContentDescription(label).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+    }
+}
