@@ -266,6 +266,18 @@ fun FrameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
+/** The one filled button on a screen: the accent, the frame's small corners. */
+@Composable
+fun MainButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    androidx.compose.material3.Button(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.small, content = content)
+}
+
+/** A settings screen's first line: its title, and Close at the right. */
+@Composable
+fun CloseLine(title: String, onClose: () -> Unit) {
+    TitleLine(title, menu = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Close") } })
+}
+
 /**
  * A screen's first line, as the terminal's list title: Back, the place's glyph in its color, the
  * title bold and bright, a dim or accent remark after it, and the menu at the right.

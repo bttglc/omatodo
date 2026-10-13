@@ -1,5 +1,9 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyChild
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.assertIsDisplayed
@@ -55,5 +59,26 @@ class SettingsTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithTag("home").assertIsDisplayed()
+    }
+
+    @Test
+    fun switchIsACheckbox() {
+        val dir = Folders.context.cacheDir.resolve("settings-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        val w = CoreWorker(core, Clock { Moment(1_791_788_400_000, 120) })
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = w.isIdle
+        })
+        w.home()
+        rule.setContent { OmagtdApp(w) }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
+        val reminders = hasAnyAncestor(hasAnyChild(hasText("Reminders")))
+        rule.onNode(hasTestTag("glyph-checked") and reminders, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Reminders").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasTestTag("glyph-unchecked") and reminders, useUnmergedTree = true).assertExists()
     }
 }

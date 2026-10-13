@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -48,11 +47,8 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
         worker.run({ core -> core.setSettings(changed) }) { worker.refresh() }
     }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).testTag("settings")) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Settings", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = onClose) { Text("Close") }
-        }
+    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).testTag("settings")) {
+        CloseLine("Settings", onClose)
         val s = settings ?: return@Column
         Heading("Completed to-dos leave their list")
         Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
@@ -64,8 +60,9 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
         Heading("Notifications")
         Toggle("Reminders", s.reminders) { save(s.copy(reminders = it)) }
         Toggle("Deadline notice", s.deadlines) { save(s.copy(deadlines = it)) }
-        Row(Modifier.fillMaxWidth().height(48.dp).clickable { askingTime = true }, verticalAlignment = Alignment.CenterVertically) {
-            Text("Deadline notice at ${s.deadlineTime}", color = colors.foreground)
+        Row(Modifier.fillMaxWidth().height(48.dp).clickable { askingTime = true }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Deadline notice at", color = colors.foreground, modifier = Modifier.weight(1f))
+            Text(s.deadlineTime, color = colors.dim)
         }
         if (askingTime) {
             var typed by remember { mutableStateOf(s.deadlineTime) }
@@ -89,29 +86,30 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, color = LocalColors.current.accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+    SectionHeader(text, LocalColors.current.accent, Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
 }
 
 @Composable
 private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose),
+        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Text("✓", color = colors.accent)
+        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
     }
 }
 
 @Composable
 private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    // One control for TalkBack: the label, a switch, and whether it is on.
+    // One control for TalkBack: the label, a switch, and whether it is on. Drawn as the terminal's checkbox.
+    val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange),
+        Modifier.fillMaxWidth().height(48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = LocalColors.current.foreground, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = null)
+        Glyph(Glyphs.check(done = on, canceled = false), colors.checkColor(done = on, canceled = false), name = if (on) "checked" else "unchecked")
+        Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }

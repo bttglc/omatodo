@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,14 +83,16 @@ fun SearchScreen(worker: CoreWorker) {
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The terminal's prompt, as in quick entry.
+            Text(" › ", color = colors.accent, fontWeight = FontWeight.Bold)
             Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-                if (query.isEmpty()) Text("Search", color = colors.dim, fontSize = 18.sp)
+                if (query.isEmpty()) Text("Search", color = colors.dim)
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it; further = false },
                     singleLine = true,
-                    textStyle = TextStyle(color = colors.foreground, fontSize = 18.sp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.bright),
                     cursorBrush = SolidColor(colors.accent),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("search-field"),
                 )

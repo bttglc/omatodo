@@ -117,4 +117,14 @@ class SearchTest {
         rule.onNodeWithTag("list-title").assert(hasText("Inbox"))
         rule.onNodeWithTag("open-todo").assertIsDisplayed()
     }
+
+    @Test
+    fun promptIsShown() {
+        val w = worker()
+        show(w)
+        rule.onNodeWithContentDescription("List menu").performClick()
+        rule.onNodeWithText("Search").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("›", substring = true, useUnmergedTree = true).assertExists()
+    }
 }

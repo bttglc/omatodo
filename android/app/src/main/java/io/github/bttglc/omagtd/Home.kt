@@ -1,7 +1,6 @@
 package io.github.bttglc.omagtd
 
 import android.content.Intent
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.LocalContext
 import uniffi.omagtd_ffi.ExportFormat
 import androidx.compose.foundation.background
@@ -13,7 +12,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.zIndex
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
@@ -30,7 +28,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,13 +90,12 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
 
     Box(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("omagtd", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+            TitleLine("omagtd", menu = {
                 Box {
                     Box(
                         Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
                         contentAlignment = Alignment.Center,
-                    ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
+                    ) { Text("⋮", color = colors.accent, fontSize = 20.sp) }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
@@ -110,7 +106,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                         DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
                     }
                 }
-            }
+            })
             problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
@@ -209,9 +205,14 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
             .padding(start = (20 + 24 * place.depth.toInt()).dp, end = 20.dp).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (project) {
-            Progress(place.done.toInt(), place.done.toInt() + place.count.toInt())
-            Spacer(Modifier.width(12.dp))
+        when {
+            project -> {
+                val done = place.done.toInt()
+                val total = done + place.count.toInt()
+                Box(Modifier.semantics { contentDescription = "$done of $total done" }) { Glyph(Glyphs.progress(done, total), colors.accent) }
+            }
+            area -> Glyph(Glyphs.AREA, colors.dim, name = "area")
+            else -> Glyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id)
         }
         Text(
             place.title,
@@ -222,20 +223,6 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
         if (place.count > 0u) Text(place.count.toString(), color = colors.dim)
-    }
-}
-
-/** How far along a project is: a ring filling as its to-dos are done. */
-@Composable
-private fun Progress(done: Int, total: Int) {
-    val colors = LocalColors.current
-    Box(
-        Modifier.size(18.dp).border(1.5.dp, colors.accent, CircleShape).padding(3.dp)
-            .semantics { contentDescription = "$done of $total done" },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            if (total > 0 && done > 0) drawArc(colors.accent, -90f, 360f * done / total, useCenter = true)
-        }
     }
 }
 
@@ -254,12 +241,9 @@ fun ThemeSettings(worker: CoreWorker, onClose: () -> Unit) {
 @Composable
 fun PaletteList(names: List<String>, current: String?, onClose: () -> Unit, onChoose: (String?) -> Unit) {
     val colors = LocalColors.current
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp).testTag("theme")) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Theme", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = onClose) { Text("Close") }
-        }
-        LazyColumn {
+    Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
+        CloseLine("Theme", onClose)
+        LazyColumn(Modifier.padding(horizontal = 20.dp)) {
             item { Choice("Follow the computer", chosen = false) { onChoose(null) } }
             if (names.isEmpty()) {
                 item {
@@ -282,6 +266,6 @@ private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Text("✓", color = colors.accent)
+        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
     }
 }

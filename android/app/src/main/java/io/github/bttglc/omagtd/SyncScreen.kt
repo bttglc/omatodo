@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,7 +48,7 @@ private enum class Step { Choose, Folder, Start, Join, JoinAsk }
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, color = LocalColors.current.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.padding(bottom = 12.dp))
+    Text(text, style = MaterialTheme.typography.titleLarge, color = LocalColors.current.bright, modifier = Modifier.padding(bottom = 12.dp))
 }
 
 @Composable
@@ -97,14 +97,14 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
             Step.Choose -> {
                 Heading("omagtd")
                 Note("Your to-dos stay on this phone. To see the same list on your computer, keep a folder in sync with a sync app (such as Syncthing-Fork) and pick it here.")
-                Button(onClick = { worker.markSetUp() }, modifier = Modifier.fillMaxWidth()) { Text("Use omagtd on this phone") }
+                MainButton(onClick = { worker.markSetUp() }, modifier = Modifier.fillMaxWidth()) { Text("Use omagtd on this phone") }
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = { step = Step.Folder }, modifier = Modifier.fillMaxWidth()) { Text("Sync with your computer") }
             }
             Step.Folder -> {
                 Heading("The sync folder")
                 Note("Pick the folder your sync app keeps on this phone (the one your computer syncs too). omagtd only reaches that folder.")
-                Button(onClick = {
+                MainButton(onClick = {
                     pick.launch(DocumentsContract.buildDocumentUri(DocumentFolder.PHONE_STORAGE, "primary:Sync"))
                 }, modifier = Modifier.fillMaxWidth()) { Text("Pick the folder") }
                 if (picked) TextButton(onClick = { next() }, modifier = Modifier.fillMaxWidth()) { Text("Use this folder") }
@@ -116,7 +116,7 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
                 Secret("Passphrase again", "passphrase-again", again) { again = it }
                 OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name"))
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = {
+                MainButton(onClick = {
                     val problem = uniffi.omagtd_ffi.passphraseProblem(passphrase)
                     when {
                         problem != null -> message = problem
@@ -131,7 +131,7 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
                 Secret("Passphrase", "passphrase", passphrase) { passphrase = it }
                 OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name"))
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = {
+                MainButton(onClick = {
                     worker.syncCall({ core -> core.syncJoin(passphrase, name, worker.clock.now()) }) { outcome ->
                         when (outcome) {
                             JoinOutcome.Ready -> worker.markSetUp()
@@ -149,7 +149,7 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
                 val answer = { choice: JoinAnswer ->
                     worker.syncCall({ core -> core.syncJoinAnswer(passphrase, name, choice, worker.clock.now()) }) { worker.markSetUp() }
                 }
-                Button(onClick = { answer(JoinAnswer.MERGE) }, modifier = Modifier.fillMaxWidth()) { Text("Merge both (items that are clearly the same become one)") }
+                MainButton(onClick = { answer(JoinAnswer.MERGE) }, modifier = Modifier.fillMaxWidth()) { Text("Merge both (items that are clearly the same become one)") }
                 TextButton(onClick = { answer(JoinAnswer.USE_SHARED) }, modifier = Modifier.fillMaxWidth()) { Text("Use the shared list (this phone's list is backed up, then replaced)") }
                 TextButton(onClick = { answer(JoinAnswer.KEEP_MINE) }, modifier = Modifier.fillMaxWidth()) { Text("Keep this phone's (it becomes the shared list; the others are asked)") }
             }
@@ -210,38 +210,37 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     var newKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(setup) { worker.run({ core -> core.syncDevices(worker.clock.now()) }) { devices = it } }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Heading("Sync")
-            TextButton(onClick = onClose) { Text("Close") }
-        }
-        when (val s = setup) {
-            is SyncSetup.On -> {
-                Note("This phone: ${s.name}")
-                problem?.let { Text(it, color = colors.yellow, modifier = Modifier.padding(bottom = 12.dp)) }
-                waiting?.let { q -> Button(onClick = { worker.question.value = q }, modifier = Modifier.fillMaxWidth()) { Text("Answer the question") } }
-                for (device in devices) {
-                    Column(Modifier.fillMaxWidth().clickable { removing = device }.padding(vertical = 10.dp)) {
-                        Text(device.name, color = colors.foreground)
-                        Text(device.detail, color = colors.dim, fontSize = 13.sp, modifier = Modifier.testTag("device-detail"))
+    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
+        CloseLine("Sync", onClose)
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            when (val s = setup) {
+                is SyncSetup.On -> {
+                    Note("This phone: ${s.name}")
+                    problem?.let { Text(it, color = colors.yellow, modifier = Modifier.padding(bottom = 12.dp)) }
+                    waiting?.let { q -> MainButton(onClick = { worker.question.value = q }, modifier = Modifier.fillMaxWidth()) { Text("Answer the question") } }
+                    for (device in devices) {
+                        Column(Modifier.fillMaxWidth().clickable { removing = device }.padding(vertical = 10.dp)) {
+                            Text(device.name, color = colors.foreground)
+                            Text(device.detail, color = colors.dim, fontSize = 13.sp, modifier = Modifier.testTag("device-detail"))
+                        }
                     }
+                    Spacer(Modifier.height(16.dp))
+                    TextButton(onClick = { newPassphrase = "" }) { Text("Change passphrase…") }
+                    TextButton(onClick = { newKey = "" }) { Text("New key (shut out a lost device)…") }
+                    TextButton(onClick = { leaving = true }) { Text("Stop syncing here") }
                 }
-                Spacer(Modifier.height(16.dp))
-                TextButton(onClick = { newPassphrase = "" }) { Text("Change passphrase…") }
-                TextButton(onClick = { newKey = "" }) { Text("New key (shut out a lost device)…") }
-                TextButton(onClick = { leaving = true }) { Text("Stop syncing here") }
-            }
-            SyncSetup.Off -> {
-                Note("Sync is off: your to-dos stay on this phone.")
-                Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Sync with your computer") }
-            }
-            SyncSetup.KeyLost -> {
-                Note("This phone lost its sync key (after a reset, or a damaged key). Set sync up again: your list stays.")
-                Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }
-            }
-            SyncSetup.Copied -> {
-                Note("This list was copied from another phone. Set sync up again to use it here as a new device.")
-                Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }
+                SyncSetup.Off -> {
+                    Note("Sync is off: your to-dos stay on this phone.")
+                    MainButton(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Sync with your computer") }
+                }
+                SyncSetup.KeyLost -> {
+                    Note("This phone lost its sync key (after a reset, or a damaged key). Set sync up again: your list stays.")
+                    MainButton(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }
+                }
+                SyncSetup.Copied -> {
+                    Note("This list was copied from another phone. Set sync up again to use it here as a new device.")
+                    MainButton(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up again") }
+                }
             }
         }
     }

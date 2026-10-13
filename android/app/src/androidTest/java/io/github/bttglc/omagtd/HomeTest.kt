@@ -1,5 +1,7 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyChild
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.assert
@@ -114,10 +116,18 @@ class HomeTest {
     fun chooseAPalette() {
         var chosen: String? = "unset"
         rule.setContent { PaletteList(listOf("e2e-dusk", "nord"), current = "nord", onChoose = { chosen = it }, onClose = {}) }
-        rule.onNodeWithText("✓").assertIsDisplayed()
+        rule.onNode(hasTestTag("glyph-chosen") and hasAnyAncestor(hasAnyChild(hasText("nord"))), useUnmergedTree = true).assertExists()
         rule.onNodeWithText("e2e-dusk").performClick()
         assertEquals("e2e-dusk", chosen)
         rule.onNodeWithText("Follow the computer").performClick()
         assertEquals(null, chosen)
+    }
+
+    @Test
+    fun listsCarryTheirGlyphs() {
+        val w = worker()
+        showHome(w)
+        rule.onNode(hasTestTag("glyph-today") and hasAnyAncestor(hasTestTag("place-today")), useUnmergedTree = true).assertExists()
+        rule.onNode(hasTestTag("glyph-inbox") and hasAnyAncestor(hasTestTag("place-inbox")), useUnmergedTree = true).assertExists()
     }
 }

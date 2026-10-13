@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,7 +80,7 @@ fun DamagedScreen(reason: String, onShare: () -> Unit, onStartOver: () -> Unit) 
             color = colors.foreground,
         )
         Spacer(Modifier.height(20.dp))
-        Button(onClick = onShare, modifier = Modifier.fillMaxWidth()) { Text("Share the damaged file") }
+        MainButton(onClick = onShare, modifier = Modifier.fillMaxWidth()) { Text("Share the damaged file") }
         TextButton(onClick = { asking = true }, modifier = Modifier.fillMaxWidth()) { Text("Start with an empty list") }
     }
     if (asking) {
