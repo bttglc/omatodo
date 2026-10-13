@@ -163,13 +163,22 @@ logbook = "daily"            # immediately | daily | manual
 icons = "nerd"               # nerd (Omarchy's default font) | ascii
 key_hints = true             # the keys for where you are, on the bottom line
 date_format = "YYYY-MM-DD"   # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
-theme = "omarchy"            # follow Omarchy, or an installed Omarchy theme's name
+theme = "omarchy"            # omarchy | system | an installed Omarchy theme's name
+light_theme = ""             # with theme = "system": the theme while the system prefers light
+dark_theme = ""              # ...and while it prefers dark
 holidays = "none"            # a country code (IT, FR, US…) to show its public holidays
 holiday_prompt = true        # ask about holidays at start until a country is chosen
 notify_reminders = true
 notify_deadlines = true      # one notice a day listing deadlines due
 deadline_time = "09:00"
 ```
+
+**Light and dark:** with `theme = "system"` (Settings › Theme › By the system) omagtd shows your
+light theme while the system prefers light and your dark theme otherwise, switching live. It reads
+the system's `color-scheme` with `gsettings`; Omarchy's own theme switch sets it, and so does
+anything else that changes it (a schedule, a toggle). No preference, or no `gsettings`, means dark.
+Choosing it the first time fills the pair from your themes (their `mode`, else their background).
+A theme of your own named `system` can't be chosen by that name.
 
 **Holidays** are never shipped: when you pick a country, omagtd fetches that year's and next year's
 public holidays once (from Nager.Date, with `curl`), keeps them in its database, and shows them in
@@ -275,8 +284,10 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
 - **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open,
   every 15 minutes in the background and when a reminder is due; the sync app moves the files on
   its own schedule.
-- **Colors:** the theme your computer shows (computers put their colors in the folder), or the
-  palette chosen in ⋮ › Theme; until the first sync, the phone's own light or dark look.
+- **Colors:** the theme your computer shows (computers put their colors in the folder), a palette
+  chosen in ⋮ › Theme, or **Light and dark with the phone**: one palette while the phone is light
+  and another while it is dark, switching with it (a scheduled dark mode too). Until the first
+  sync, the phone's own light or dark look.
 - **If its file is damaged:** omagtd says so instead of opening, keeps the file, and offers to share
   it or to start with an empty list (set sync up again and the list comes back).
 - **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android

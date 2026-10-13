@@ -67,6 +67,8 @@ Threads feed one channel of `AppEvent`s:
 - **input**: terminal keys, paste and resize (paused while `$EDITOR` owns the terminal);
 - **ticker**: `Tick` every second (day change, other processes' writes);
 - **theme watcher** (`theme/watch.rs`): `ThemeChanged` when Omarchy switches theme;
+- **light or dark** (`theme/scheme.rs`): `SchemeChanged(light)` from `gsettings monitor` on
+  `color-scheme`, running only while Settings › Theme follows the system;
 - **jobs**: network work (holiday lists via `curl`) comes back as events;
 - **sync rounds**: each runs on its own thread and connection (`SyncRunner`) and comes back as
   `Synced`, so a sync folder that stops answering never freezes the window (Settings › Sync says
@@ -134,6 +136,12 @@ from the state alone (`UiState` holds scroll positions only).
 Colors come from the active Omarchy theme's `colors.toml` (ANSI fallbacks elsewhere). **The palette
 is used exactly as the theme defines it**: omagtd never lightens, darkens or substitutes a theme
 color, and never paints the background. Emphasis that must not rely on color uses bold.
+
+Which theme is shown is `Config.theme` (`ThemeChoice`): Omarchy's current one, one installed theme,
+or `System`, the `light_theme` / `dark_theme` pair chosen by the system's `color-scheme`
+(`Config::shown_theme`). The palettes put in the sync folder name the theme shown now. On the
+phone, `Omagtd::palettes()` gives a light and a dark palette (the same one unless the pair is
+chosen) and the app picks by the phone's dark mode.
 
 ## 9. Omarchy integration (`install.sh`, `packaging/`)
 
