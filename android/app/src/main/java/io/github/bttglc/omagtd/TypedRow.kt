@@ -2,6 +2,7 @@ package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -116,10 +116,13 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
             Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = lead(), end = Sizes.edge).testTag("meaning"))
         }
         question?.let { q ->
-            Row(Modifier.padding(start = lead()), verticalAlignment = Alignment.CenterVertically) {
-                Text(q, color = colors.bright, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { submit(true) }) { Text("Create") }
-                TextButton(onClick = { submit(false) }) { Text("Keep as text") }
+            // The question on its own line, its answers under it, the main one last and bold, as in a dialog.
+            Column(Modifier.padding(start = lead(), top = 4.dp)) {
+                Text(q, color = colors.bright, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FrameButton("Keep as text", onClick = { submit(false) })
+                    FrameButton("Create", onClick = { submit(true) }, main = true)
+                }
             }
         }
     }
