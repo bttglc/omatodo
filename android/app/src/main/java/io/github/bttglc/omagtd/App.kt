@@ -81,42 +81,50 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
             else -> worker.home()
         }
     }
-    CompositionLocalProvider(LocalColors provides colors) {
-        MaterialTheme(colorScheme = colors.scheme, typography = omagtdTypography(), shapes = omagtdShapes) {
-            CompositionLocalProvider(LocalRippleConfiguration provides null, LocalIndication provides PressIndication(colors.selection)) {
-                SystemBars(colors.dark)
-                Box(Modifier.fillMaxSize().background(colors.background)) {
-                    when {
-                        !setUp -> SetupScreen(worker)
-                        settingUp -> SetupScreen(worker, startAt = true)
-                        settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
-                        settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
-                        settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
-                        searching -> SearchScreen(worker)
-                        atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
-                        else -> ListScreen(worker)
-                    }
-                    question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
-                    if (asking) {
-                        FrameDialog(
-                            onDismissRequest = { asking = false; notices.markAsked() },
-                            text = { Text("omagtd shows a reminder as a notification at its time. Allow notifications?") },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    asking = false
-                                    notices.markAsked()
-                                    if (Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }) { Text("Allow") }
-                            },
-                            dismissButton = { TextButton(onClick = { asking = false; notices.markAsked() }) { Text("Not now") } },
-                        )
-                    }
-                }
+    OmagtdTheme(colors) {
+        Box(Modifier.fillMaxSize().background(colors.background)) {
+            when {
+                !setUp -> SetupScreen(worker)
+                settingUp -> SetupScreen(worker, startAt = true)
+                settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
+                settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
+                settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
+                searching -> SearchScreen(worker)
+                atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
+                else -> ListScreen(worker)
+            }
+            question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
+            if (asking) {
+                FrameDialog(
+                    onDismissRequest = { asking = false; notices.markAsked() },
+                    text = { Text("omagtd shows a reminder as a notification at its time. Allow notifications?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            asking = false
+                            notices.markAsked()
+                            if (Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }) { Text("Allow") }
+                    },
+                    dismissButton = { TextButton(onClick = { asking = false; notices.markAsked() }) { Text("Not now") } },
+                )
             }
         }
     }
     LaunchedEffect(worker.sync.collectAsState().value) {
         if (worker.sync.value is uniffi.omagtd_ffi.SyncSetup.On) settingUp = false
+    }
+}
+
+/** omagtd's look around [content]: the palette, Omarchy's font, square shapes, a press in the selection color. */
+@Composable
+fun OmagtdTheme(colors: OmagtdColors, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalColors provides colors) {
+        MaterialTheme(colorScheme = colors.scheme, typography = omagtdTypography(), shapes = omagtdShapes) {
+            CompositionLocalProvider(LocalRippleConfiguration provides null, LocalIndication provides PressIndication(colors.selection)) {
+                SystemBars(colors.dark)
+                content()
+            }
+        }
     }
 }
 

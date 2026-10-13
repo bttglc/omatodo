@@ -5,10 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import uniffi.omagtd_ffi.Insert
 
 class MainActivity : ComponentActivity() {
@@ -38,19 +35,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Damaged(reason: String) {
-        val colors = colorsFrom(null, isSystemInDarkTheme())
-        CompositionLocalProvider(LocalColors provides colors) {
-            MaterialTheme(colorScheme = colors.scheme) {
-                DamagedScreen(
-                    reason,
-                    onShare = { startActivity(Damage.share(this, Core.dbFile(this))) },
-                    onStartOver = {
-                        Damage.setAside(this, Core.dbFile(this))
-                        recreate()
-                    },
-                )
-            }
-        }
+        DamagedApp(
+            reason,
+            onShare = { startActivity(Damage.share(this, Core.dbFile(this))) },
+            onStartOver = {
+                Damage.setAside(this, Core.dbFile(this))
+                recreate()
+            },
+        )
     }
 
     /** Text shared from another app, the New to-do shortcut, the Today widget. */

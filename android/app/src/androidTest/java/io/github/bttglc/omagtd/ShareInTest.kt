@@ -69,9 +69,9 @@ class ShareInTest {
     fun widgetListsToday() {
         val title = "Widget ${System.nanoTime()}"
         core.add(title, "today", true, moment())
-        val (header, lines) = TodayWidget.lines(core, moment())
-        assertTrue(header, header.startsWith("Today"))
-        assertTrue(lines.toString(), title in lines)
+        val (header, lines) = TodayWidget.text(core.view("today", moment()), colorsFrom(null, dark = true))
+        assertTrue(header.toString(), header.contains("Today"))
+        assertTrue(lines.toString(), title in lines.toString())
         val providers = AppWidgetManager.getInstance(context).getInstalledProvidersForPackage(context.packageName, null)
         assertTrue("the widget is offered", providers.any { it.provider.className == TodayWidget::class.java.name })
         launch(TodayWidget.openToday(context))

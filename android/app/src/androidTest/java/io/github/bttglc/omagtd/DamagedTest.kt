@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,6 +47,15 @@ class DamagedTest {
         assertFalse("asks first", startedOver)
         rule.onNodeWithText("Start over").performClick()
         assertTrue(startedOver)
+    }
+
+    @Test
+    fun drawnInTheTheme() {
+        rule.setContent { DamagedApp("disk image is malformed", onShare = {}, onStartOver = {}) }
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithText("omagtd can't open its list", substring = true)
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(results) }
+        assertEquals(MonoFamily, results.single().layoutInput.style.fontFamily)
     }
 
     @Test

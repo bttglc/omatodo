@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,12 +66,18 @@ object Damage {
 }
 
 /** omagtd's database can't be opened: what happened, and the two ways on. */
+/** The damaged-list screen in omagtd's look (the phone's own colors: no palette can be read). */
+@Composable
+fun DamagedApp(reason: String, onShare: () -> Unit, onStartOver: () -> Unit) {
+    OmagtdTheme(colorsFrom(null, isSystemInDarkTheme())) { DamagedScreen(reason, onShare, onStartOver) }
+}
+
 @Composable
 fun DamagedScreen(reason: String, onShare: () -> Unit, onStartOver: () -> Unit) {
     val colors = LocalColors.current
     var asking by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(colors.background).systemBarsPadding().padding(24.dp)) {
-        Text("omagtd can't open its list", color = colors.bright, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        Text("omagtd can't open its list", style = MaterialTheme.typography.titleLarge, color = colors.bright)
         Spacer(Modifier.height(12.dp))
         Text("Its file on this phone is damaged. Nothing has been deleted.", color = colors.foreground)
         Text(reason, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))

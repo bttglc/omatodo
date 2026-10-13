@@ -36,15 +36,6 @@ class TodayWidget : AppWidgetProvider() {
         const val OPEN_TODAY = "io.github.bttglc.omagtd.OPEN_TODAY"
         private const val SHOWN = 8
 
-        /** The header ("Today · 3") and each open to-do's line, as Today shows them. */
-        fun lines(core: Omagtd, at: Moment): Pair<String, List<String>> = lines(core.view("today", at))
-
-        fun lines(today: uniffi.omagtd_ffi.ListScreen): Pair<String, List<String>> {
-            val open = today.rows.filter { it.kind == RowKind.TASK && !it.done }
-            val header = if (open.isEmpty()) "Today" else "Today · ${open.size}"
-            return header to open.map { row -> (row.timed?.let { "$it " } ?: "") + row.title }
-        }
-
         /**
          * The widget's text as the terminal draws Today with ASCII glyphs (a home screen draws a widget
          * in its own fonts, which have no Nerd glyphs): `*` in Today's color, then each open to-do as
