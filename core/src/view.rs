@@ -184,7 +184,9 @@ fn matches(task: &Task, filter: &str) -> bool {
     task.title.to_lowercase().contains(&needle) || task.notes.to_lowercase().contains(&needle)
 }
 
-fn empty_message(place: Place) -> &'static str {
+/// What an empty list says: the situation only. How to fill it is each app's to say (a key on the
+/// terminal, a tap on the phone).
+pub fn empty_message(place: Place) -> &'static str {
     match place {
         Place::List(ListId::Inbox) => "Inbox is empty",
         Place::List(ListId::Today) => "Nothing planned for today",
@@ -193,8 +195,8 @@ fn empty_message(place: Place) -> &'static str {
         Place::List(ListId::Someday) => "No someday ideas",
         Place::List(ListId::Logbook) => "Nothing logged yet",
         Place::List(ListId::Trash) => "Trash is empty",
-        Place::Project(_) => "No to-dos yet — press n to add one",
-        Place::Area(_) => "Nothing in this area yet — n adds a to-do, P a project",
+        Place::Project(_) => "No to-dos yet",
+        Place::Area(_) => "Nothing in this area yet",
     }
 }
 
@@ -203,6 +205,16 @@ mod tests {
     use super::*;
     use crate::domain::task::Start;
     use crate::store::NewTask;
+
+    #[test]
+    fn empty_messages_name_no_keys() {
+        // The terminal and the phone each add how to fill a list: a key there, a tap here.
+        let places = [Place::Project(1), Place::Area(1)].into_iter().chain(ListId::ALL.iter().map(|l| Place::List(*l)));
+        for place in places {
+            let said = empty_message(place);
+            assert!(!said.contains("press") && !said.contains(" n ") && !said.contains(" P "), "{place:?}: {said}");
+        }
+    }
 
     #[test]
     fn order_group_in_upcoming_is_the_day() {
