@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -163,31 +162,35 @@ fun ListScreen(worker: CoreWorker) {
                 Box {
                     TitleButton("⋮", "List menu") { menu = true }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
-                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
+                        MenuItem("Search") { menu = false; worker.searching.value = true }
+                        MenuItem("Select") { menu = false; worker.select(true) }
                         if (inTrash) {
-                            DropdownMenuItem(text = { Text("Empty Trash") }, onClick = {
+                            MenuRule()
+                            MenuItem("Empty Trash", destructive = true) {
                                 menu = false
                                 worker.run({ core -> core.trashCount(worker.clock.now()) }) { emptying = it.toInt() }
-                            })
+                            }
                         }
                         val project = place.removePrefix("project:").toLongOrNull()?.takeIf { place.startsWith("project:") }
                         val area = place.removePrefix("area:").toLongOrNull()?.takeIf { place.startsWith("area:") }
                         if (project != null) {
-                            DropdownMenuItem(text = { Text("New heading") }, onClick = { menu = false; naming = Naming.NewHeading(Insert.End) })
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; naming = Naming.Rename(place, screen?.title ?: "") })
-                            DropdownMenuItem(text = { Text("Complete project") }, onClick = { menu = false; closeProject(worker, project, cancel = false) { closing = project to it } })
-                            DropdownMenuItem(text = { Text("Cancel project") }, onClick = { menu = false; closeProject(worker, project, cancel = true) { canceling = project to it } })
-                            DropdownMenuItem(text = { Text("Delete project") }, onClick = {
+                            MenuRule()
+                            MenuItem("New heading") { menu = false; naming = Naming.NewHeading(Insert.End) }
+                            MenuItem("Rename") { menu = false; naming = Naming.Rename(place, screen?.title ?: "") }
+                            MenuRule()
+                            MenuItem("Complete project") { menu = false; closeProject(worker, project, cancel = false) { closing = project to it } }
+                            MenuItem("Cancel project") { menu = false; closeProject(worker, project, cancel = true) { canceling = project to it } }
+                            MenuItem("Delete project", destructive = true) {
                                 menu = false
                                 worker.home()
                                 worker.change("Trashed") { core, at -> core.deletePlace(place, at) }
-                            })
+                            }
                         }
                         if (area != null) {
-                            DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; naming = Naming.NewProject(area) })
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; naming = Naming.Rename(place, screen?.title ?: "") })
-                            DropdownMenuItem(text = { Text("Delete area") }, onClick = { menu = false; deletingArea = true })
+                            MenuRule()
+                            MenuItem("New project") { menu = false; naming = Naming.NewProject(area) }
+                            MenuItem("Rename") { menu = false; naming = Naming.Rename(place, screen?.title ?: "") }
+                            MenuItem("Delete area", destructive = true) { menu = false; deletingArea = true }
                         }
                     }
                 }
@@ -315,11 +318,11 @@ fun ListScreen(worker: CoreWorker) {
         // Clear of the + button, so Undo is never under it.
         UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
         if (dragging) {
-            InboxTarget(Modifier.align(Alignment.BottomStart).padding(20.dp), over = drop == Drop.Inbox) { inboxBounds = it }
+            InboxTarget(Modifier.align(Alignment.BottomStart).padding(Sizes.edge), over = drop == Drop.Inbox) { inboxBounds = it }
         }
         if (screen?.addHint != null && !selecting) {
             PlusButton(
-                Modifier.align(Alignment.BottomEnd).padding(20.dp),
+                Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
                 dropAt = { at ->
                     dragY = at.y
                     val k = gapAt(list, listTop, rows.size, at.y)

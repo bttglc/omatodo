@@ -1,5 +1,7 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -317,6 +319,23 @@ fun FrameMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, colors.accent),
         content = content,
+    )
+}
+
+/** A muted rule between a menu's groups. */
+@Composable
+fun MenuRule() {
+    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(LocalColors.current.muted).testTag("menu-rule"))
+}
+
+/** A menu's item; one that deletes or empties is in the palette's red. */
+@Composable
+fun MenuItem(label: String, destructive: Boolean = false, onClick: () -> Unit) {
+    val colors = LocalColors.current
+    DropdownMenuItem(
+        text = { Text(label, color = if (destructive) colors.red else colors.foreground) },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = Sizes.edge),
     )
 }
 

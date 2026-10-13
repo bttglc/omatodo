@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,13 +96,15 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                 Box {
                     TitleButton("⋮", "Menu") { menu = true }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
-                        DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
-                        DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
-                        DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
-                        DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
-                        DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; exporting = true })
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                        MenuItem("Search") { menu = false; worker.searching.value = true }
+                        MenuRule()
+                        MenuItem("New project") { menu = false; making = Making.Project(null, null) }
+                        MenuItem("New area") { menu = false; making = Making.Area }
+                        MenuRule()
+                        MenuItem("Sync") { menu = false; onSync() }
+                        MenuItem("Theme") { menu = false; onTheme() }
+                        MenuItem("Export") { menu = false; exporting = true }
+                        MenuItem("Settings") { menu = false; onSettings() }
                     }
                 }
             })
@@ -145,7 +146,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
         UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
         // Tap: a new to-do in the Inbox. Drag: a new project where it is dropped.
         PlusButton(
-            Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
             dropAt = { at -> Drop.Gap(gapAt(list, listTop, places.size, at.y)) },
             onTap = {
                 worker.open("inbox")
