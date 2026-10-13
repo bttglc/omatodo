@@ -22,6 +22,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -260,5 +266,34 @@ class ScreensTest {
         w.core.setDone(seeds, true, true, w.clock.now())
         show(w, "today")
         rule.onNodeWithTag("glyph-progress-1-2", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun pairFollowsTheSystem() {
+        val w = worker()
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = w.isIdle
+        })
+        w.open("today")
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            val base = androidx.compose.ui.platform.LocalConfiguration.current
+            val night = android.content.res.Configuration(base).apply {
+                uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    (if (dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else android.content.res.Configuration.UI_MODE_NIGHT_NO)
+            }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides night) { OmagtdApp(w) }
+        }
+        rule.waitForIdle()
+        w.palettes.value = uniffi.omagtd_ffi.Palettes(
+            PaletteView("catppuccin-latte", mapOf("background" to "#eff1f5", "foreground" to "#4c4f69")),
+            PaletteView("tokyo-night", mapOf("background" to "#1a1b26", "foreground" to "#a9b1d6")),
+        )
+        fun corner() = rule.onRoot().captureToImage().toPixelMap()[4, 4]
+        rule.waitForIdle()
+        assertEquals(Color(0xFFEFF1F5), corner())
+        dark = true
+        rule.waitForIdle()
+        assertEquals("switches without a restart", Color(0xFF1A1B26), corner())
     }
 }

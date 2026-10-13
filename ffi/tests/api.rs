@@ -890,3 +890,12 @@ fn pair_without_palettes() {
     p.app.choose_palette_pair("catppuccin-latte".into(), "tokyo-night".into()).unwrap();
     assert_eq!(p.app.palettes(), Palettes { light: None, dark: None }, "no computer's colors here: the plain ones");
 }
+
+#[test]
+fn the_pair_comes_back() {
+    let p = fresh();
+    p.app.choose_palette_pair("catppuccin-latte".into(), "tokyo-night".into()).unwrap();
+    p.app.choose_palette(Some("nord".into())).unwrap();
+    p.app.start_palette_pair().unwrap();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::Pair { light: "catppuccin-latte".into(), dark: "tokyo-night".into() }, "the pair chosen before");
+}

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.Insert
+import uniffi.omagtd_ffi.PaletteChoice
 import uniffi.omagtd_ffi.PlaceRow
 
 /** What a + dropped on home makes, or what the menu asked for: a project (in an area) or an area. */
@@ -227,25 +228,52 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     }
 }
 
-/** Settings › Theme: the computer's palettes, or follow the computer's own choice. */
+/** Settings › Theme: follow the computer, a light and a dark palette with the phone, or one palette. */
 @Composable
 fun ThemeSettings(worker: CoreWorker, onClose: () -> Unit) {
-    val palette = worker.palettes.collectAsState().value.pick(isSystemInDarkTheme())
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(worker) { worker.run({ core -> core.paletteNames() }) { names = it } }
-    PaletteList(names, current = palette?.name, onClose = onClose) { name ->
-        worker.run({ core -> core.choosePalette(name) }) { worker.refresh() }
+    var choice by remember { mutableStateOf<PaletteChoice>(PaletteChoice.Follow) }
+    LaunchedEffect(worker) {
+        worker.run({ core -> core.paletteNames() to core.paletteChoice() }) { (n, c) -> names = n; choice = c }
     }
+    fun change(act: (uniffi.omagtd_ffi.Omagtd) -> Unit) {
+        worker.run({ core -> act(core); core.paletteChoice() }) { choice = it; worker.refresh() }
+    }
+    PaletteList(
+        names, choice, onClose = onClose,
+        onChoose = { name -> change { core -> core.choosePalette(name) } },
+        onPair = { change { core -> core.startPalettePair() } },
+        onPairSide = { light, name ->
+            val pair = choice as? PaletteChoice.Pair ?: return@PaletteList
+            change { core -> core.choosePalettePair(if (light) name else pair.light, if (light) pair.dark else name) }
+        },
+    )
 }
 
-/** The palettes to choose from (`null`: follow the computer), the one in use ticked. */
+/**
+ * The theme choices: follow the computer (`onChoose(null)`), the light and dark pair with its two
+ * rows, or one of the computer's palettes; the one in use ticked.
+ */
 @Composable
-fun PaletteList(names: List<String>, current: String?, onClose: () -> Unit, onChoose: (String?) -> Unit) {
+fun PaletteList(
+    names: List<String>,
+    choice: PaletteChoice,
+    onClose: () -> Unit,
+    onChoose: (String?) -> Unit,
+    onPair: () -> Unit = {},
+    onPairSide: (light: Boolean, name: String) -> Unit = { _, _ -> },
+) {
     val colors = LocalColors.current
+    var side by remember { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
         CloseLine("Theme", onClose)
         LazyColumn(Modifier.padding(horizontal = 20.dp)) {
-            item { Choice("Follow the computer", chosen = false) { onChoose(null) } }
+            item { Choice("Follow the computer", chosen = choice == PaletteChoice.Follow) { onChoose(null) } }
+            item { Choice("Light and dark with the phone", chosen = choice is PaletteChoice.Pair) { onPair() } }
+            (choice as? PaletteChoice.Pair)?.let { pair ->
+                item { PairSide("Light", pair.light, Modifier.testTag("pair-light")) { side = true } }
+                item { PairSide("Dark", pair.dark, Modifier.testTag("pair-dark")) { side = false } }
+            }
             if (names.isEmpty()) {
                 item {
                     Text(
@@ -253,9 +281,37 @@ fun PaletteList(names: List<String>, current: String?, onClose: () -> Unit, onCh
                         color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
+            } else {
+                item { SectionHeader("One palette", colors.accent, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
             }
-            items(names) { name -> Choice(name, chosen = current == name) { onChoose(name) } }
+            items(names) { name -> Choice(name, chosen = choice == PaletteChoice.One(name)) { onChoose(name) } }
         }
+    }
+    side?.let { light ->
+        FrameDialog(
+            onDismissRequest = { side = null },
+            title = if (light) "Light" else "Dark",
+            text = {
+                Column {
+                    for (name in names) Choice(name, chosen = false) { side = null; onPairSide(light, name) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { side = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** One side of the pair: its name, a tap to choose another. */
+@Composable
+private fun PairSide(label: String, name: String, modifier: Modifier, onTap: () -> Unit) {
+    val colors = LocalColors.current
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clickable(onClick = onTap).padding(start = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
+        Text(name.ifEmpty { "None yet" }, color = colors.dim)
     }
 }
 

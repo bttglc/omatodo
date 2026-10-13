@@ -17,6 +17,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import uniffi.omagtd_ffi.PaletteChoice
+import androidx.compose.ui.test.isDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,12 +120,30 @@ class HomeTest {
     @Test
     fun chooseAPalette() {
         var chosen: String? = "unset"
-        rule.setContent { PaletteList(listOf("e2e-dusk", "nord"), current = "nord", onChoose = { chosen = it }, onClose = {}) }
+        rule.setContent { PaletteList(listOf("e2e-dusk", "nord"), PaletteChoice.One("nord"), onClose = {}, onChoose = { chosen = it }) }
         rule.onNode(hasTestTag("glyph-chosen") and hasAnyAncestor(hasAnyChild(hasText("nord"))), useUnmergedTree = true).assertExists()
         rule.onNodeWithText("e2e-dusk").performClick()
         assertEquals("e2e-dusk", chosen)
         rule.onNodeWithText("Follow the computer").performClick()
         assertEquals(null, chosen)
+    }
+
+    @Test
+    fun choosePair() {
+        var choice by mutableStateOf<PaletteChoice>(PaletteChoice.Follow)
+        var side: Pair<Boolean, String>? = null
+        rule.setContent {
+            PaletteList(
+                listOf("catppuccin-latte", "nord", "tokyo-night"), choice, onClose = {}, onChoose = {},
+                onPair = { choice = PaletteChoice.Pair("catppuccin-latte", "tokyo-night") },
+                onPairSide = { light, name -> side = light to name },
+            )
+        }
+        rule.onNodeWithText("Light and dark with the phone").performClick()
+        rule.onNode(hasText("catppuccin-latte") and hasAnyAncestor(hasTestTag("pair-light")), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("pair-dark").performClick()
+        rule.onNode(hasText("nord") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(false to "nord", side)
     }
 
     @Test

@@ -901,6 +901,21 @@ impl Omagtd {
         Ok(())
     }
 
+    /// Chooses the light and dark pair: the one chosen before, else a light palette (by its
+    /// background) and the computer's current one when it is dark (else the first dark one).
+    pub fn start_palette_pair(&self) -> Outcome<()> {
+        let mut inner = self.lock();
+        let setting = |key: &str| inner.store.get_setting(key).ok().flatten().filter(|n| !n.is_empty());
+        let before = setting(PALETTE_LIGHT_KEY).zip(setting(PALETTE_DARK_KEY));
+        let themes = inner.engine.as_ref().map(|e| e.themes()).unwrap_or_default();
+        let (light, dark) = before.or_else(|| default_pair(&themes)).unwrap_or_default();
+        inner.store.set_setting(PALETTE_LIGHT_KEY, &light)?;
+        inner.store.set_setting(PALETTE_DARK_KEY, &dark)?;
+        inner.store.set_setting(PALETTE_KEY, PAIR)?;
+        inner.palettes = None;
+        Ok(())
+    }
+
     /// Chooses a palette by name, or follows the computer again (`None`).
     pub fn choose_palette(&self, name: Option<String>) -> Outcome<()> {
         let mut inner = self.lock();
@@ -1433,6 +1448,27 @@ fn resolve_palettes(mut themes: Vec<(String, i64, omagtd_core::sync::format::The
     }
 }
 
+/// A first light and dark pair among the computers' palettes (newest computer first): the first
+/// palette with a light background, and the computer's current one when it is dark, else the
+/// first dark one.
+fn default_pair(themes: &[(String, i64, omagtd_core::sync::format::ThemeFile)]) -> Option<(String, String)> {
+    let mut themes = themes.to_vec();
+    themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
+    let light_background = |colors: &std::collections::BTreeMap<String, String>| {
+        let hex = colors.get("background")?.strip_prefix('#')?;
+        let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok().map(|c| f64::from(c) / 255.0);
+        Some(0.2126 * channel(0)? + 0.7152 * channel(2)? + 0.0722 * channel(4)? > 0.5)
+    };
+    let all: Vec<(String, bool)> = themes
+        .iter()
+        .flat_map(|(_, _, t)| t.palettes.iter().filter_map(|(n, c)| Some((n.clone(), light_background(c)?))))
+        .collect();
+    let light = all.iter().find(|(_, l)| *l).map(|(n, _)| n.clone())?;
+    let current = themes.iter().find_map(|(_, _, t)| t.current.clone()).filter(|c| all.iter().any(|(n, l)| n == c && !l));
+    let dark = current.or_else(|| all.iter().find(|(_, l)| !l).map(|(n, _)| n.clone()))?;
+    Some((light, dark))
+}
+
 #[cfg(test)]
 mod palette_tests {
     use super::*;
@@ -1456,5 +1492,20 @@ mod palette_tests {
         assert_eq!(names(&one), (Some("nord".into()), Some("nord".into())));
         let pair = resolve_palettes(themes, &PaletteChoice::Pair { light: "catppuccin-latte".into(), dark: "tokyo-night".into() });
         assert_eq!(names(&pair), (Some("catppuccin-latte".into()), Some("tokyo-night".into())));
+    }
+
+    fn colored(current: &str, palettes: &[(&str, &str)]) -> ThemeFile {
+        let palettes = palettes.iter().map(|(n, bg)| (n.to_string(), [("background".to_string(), bg.to_string())].into_iter().collect())).collect();
+        ThemeFile { version: VERSION, current: Some(current.into()), palettes }
+    }
+
+    #[test]
+    fn first_pair_by_background() {
+        let night = [("catppuccin-latte", "#eff1f5"), ("nord", "#2e3440"), ("tokyo-night", "#1a1b26")];
+        let themes = vec![("mac".to_string(), 1, colored("tokyo-night", &night))];
+        assert_eq!(default_pair(&themes), Some(("catppuccin-latte".into(), "tokyo-night".into())), "the computer's current one when dark");
+        let themes = vec![("mac".to_string(), 1, colored("catppuccin-latte", &night))];
+        assert_eq!(default_pair(&themes), Some(("catppuccin-latte".into(), "nord".into())), "else the first dark one");
+        assert_eq!(default_pair(&[]), None);
     }
 }
