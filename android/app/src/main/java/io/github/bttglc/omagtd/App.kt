@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,8 +48,9 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
     val question by worker.question.collectAsState()
     val atHome by worker.atHome.collectAsState()
     val searching by worker.searching.collectAsState()
-    var settings by remember { mutableStateOf<Settings?>(null) }
-    var settingUp by remember { mutableStateOf(false) }
+    // Saved with the activity, so rotating the phone or a light/dark switch keeps the screen open.
+    var settings by rememberSaveable { mutableStateOf<Settings?>(null) }
+    var settingUp by rememberSaveable { mutableStateOf(false) }
     val noticeWaiting by worker.noticeWaiting.collectAsState()
     var asking by remember { mutableStateOf(false) }
     val context = LocalContext.current.applicationContext

@@ -209,7 +209,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     var newKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(setup) { worker.run({ core -> core.syncDevices(worker.clock.now()) }) { devices = it } }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).testTag("sync")) {
         TitleLine("Sync", onBack = onClose)
         Column(Modifier.padding(horizontal = Sizes.edge)) {
             when (val s = setup) {

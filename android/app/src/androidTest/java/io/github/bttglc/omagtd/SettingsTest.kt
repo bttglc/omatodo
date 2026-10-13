@@ -64,7 +64,7 @@ class SettingsTest {
     }
 
     @Test
-    fun switchIsACheckbox() {
+    fun remindersIsASwitch() {
         val dir = Folders.context.cacheDir.resolve("settings-${System.nanoTime()}").apply { mkdirs() }
         val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
         val w = CoreWorker(core, Clock { Moment(1_791_788_400_000, 120) })
@@ -80,5 +80,30 @@ class SettingsTest {
         rule.onNodeWithText("Reminders").assertIsOn().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Reminders").assertIsOff()
+    }
+
+    @Test
+    fun anOpenSettingsScreenSurvivesRotationAndALightDarkSwitch() {
+        val dir = Folders.context.cacheDir.resolve("settings-${System.nanoTime()}").apply { mkdirs() }
+        val core = Omagtd.open(dir.resolve("omagtd.db").path, dir.path, "fingerprint", NoFolder, MemoryKeySafe())
+        val w = CoreWorker(core, Clock { Moment(1_791_788_400_000, 120) })
+        rule.registerIdlingResource(object : IdlingResource {
+            override val isIdleNow: Boolean get() = w.isIdle
+        })
+        w.home()
+        // Both recreate the activity: what is open comes back from its saved state.
+        val restoring = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        restoring.setContent { OmagtdApp(w) }
+        rule.waitForIdle()
+        for ((item, tag) in listOf("Settings" to "settings", "Theme" to "theme", "Sync" to "sync")) {
+            rule.onNodeWithContentDescription("Menu").performClick()
+            rule.onNodeWithText(item).performClick()
+            rule.waitForIdle()
+            restoring.emulateSavedInstanceStateRestore()
+            rule.waitForIdle()
+            rule.onNodeWithTag(tag).assertIsDisplayed()
+            rule.onNodeWithContentDescription("Back").performClick()
+            rule.waitForIdle()
+        }
     }
 }
