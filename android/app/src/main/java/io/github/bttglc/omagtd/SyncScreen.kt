@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.DeviceRow
 import uniffi.omagtd_ffi.JoinAnswer
 import uniffi.omagtd_ffi.JoinOutcome
@@ -173,7 +172,7 @@ fun QuestionDialog(question: Question, onAnswer: (String) -> Unit, onRejoin: (St
                 typing?.let { typed ->
                     Spacer(Modifier.height(12.dp))
                     Secret("The new passphrase", "rejoin-passphrase", typed) { typing = it }
-                    said?.let { Text(it, color = LocalColors.current.yellow, fontSize = 13.sp) }
+                    said?.let { Text(it, color = LocalColors.current.yellow, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         },
@@ -211,8 +210,8 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     LaunchedEffect(setup) { worker.run({ core -> core.syncDevices(worker.clock.now()) }) { devices = it } }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
-        CloseLine("Sync", onClose)
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        TitleLine("Sync", onBack = onClose)
+        Column(Modifier.padding(horizontal = Sizes.edge)) {
             when (val s = setup) {
                 is SyncSetup.On -> {
                     Note("This phone: ${s.name}")
@@ -221,7 +220,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                     for (device in devices) {
                         Column(Modifier.fillMaxWidth().clickable { removing = device }.padding(vertical = 10.dp)) {
                             Text(device.name, color = colors.foreground)
-                            Text(device.detail, color = colors.dim, fontSize = 13.sp, modifier = Modifier.testTag("device-detail"))
+                            Text(device.detail, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("device-detail"))
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -284,7 +283,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                     Secret("New passphrase again", "new-passphrase-again", again) { again = it }
                     Text(
                         said ?: "Devices that join from now on use it; devices already set up keep their key.",
-                        color = LocalColors.current.dim, fontSize = 13.sp,
+                        color = LocalColors.current.dim, style = MaterialTheme.typography.bodySmall,
                     )
                 }
             },
@@ -318,7 +317,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Secret("New passphrase", "new-key", typed) { newKey = it }
                     Secret("New passphrase again", "new-key-again", again) { again = it }
-                    said?.let { Text(it, color = LocalColors.current.yellow, fontSize = 13.sp) }
+                    said?.let { Text(it, color = LocalColors.current.yellow, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {

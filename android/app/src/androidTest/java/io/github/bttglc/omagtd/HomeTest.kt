@@ -121,7 +121,7 @@ class HomeTest {
     fun chooseAPalette() {
         var chosen: String? = "unset"
         rule.setContent { PaletteList(listOf("e2e-dusk", "nord"), PaletteChoice.One("nord"), onClose = {}, onChoose = { chosen = it }) }
-        rule.onNode(hasTestTag("glyph-chosen") and hasAnyAncestor(hasAnyChild(hasText("nord"))), useUnmergedTree = true).assertExists()
+        rule.onNode(hasTestTag("radio-chosen") and hasAnyAncestor(hasAnyChild(hasText("nord"))), useUnmergedTree = true).assertExists()
         rule.onNodeWithText("e2e-dusk").performClick()
         assertEquals("e2e-dusk", chosen)
         rule.onNodeWithText("Follow the computer").performClick()

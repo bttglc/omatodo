@@ -2,6 +2,7 @@ package io.github.bttglc.omagtd
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,7 +39,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.AddResult
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.SpanView
@@ -86,11 +85,9 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
     }
 
-    Column(Modifier.fillMaxWidth().background(colors.raised).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
+    Column(Modifier.fillMaxWidth().background(colors.raised).padding(end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(start = 9.dp).size(48.dp), contentAlignment = Alignment.Center) {
-                Glyph(Glyphs.CHECK_OPEN, colors.accent, fontSize = 18.sp)
-            }
+            CheckCell(Glyphs.CHECK_OPEN, colors.accent, description = null, onClick = null)
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 if (typed.isEmpty()) Text(hint, color = colors.dim)
                 BasicTextField(
@@ -116,20 +113,27 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
         val help = if (typed.isEmpty()) null else preview?.help
         if (!help.isNullOrEmpty()) {
-            Text(help, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 57.dp, end = 12.dp).testTag("meaning"))
+            Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = lead(), end = Sizes.edge).testTag("meaning"))
         }
         question?.let { q ->
-            Row(Modifier.padding(start = 57.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(q, color = colors.bright, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { submit(true) }) { Text("Create") }
-                TextButton(onClick = { submit(false) }) { Text("Keep as text") }
+            // The question on its own line, its answers under it, the main one last and bold, as in a dialog.
+            Column(Modifier.padding(start = lead(), top = 4.dp)) {
+                Text(q, color = colors.bright, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FrameButton("Keep as text", onClick = { submit(false) })
+                    FrameButton("Create", onClick = { submit(true) }, main = true)
+                }
             }
         }
     }
 }
 
-/** The line's recognized words in their colors (the core's spans, in UTF-16 positions). */
-class Spans(private val spans: List<SpanView>, private val colors: OmagtdColors) : VisualTransformation {
+/**
+ * The line's recognized words in their colors (the core's spans, in UTF-16 positions). Equal while
+ * the spans are: a new transform on every keystroke made the field redo its work each time, and
+ * fast typing lost letters.
+ */
+data class Spans(private val spans: List<SpanView>, private val colors: OmagtdColors) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val styled = AnnotatedString.Builder(text).apply {
             for (span in spans) {

@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,11 +36,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import uniffi.omagtd_ffi.ChecklistRow
 
@@ -121,11 +120,12 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
     }
     Row(Modifier.fillMaxWidth().background(colors.background), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(40.dp).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
+            Modifier.size(Sizes.touch).clickable { worker.change { core, at -> core.setCheck(item.id, !item.done, at) } }
                 .semantics { contentDescription = (if (item.done) "Untick " else "Tick ") + item.title },
-            contentAlignment = Alignment.Center,
+            // Its box under the glyphs of the details above it.
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Glyph(Glyphs.check(item.done, canceled = false), colors.checkColor(item.done, canceled = false), fontSize = 13.sp)
+            Glyph(Glyphs.check(item.done, canceled = false), colors.checkColor(item.done, canceled = false), fontSize = Sizes.glyph)
         }
         BasicTextField(
             value = words,
@@ -135,9 +135,8 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
                 if ('\n' in typed) save()
             },
             singleLine = false,
-            textStyle = TextStyle(
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = if (item.done) colors.dim else colors.foreground,
-                fontSize = 15.sp,
                 textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
             ),
             cursorBrush = SolidColor(colors.accent),
@@ -146,13 +145,13 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
             modifier = Modifier.weight(1f).testTag("check-${item.id}"),
         )
         Box(
-            Modifier.size(40.dp).then(handle()).semantics { contentDescription = "Move ${item.title}" },
+            Modifier.size(Sizes.touch).then(handle()).semantics { contentDescription = "Move ${item.title}" },
             contentAlignment = Alignment.Center,
         ) { Text("≡", color = colors.dim) }
         Box(
-            Modifier.size(40.dp).clickable { remove(worker, item) }.semantics { contentDescription = "Remove ${item.title}" },
+            Modifier.size(Sizes.touch).clickable { remove(worker, item) }.semantics { contentDescription = "Remove ${item.title}" },
             contentAlignment = Alignment.Center,
-        ) { Text("✕", color = colors.dim, fontSize = 12.sp) }
+        ) { Text("✕", color = colors.dim) }
     }
 }
 
@@ -163,13 +162,13 @@ private fun NewItem(worker: CoreWorker, task: Long, focusNow: Boolean, onClose: 
     var words by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusNow) { if (focusNow) focus.requestFocus() }
-    Box(Modifier.fillMaxWidth().padding(start = 40.dp, top = 6.dp, bottom = 6.dp)) {
-        if (words.isEmpty()) Text("New item", color = colors.dim, fontSize = 15.sp)
+    Box(Modifier.fillMaxWidth().padding(start = Sizes.touch, top = 12.dp, bottom = 12.dp)) {
+        if (words.isEmpty()) Text("New item", color = colors.dim)
         BasicTextField(
             value = words,
             onValueChange = { words = it.replace("\n", " ") },
             singleLine = true,
-            textStyle = TextStyle(color = colors.foreground, fontSize = 15.sp),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {

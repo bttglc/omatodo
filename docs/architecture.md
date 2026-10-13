@@ -221,7 +221,13 @@ the app keeps no rule of its own.
 - **The look:** the phone draws as the terminal does. `Look.kt` holds Omarchy's font (JetBrains
   Mono Nerd Font Mono, cut down to what omagtd draws, in `res/font/`), the terminal's glyphs and
   their colors (`src/ui/icons.rs`, `theme::list_color`), and the shared pieces: the title line,
-  section headers with their rule, the pop-up frame every dialog and menu uses. A row's details
+  section headers with their rule, the pop-up frame every dialog and menu uses. It also holds every
+  size (`Sizes`: three sizes of type, glyphs sized to the words beside them, spacing on 4dp steps,
+  the column a row's words start in), so all screens line up; screens never set their own text size
+  (a unit test checks). Sizes are in sp and dp only: the phone's own font and display size scale
+  them, nothing scales with the screen's width. Choices follow one rule: a radio button for one of
+  several (one unbroken list), a checkbox for any number (tags, a checklist, a to-do), a switch for
+  a setting that turns on or off at once. A row's details
   (tags, checklist, repeat, reminder, deadline, where it lives) are decided once, in
   `core::view::details`; the terminal and the phone each draw the parts with their glyphs.
 - **No network:** the manifest asks for no internet permission; nothing is backed up.
@@ -238,4 +244,5 @@ the app keeps no rule of its own.
 | `core/src/sync/sim_tests.rs` | convergence simulation: devices with random edits, skewed clocks, crashes, files delivered late and out of order |
 | `tools/e2e/` | the real binary in a pseudo-terminal; the phone and the computer together (see `docs/development.md`) |
 | `ffi/tests/api.rs` | the phone's API without a phone (two phones over one folder in memory) |
-| `android/app/src/androidTest/` | the app on the emulator: folder, key, screens, sync, robustness |
+| `android/app/src/test/` | the app's code without a phone: every text size comes from the look |
+| `android/app/src/androidTest/` | the app on the emulator: folder, key, screens, sync, robustness, sizes |

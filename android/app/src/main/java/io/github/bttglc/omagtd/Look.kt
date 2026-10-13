@@ -1,5 +1,11 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -23,7 +29,10 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
@@ -60,11 +69,41 @@ val MonoFamily = FontFamily(
     Font(R.font.omagtd_mono_bold, FontWeight.Bold),
 )
 
-/** One family for every style: titles 20sp bold, rows 15sp, details and meaning lines 13sp. */
+/**
+ * omagtd's sizes, for every screen: three sizes of type, glyphs a little larger than the words they
+ * sit beside (the font's icons are small in their cell), spacing on 4dp steps. In sp and dp, so the
+ * phone's own Font size and Display size scale them; nothing scales with the screen's width.
+ */
+object Sizes {
+    val title = 23.sp
+    val row = 17.sp
+    val small = 14.sp
+
+    val titleGlyph = 23.sp
+    val glyph = 20.sp
+    val smallGlyph = 16.sp
+
+    /** Home's places (the lists, areas and projects): where every visit starts. */
+    val place = 20.sp
+    val placeGlyph = 26.sp
+    val placeHeight = 56.dp
+
+    /** The screen's side margin. */
+    val edge = 16.dp
+    /** Above and below a row's words. */
+    val rowPadding = 12.dp
+    /** Above a section's header. */
+    val section = 24.dp
+    val touch = 48.dp
+    /** Content stops this wide on a tablet or a phone on its side. */
+    val widest = 640.dp
+}
+
+/** One family for every style: titles bold, rows, and details, hints and meaning lines. */
 fun omagtdTypography(): Typography {
-    val row = TextStyle(fontFamily = MonoFamily, fontSize = 15.sp, lineHeight = 21.sp)
-    val small = TextStyle(fontFamily = MonoFamily, fontSize = 13.sp, lineHeight = 18.sp)
-    val title = TextStyle(fontFamily = MonoFamily, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+    val row = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.row, lineHeight = 24.sp)
+    val small = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.small, lineHeight = 20.sp)
+    val title = TextStyle(fontFamily = MonoFamily, fontSize = Sizes.title, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
     return Typography(
         displayLarge = title, displayMedium = title, displaySmall = title,
         headlineLarge = title, headlineMedium = title, headlineSmall = title,
@@ -142,11 +181,11 @@ fun OmagtdColors.checkColor(done: Boolean, canceled: Boolean): Color = when {
 }
 
 /**
- * A glyph in its color, two cells wide so the titles after it line up. Not read aloud; tests find
- * it as `glyph-<name>`.
+ * A glyph in its color, in a cell wide enough that the words after it line up; the cell is in sp,
+ * so it grows with the phone's font size. Not read aloud; tests find it as `glyph-<name>`.
  */
 @Composable
-fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, fontSize: TextUnit = 15.sp) {
+fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, fontSize: TextUnit = Sizes.glyph) {
     val tagged = if (name != null) modifier.testTag("glyph-$name") else modifier
     Text(
         glyph,
@@ -154,8 +193,75 @@ fun Glyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: Stri
         fontFamily = MonoFamily,
         fontSize = fontSize,
         textAlign = TextAlign.Start,
-        modifier = tagged.width((fontSize.value * 1.6f).dp).semantics { hideFromAccessibility() },
+        maxLines = 1,
+        modifier = tagged.width(glyphCell(fontSize)).semantics { hideFromAccessibility() },
     )
+}
+
+/** The width of a glyph's cell at [fontSize]: 1.6 of it, so a glyph and a space. */
+@Composable
+fun glyphCell(fontSize: TextUnit = Sizes.glyph): Dp = with(LocalDensity.current) { (fontSize * 1.6f).toDp() }
+
+/** Where a row's words start: after its checkbox or glyph (of [fontSize]), which sits on the screen's edge. */
+@Composable
+fun lead(fontSize: TextUnit = Sizes.glyph): Dp = maxOf(56.dp, Sizes.edge + glyphCell(fontSize))
+
+/** A row's glyph on the screen's edge, in a cell as wide as the [lead] (less [inset], when drawn inside a frame). */
+@Composable
+fun LeadGlyph(glyph: String, color: Color, modifier: Modifier = Modifier, name: String? = null, inset: Dp = 0.dp, fontSize: TextUnit = Sizes.glyph) {
+    Box(modifier.width(lead(fontSize) - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
+        Glyph(glyph, color, name = name, fontSize = fontSize)
+    }
+}
+
+/** The words of home's places: larger than a list's rows. */
+@Composable
+fun placeStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = Sizes.place, lineHeight = 28.sp)
+
+/**
+ * One of several choices that exclude each other: a radio button (a ring, and a dot in it when
+ * chosen) on the screen's edge (less [inset] in a frame). The accent when chosen, the foreground
+ * when not; as large as a glyph, so it grows with the phone's font size. A checkbox is for picking
+ * several, a switch for one setting turned on or off.
+ */
+@Composable
+fun RadioMark(chosen: Boolean, inset: Dp = 0.dp) {
+    val colors = LocalColors.current
+    val size = with(LocalDensity.current) { Sizes.glyph.toDp() }
+    Box(Modifier.width(lead() - inset).padding(start = Sizes.edge - inset), contentAlignment = Alignment.CenterStart) {
+        Canvas(Modifier.size(size).testTag(if (chosen) "radio-chosen" else "radio-not-chosen").semantics { hideFromAccessibility() }) {
+            val ring = 2.dp.toPx()
+            val color = if (chosen) colors.accent else colors.foreground
+            drawCircle(color, radius = (this.size.minDimension - ring) / 2, style = Stroke(ring))
+            if (chosen) drawCircle(color, radius = this.size.minDimension / 4)
+        }
+    }
+}
+
+/** A setting turned on or off at once: a switch in the palette's colors (the accent when on). */
+@Composable
+fun OnOffSwitch(on: Boolean) {
+    val colors = LocalColors.current
+    // The row is the control (label and all), so the switch itself takes no taps.
+    Switch(
+        checked = on, onCheckedChange = null, modifier = Modifier.testTag("switch"),
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = colors.background, checkedTrackColor = colors.accent, checkedBorderColor = colors.accent,
+            uncheckedThumbColor = colors.dim, uncheckedTrackColor = colors.background, uncheckedBorderColor = colors.dim,
+        ),
+    )
+}
+
+/**
+ * A row's checkbox (or a project's pie) on the screen's edge; its whole cell, at least 48dp, is the
+ * target. Tests find its glyph as `glyph-check` unless it is [name]d.
+ */
+@Composable
+fun CheckCell(glyph: String, color: Color, description: String?, onClick: (() -> Unit)?, name: String? = null, inset: Dp = 0.dp) {
+    var cell = Modifier.heightIn(min = Sizes.touch)
+    if (onClick != null) cell = cell.clickable(onClick = onClick)
+    if (description != null) cell = cell.semantics { contentDescription = description }
+    LeadGlyph(glyph, color, cell, name = name ?: "check", inset = inset)
 }
 
 /** A press shows the palette's selection color behind the row, as the terminal's cursor does. */
@@ -250,7 +356,27 @@ fun FrameMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, colors.accent),
+        // Drawn from the ⋮ (4dp in from the edge) toward the middle, ending on the screen's 16dp edge.
+        offset = DpOffset(-(Sizes.edge - 4.dp), 0.dp),
+        modifier = Modifier.testTag("menu"),
         content = content,
+    )
+}
+
+/** A muted rule between a menu's groups. */
+@Composable
+fun MenuRule() {
+    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(LocalColors.current.muted).testTag("menu-rule"))
+}
+
+/** A menu's item; one that deletes or empties is in the palette's red. */
+@Composable
+fun MenuItem(label: String, destructive: Boolean = false, onClick: () -> Unit) {
+    val colors = LocalColors.current
+    DropdownMenuItem(
+        text = { Text(label, color = if (destructive) colors.red else colors.foreground) },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = Sizes.edge),
     )
 }
 
@@ -272,12 +398,6 @@ fun MainButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Com
     androidx.compose.material3.Button(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.small, content = content)
 }
 
-/** A settings screen's first line: its title, and Close at the right. */
-@Composable
-fun CloseLine(title: String, onClose: () -> Unit) {
-    TitleLine(title, menu = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Close") } })
-}
-
 /**
  * A screen's first line, as the terminal's list title: Back, the place's glyph in its color, the
  * title bold and bright, a dim or accent remark after it, and the menu at the right.
@@ -296,16 +416,13 @@ fun TitleLine(
     menu: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalColors.current
-    Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
-            Box(
-                Modifier.size(48.dp).clickable(onClick = onBack).semantics { contentDescription = "Back" },
-                contentAlignment = Alignment.Center,
-            ) { Text(Glyphs.BACK, color = colors.accent) }
+            TitleButton(Glyphs.BACK, "Back", onClick = onBack)
         } else {
-            Spacer(Modifier.size(width = 20.dp, height = 48.dp))
+            Spacer(Modifier.size(width = Sizes.edge, height = Sizes.touch))
         }
-        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = 20.sp)
+        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = Sizes.titleGlyph)
         Text(
             title, style = MaterialTheme.typography.titleLarge, color = colors.bright, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = suffix == null).then(titleModifier),
@@ -318,6 +435,15 @@ fun TitleLine(
         }
         menu?.invoke()
     }
+}
+
+/** A button on the title line (Back, the menu): an accent glyph at the title's size, 48dp to touch. */
+@Composable
+fun TitleButton(glyph: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(Sizes.touch).clickable(onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { Text(glyph, color = LocalColors.current.accent, fontFamily = MonoFamily, fontSize = Sizes.titleGlyph) }
 }
 
 /** A section's header: its title (bold), then a muted rule to the end of the line. */

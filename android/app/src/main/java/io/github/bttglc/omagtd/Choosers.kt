@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneOffset
 import uniffi.omagtd_ffi.MoveRow
@@ -85,7 +85,7 @@ fun WhenChooser(worker: CoreWorker, ids: List<Long>, onSet: () -> Unit = {}, onD
                     modifier = Modifier.fillMaxWidth().testTag("when-field"),
                 )
                 if (typed.isNotBlank()) {
-                    Text(meaning ?: "Not a When omagtd reads", color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("when-meaning"))
+                    Text(meaning ?: "Not a When omagtd reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp).testTag("when-meaning"))
                 }
                 for ((label, choice) in listOf("Today" to WhenChoice.Today, "Tomorrow" to WhenChoice.Tomorrow)) {
                     Choice(label) { choose(choice) }
@@ -122,7 +122,7 @@ fun DeadlineChooser(worker: CoreWorker, id: Long, hasOne: Boolean, onDone: () ->
         text = {
             Column {
                 TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("fri, oct 20, in 2 weeks") }, modifier = Modifier.testTag("deadline-field"))
-                Text(if (typed.isBlank()) "" else meaning ?: "Not a day omagtd reads", color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(if (typed.isBlank()) "" else meaning ?: "Not a day omagtd reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         },
         confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) set(typed) }) { Text("Set") } },
@@ -194,7 +194,7 @@ fun MoveChooser(worker: CoreWorker, ids: List<Long>, projects: Boolean, onDone: 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(target.label, color = colors.foreground, modifier = Modifier.weight(1f))
-                        Text(target.hint, color = colors.dim, fontSize = 13.sp)
+                        Text(target.hint, color = colors.dim, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -235,7 +235,7 @@ fun RepeatChooser(worker: CoreWorker, id: Long, repeating: Boolean, onDone: () -
             Column {
                 TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("every monday, every 2 weeks…") }, modifier = Modifier.testTag("repeat-field"))
                 if (typed.isNotBlank()) {
-                    Text(meaning ?: "Not a repeat omagtd reads", color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("repeat-meaning"))
+                    Text(meaning ?: "Not a repeat omagtd reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp).testTag("repeat-meaning"))
                 }
             }
         },

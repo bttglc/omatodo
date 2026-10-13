@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -25,9 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.DayOrder
 import uniffi.omagtd_ffi.LogbookChoice
 import uniffi.omagtd_ffi.PhoneSettings
@@ -48,21 +48,28 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).testTag("settings")) {
-        CloseLine("Settings", onClose)
+        TitleLine("Settings", onBack = onClose)
         val s = settings ?: return@Column
         Heading("Completed to-dos leave their list")
-        Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
-        Option("At the end of the day", s.logbook == LogbookChoice.DAILY) { save(s.copy(logbook = LogbookChoice.DAILY)) }
+        Column(Modifier.selectableGroup()) {
+            Option("A moment after", s.logbook == LogbookChoice.SOON) { save(s.copy(logbook = LogbookChoice.SOON)) }
+            Option("At the end of the day", s.logbook == LogbookChoice.DAILY) { save(s.copy(logbook = LogbookChoice.DAILY)) }
+        }
         Heading("Dates typed as")
-        for ((label, order) in listOf("YYYY-MM-DD" to DayOrder.YEAR_MONTH_DAY, "DD-MM-YYYY" to DayOrder.DAY_MONTH_YEAR, "MM-DD-YYYY" to DayOrder.MONTH_DAY_YEAR)) {
-            Option(label, s.dateOrder == order) { save(s.copy(dateOrder = order)) }
+        Column(Modifier.selectableGroup()) {
+            for ((label, order) in listOf("YYYY-MM-DD" to DayOrder.YEAR_MONTH_DAY, "DD-MM-YYYY" to DayOrder.DAY_MONTH_YEAR, "MM-DD-YYYY" to DayOrder.MONTH_DAY_YEAR)) {
+                Option(label, s.dateOrder == order) { save(s.copy(dateOrder = order)) }
+            }
         }
         Heading("Notifications")
         Toggle("Reminders", s.reminders) { save(s.copy(reminders = it)) }
         Toggle("Deadline notice", s.deadlines) { save(s.copy(deadlines = it)) }
-        Row(Modifier.fillMaxWidth().height(48.dp).clickable { askingTime = true }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Sizes.touch).clickable { askingTime = true }.padding(start = lead(), end = Sizes.edge),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Deadline notice at", color = colors.foreground, modifier = Modifier.weight(1f))
-            Text(s.deadlineTime, color = colors.dim)
+            Text(s.deadlineTime, color = colors.accent)
         }
         if (askingTime) {
             var typed by remember { mutableStateOf(s.deadlineTime) }
@@ -86,18 +93,18 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
 
 @Composable
 private fun Heading(text: String) {
-    SectionHeader(text, LocalColors.current.accent, Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
+    SectionHeader(text, LocalColors.current.accent, Modifier.padding(start = Sizes.edge, end = Sizes.edge, top = Sizes.section, bottom = 4.dp))
 }
 
 @Composable
 private fun Option(label: String, chosen: Boolean, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
+        RadioMark(chosen)
+        Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }
 
@@ -106,10 +113,11 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     // One control for TalkBack: the label, a switch, and whether it is on. Drawn as the terminal's checkbox.
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .padding(start = lead(), end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(Glyphs.check(done = on, canceled = false), colors.checkColor(done = on, canceled = false), name = if (on) "checked" else "unchecked")
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
+        OnOffSwitch(on)
     }
 }

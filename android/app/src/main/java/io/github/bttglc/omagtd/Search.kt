@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.FindRow
 
 /** Pulling a list down past its top (by about 80dp) opens search. */
@@ -104,9 +103,9 @@ fun SearchScreen(worker: CoreWorker) {
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("search-results")) {
             items(found) { row ->
-                Column(Modifier.fillMaxWidth().clickable { worker.goTo(row) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { worker.goTo(row) }.padding(horizontal = Sizes.edge, vertical = Sizes.rowPadding)) {
                     Text(lit(row.label, row.lit, colors), color = colors.foreground)
-                    if (row.hint.isNotEmpty()) Text(row.hint, color = colors.dim, fontSize = 13.sp)
+                    if (row.hint.isNotEmpty()) Text(row.hint, color = colors.dim, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (query.isNotBlank() && !further) {
@@ -117,7 +116,7 @@ fun SearchScreen(worker: CoreWorker) {
                 }
             }
             if (query.isNotBlank() && further && found.isEmpty()) {
-                item { Text("Nothing found", color = colors.dim, modifier = Modifier.padding(20.dp)) }
+                item { Text("Nothing found", color = colors.dim, modifier = Modifier.padding(Sizes.edge)) }
             }
         }
     }

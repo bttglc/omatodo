@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,10 +77,8 @@ class SettingsTest {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Settings").performClick()
         rule.waitForIdle()
-        val reminders = hasAnyAncestor(hasAnyChild(hasText("Reminders")))
-        rule.onNode(hasTestTag("glyph-checked") and reminders, useUnmergedTree = true).assertExists()
-        rule.onNodeWithText("Reminders").performClick()
+        rule.onNodeWithText("Reminders").assertIsOn().performClick()
         rule.waitForIdle()
-        rule.onNode(hasTestTag("glyph-unchecked") and reminders, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Reminders").assertIsOff()
     }
 }

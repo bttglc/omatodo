@@ -11,7 +11,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
@@ -84,15 +87,18 @@ fun OmagtdApp(worker: CoreWorker, notices: NoticePermission = NoAsking, share: (
     }
     OmagtdTheme(colors) {
         Box(Modifier.fillMaxSize().background(colors.background)) {
-            when {
-                !setUp -> SetupScreen(worker)
-                settingUp -> SetupScreen(worker, startAt = true)
-                settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
-                settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
-                settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
-                searching -> SearchScreen(worker)
-                atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
-                else -> ListScreen(worker)
+            // On a tablet or a phone on its side, the lines stop at a readable width, centered.
+            Box(Modifier.fillMaxHeight().widthIn(max = Sizes.widest).align(Alignment.TopCenter)) {
+                when {
+                    !setUp -> SetupScreen(worker)
+                    settingUp -> SetupScreen(worker, startAt = true)
+                    settings == Settings.Sync -> SyncSettings(worker, onClose = { settings = null }, onSetUp = { settingUp = true })
+                    settings == Settings.Theme -> ThemeSettings(worker, onClose = { settings = null })
+                    settings == Settings.General -> GeneralSettings(worker, onClose = { settings = null })
+                    searching -> SearchScreen(worker)
+                    atHome -> HomeScreen(worker, onSync = { settings = Settings.Sync }, onTheme = { settings = Settings.Theme }, onSettings = { settings = Settings.General }, share = offer)
+                    else -> ListScreen(worker)
+                }
             }
             question?.let { q -> QuestionDialog(q, onAnswer = { key -> worker.answer(key) }, onRejoin = worker::rejoin) }
             if (asking) {

@@ -1,5 +1,7 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import uniffi.omagtd_ffi.ExportFormat
@@ -23,13 +25,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,8 +50,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.PaletteChoice
 import uniffi.omagtd_ffi.PlaceRow
@@ -94,22 +96,21 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
         Column(Modifier.fillMaxSize()) {
             TitleLine("omagtd", menu = {
                 Box {
-                    Box(
-                        Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("⋮", color = colors.accent, fontSize = 20.sp) }
+                    TitleButton("⋮", "Menu") { menu = true }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
-                        DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
-                        DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
-                        DropdownMenuItem(text = { Text("Sync") }, onClick = { menu = false; onSync() })
-                        DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; onTheme() })
-                        DropdownMenuItem(text = { Text("Export") }, onClick = { menu = false; exporting = true })
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                        MenuItem("Search") { menu = false; worker.searching.value = true }
+                        MenuRule()
+                        MenuItem("New project") { menu = false; making = Making.Project(null, null) }
+                        MenuItem("New area") { menu = false; making = Making.Area }
+                        MenuRule()
+                        MenuItem("Sync") { menu = false; onSync() }
+                        MenuItem("Theme") { menu = false; onTheme() }
+                        MenuItem("Export") { menu = false; exporting = true }
+                        MenuItem("Settings") { menu = false; onSettings() }
                     }
                 }
             })
-            problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
+            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Sizes.edge)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
             LazyColumn(
@@ -147,7 +148,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
         UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
         // Tap: a new to-do in the Inbox. Drag: a new project where it is dropped.
         PlusButton(
-            Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
             dropAt = { at -> Drop.Gap(gapAt(list, listTop, places.size, at.y)) },
             onTap = {
                 worker.open("inbox")
@@ -173,7 +174,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
             title = "Export",
             text = {
                 Column {
-                    Text("Shared with the app you pick.", color = colors.dim, fontSize = 13.sp)
+                    Text("Shared with the app you pick.", color = colors.dim, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.MARKDOWN, worker.clock.now()) } }) { Text("Markdown") }
                     TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.JSON, worker.clock.now()) } }) { Text("JSON (for import on a computer)") }
                     TextButton(onClick = { offer { core -> Share.backup(context, core, worker.clock.now()) } }) { Text("Backup (the whole database)") }
@@ -203,28 +204,29 @@ private fun HomeRow(place: PlaceRow, onOpen: () -> Unit) {
     val project = place.id.startsWith("project:")
     val area = place.id.startsWith("area:")
     Row(
-        Modifier.fillMaxWidth().height(48.dp).background(colors.background).clickable(onClick = onOpen)
-            .padding(start = (20 + 24 * place.depth.toInt()).dp, end = 20.dp).testTag("place-${place.id}"),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.placeHeight).background(colors.background).clickable(onClick = onOpen)
+            .padding(start = (24 * place.depth.toInt()).dp, end = Sizes.edge).testTag("place-${place.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             project -> {
                 val done = place.done.toInt()
                 val total = done + place.count.toInt()
-                Box(Modifier.semantics { contentDescription = "$done of $total done" }) { Glyph(Glyphs.progress(done, total), colors.accent) }
+                LeadGlyph(Glyphs.progress(done, total), colors.accent, Modifier.semantics { contentDescription = "$done of $total done" }, fontSize = Sizes.placeGlyph)
             }
-            area -> Glyph(Glyphs.AREA, colors.dim, name = "area")
-            else -> Glyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id)
+            area -> LeadGlyph(Glyphs.AREA, colors.dim, name = "area", fontSize = Sizes.placeGlyph)
+            else -> LeadGlyph(Glyphs.list(place.id), colors.listColor(place.id), name = place.id, fontSize = Sizes.placeGlyph)
         }
         Text(
             place.title,
+            style = placeStyle(),
             color = if (area) colors.bright else colors.foreground,
             fontWeight = if (area) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (place.count > 0u) Text(place.count.toString(), color = colors.dim)
+        if (place.count > 0u) Text(place.count.toString(), color = colors.dim, style = placeStyle())
     }
 }
 
@@ -266,8 +268,9 @@ fun PaletteList(
     val colors = LocalColors.current
     var side by remember { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().testTag("theme")) {
-        CloseLine("Theme", onClose)
-        LazyColumn(Modifier.padding(horizontal = 20.dp)) {
+        TitleLine("Theme", onBack = onClose)
+        // Following the computer, the pair and each palette are one choice.
+        LazyColumn(Modifier.selectableGroup()) {
             item { Choice("Follow the computer", chosen = choice == PaletteChoice.Follow) { onChoose(null) } }
             item { Choice("Light and dark with the phone", chosen = choice is PaletteChoice.Pair) { onPair() } }
             (choice as? PaletteChoice.Pair)?.let { pair ->
@@ -278,12 +281,12 @@ fun PaletteList(
                 item {
                     Text(
                         "The computer's palettes arrive here once this phone syncs with it.",
-                        color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp),
+                        color = colors.dim, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = lead(), end = Sizes.edge, top = 8.dp, bottom = 8.dp),
                     )
                 }
-            } else {
-                item { SectionHeader("One palette", colors.accent, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
             }
+            // Each palette is another choice in the same list: no subhead splits it.
             items(names) { name -> Choice(name, chosen = choice == PaletteChoice.One(name)) { onChoose(name) } }
         }
     }
@@ -292,8 +295,10 @@ fun PaletteList(
             onDismissRequest = { side = null },
             title = if (light) "Light" else "Dark",
             text = {
-                Column {
-                    for (name in names) Choice(name, chosen = false) { side = null; onPairSide(light, name) }
+                Column(Modifier.selectableGroup()) {
+                    val pair = choice as? PaletteChoice.Pair
+                    val now = if (light) pair?.light else pair?.dark
+                    for (name in names) Choice(name, chosen = name == now, inset = Sizes.edge) { side = null; onPairSide(light, name) }
                 }
             },
             confirmButton = {},
@@ -307,22 +312,22 @@ fun PaletteList(
 private fun PairSide(label: String, name: String, modifier: Modifier, onTap: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        modifier.fillMaxWidth().height(48.dp).clickable(onClick = onTap).padding(start = 24.dp),
+        modifier.fillMaxWidth().heightIn(min = Sizes.touch).clickable(onClick = onTap).padding(start = lead() + 24.dp, end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = colors.foreground, modifier = Modifier.weight(1f))
-        Text(name.ifEmpty { "None yet" }, color = colors.dim)
+        Text(name.ifEmpty { "None yet" }, color = if (name.isEmpty()) colors.dim else colors.accent)
     }
 }
 
 @Composable
-private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
+private fun Choice(title: String, chosen: Boolean, inset: Dp = 0.dp, onChoose: () -> Unit) {
     val colors = LocalColors.current
     Row(
-        Modifier.fillMaxWidth().height(48.dp).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose),
+        Modifier.fillMaxWidth().heightIn(min = Sizes.touch).selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose).padding(end = Sizes.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = colors.foreground, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (chosen) Glyph(Glyphs.CHECK_DONE, colors.accent, name = "chosen")
+        RadioMark(chosen, inset)
+        Text(title, color = colors.foreground, modifier = Modifier.weight(1f))
     }
 }
