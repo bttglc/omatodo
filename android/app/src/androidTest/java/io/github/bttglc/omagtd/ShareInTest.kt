@@ -16,6 +16,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -75,6 +76,19 @@ class ShareInTest {
         assertTrue("the widget is offered", providers.any { it.provider.className == TodayWidget::class.java.name })
         launch(TodayWidget.openToday(context))
         rule.onNodeWithTag("list-title").assert(hasText("Today"))
+    }
+
+    @Test
+    fun widgetDrawsTheTerminalsAsciiGlyphs() {
+        val title = "Glyphs ${System.nanoTime()}"
+        core.add(title, "today", true, moment())
+        val colors = colorsFrom(null, dark = true)
+        val (header, lines) = TodayWidget.text(core.view("today", moment()), colors)
+        // A home screen draws a widget in its own fonts: the terminal's ASCII forms, not the Nerd glyphs.
+        assertTrue(header.toString(), header.startsWith("*  Today"))
+        val star = (header as android.text.Spanned).getSpans(0, 1, android.text.style.ForegroundColorSpan::class.java).single()
+        assertEquals(colors.yellow.toArgb(), star.foregroundColor)
+        assertTrue(lines.toString(), "[ ] $title" in lines.toString())
     }
 
     /** A project's reminder: Done opens the project and asks there (it has open to-dos). */

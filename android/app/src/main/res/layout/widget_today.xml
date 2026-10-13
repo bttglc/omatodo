@@ -10,15 +10,16 @@
         android:id="@+id/header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:fontFamily="monospace"
         android:text="@string/today_widget"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:textSize="15sp" />
 
     <TextView
         android:id="@+id/lines"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginTop="6dp"
+        android:fontFamily="monospace"
         android:lineSpacingExtra="4dp"
         android:textSize="14sp" />
 </LinearLayout>
