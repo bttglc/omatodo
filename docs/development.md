@@ -97,8 +97,12 @@ tools/android/setup.sh
 - **Emulator:** `tools/android/emulator.sh` (add `--window` to see it) starts Android 16 without
   Google services, as on GrapheneOS.
 - **Tests:** `cargo test -p omagtd-ffi` checks the phone's API without a phone; `cd android &&
-  ./gradlew connectedDebugAndroidTest` runs the app's tests on the emulator (the folder tests drive
-  the system folder picker).
+  ./gradlew testDebugUnitTest` checks the app's code without a phone (every text size comes from
+  `Look.kt`); `./gradlew connectedDebugAndroidTest` runs the app's tests on the emulator (the folder
+  tests drive the system folder picker; the run uninstalls the app at the end).
+- **Sizes:** look at a change at the phone's largest font (`adb shell settings put system
+  font_scale 2.0`), on a small phone (`adb shell wm density 480`, about 360dp wide) and on its side;
+  set them back with `font_scale 1.0` and `wm density reset`.
 - **Phone and computer together:** `tools/e2e/phone_sync.py` plays the sync tool between the
   terminal omagtd on this Mac and the phone in the emulator (late, out of order, the phone stopped
   during a round) and checks both end with the same list, that a reminder set on the computer

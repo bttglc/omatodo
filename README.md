@@ -289,6 +289,9 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
   chosen in ⋮ › Theme, or **Light and dark with the phone**: one palette while the phone is light
   and another while it is dark, switching with it (a scheduled dark mode too). Until the first
   sync, the phone's own light or dark look.
+- **Size:** omagtd follows the phone's Font size and Display size settings; at the largest font,
+  long titles wrap and an opened to-do's buttons stack one per line. On a tablet or a phone on its
+  side, lines stop at a comfortable width.
 - **If its file is damaged:** omagtd says so instead of opening, keeps the file, and offers to share
   it or to start with an empty list (set sync up again and the list comes back).
 - **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android
