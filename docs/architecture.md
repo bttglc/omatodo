@@ -36,7 +36,7 @@ core/src/          omagtd-core: no terminal, no phone
   store/           SQLite: schema migrations and every query
   sync/            sync through a shared folder (§11)
   view.rs          the rows of a list for a place, filter and day; loading the world and the moment
-  capture.rs       one typed line → a to-do (where a list puts it), and what the line means
+  capture.rs       one typed line → a to-do (where a list puts it) or an edit, and what it means
   actions.rs       completing and reopening (a project's question, a repeat's next copy)
   fuzzy.rs backup.rs export.rs clock.rs
 src/               the terminal app
@@ -105,7 +105,8 @@ what is still safe to undo is kept. Fetched data (holidays) and "reminder alread
 
 - `rules.rs`: which list a task is in and in what order; written down in `docs/list-rules.md`.
 - `title.rs`: **the one parser** for a typed line (`+project`, `%area`, `#tag`, then a schedule
-  in any order). The new-row line, quick entry, `omagtd add` and the When prompt all use it.
+  in any order). The new-row line, an edited to-do's title (`capture::edit`), quick entry,
+  `omagtd add` and the When prompt all use it.
 - `parse.rs` (dates and times), `repeat.rs` (repeat rules and next dates), `when.rs` (When actions,
   promotion into Today), `sections.rs` (Upcoming, Logbook, area and project headers), `sidebar.rs` (places).
 - `world.rs`: everything loaded at once, with lookups for projects, areas, headings and tags.

@@ -125,6 +125,10 @@ Standup +Work #calls weekdays 9:30 by fri
   `every 3 days`) and a deadline (`by fri` or `before fri`). `on`, `at` and `next` may be there or not.
 - Short forms (`tom`, `fri`, `+3`, `3d`) count only next to a clear word, so `Call Tom` stays a title.
 - Text in quotes is always text: `Read "Tomorrow and tomorrow"`.
+- Editing a to-do's title (`i`) reads the line the same way. `+project` or `%area` moves the to-do,
+  `#tag` adds a tag to the ones it has, and a schedule sets its When, time, repeat or deadline.
+  Whatever the line leaves out stays as it was, and markers on their own leave the title as it is.
+  A project's or heading's title is plain text.
 
 While you type, what omagtd recognized is colored and the line under it says what it understood
 (`→ Work · Weekdays at 09:30 from Mon, Oct 12 · due Fri, Oct 16 · #calls`); until it recognizes
@@ -243,7 +247,10 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
   way). Done adds it and opens the next row; ✕ or Back closes it.
 - **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
   checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
-  else, or Back, to close it; what you typed is kept.
+  else, or Back, to close it; what you typed is kept. Its title reads like a new to-do's line:
+  `+project`, `%area`, `#tag` and a schedule (`fri 9am`) work there too, with the line under it
+  saying what will happen. Done applies it and asks first about a new project, area or tag. If you
+  close the to-do without answering, those words stay in the title as plain text.
 - **Repeats:** type one in When ("every monday") or with Repeat in the opened to-do ("every 2 weeks",
   "3 days after"), its meaning shown as you type; tap the repeat line to change it or stop repeating.
 - **Checklists:** in an opened to-do, tap an item's box to tick it, edit its words in place, swipe

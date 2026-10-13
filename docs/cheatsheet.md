@@ -53,7 +53,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 |---|---|
 | `n` / `o` / `Space` | New to-do below (one line can say it all: see below) |
 | `O` | New to-do above |
-| `i` | Edit the title |
+| `i` | Edit the title (it reads like a new to-do's line: see below) |
 | `N` | Edit the notes |
 | `T` | Tags, comma-separated |
 | `c` | Checklist |
@@ -231,7 +231,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `after 3 days` | 3 days after you complete the last one |
 | `none, stop` | Stop repeating |
 
-## One line says it all: new to-dos
+## One line says it all: new and edited to-dos
 
 | New to-do | Becomes |
 |---|---|
@@ -247,6 +247,10 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `Buy +Kitchn paint` | Says "did you mean Kitchen? Tab" before you press Enter |
 | `Score +1 for this` | Stays as typed: a marker starting with a digit is just text |
 | `Call Tom` | Stays: short forms like tom, fri, +3 or 3d count only next to a clear word (Call Tom fri 9am) |
+
+Editing a to-do's title (`i`) reads the line the same way: `Buy paint +Kitchen #errands tomorrow` moves it to Kitchen,
+adds the errands tag to the ones it has, and schedules it for tomorrow. Whatever the line leaves out stays as it was.
+Markers on their own leave the title as it is. A project's title is plain text.
 
 ## From the shell
 
@@ -265,7 +269,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 | `omagtd --db ~/test.db` | Use another database |
 | `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
 
-While you type a new to-do, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
+While you type a new to-do or edit one, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
 
 A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time ahead of the rest of its day.
 

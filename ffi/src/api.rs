@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{FixedOffset, TimeZone};
 use omagtd_core::actions;
-use omagtd_core::capture::{add_in, day_words, describe, meaning, Added, Spot};
+use omagtd_core::capture::{self, add_in, day_words, describe, meaning, Added, Edited, Spot};
 use omagtd_core::domain::day;
 use omagtd_core::domain::repeat;
 use omagtd_core::domain::sidebar::place_title;
@@ -173,6 +173,15 @@ pub struct LineChoice {
 pub enum AddResult {
     Added { id: i64, destination: String },
     /// The line names something new: ask, then add again with the answer.
+    Ask { question: String },
+    Nothing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum EditResult {
+    /// Saved; the title it kept (the line without its markers and schedule).
+    Done { title: String },
+    /// The line names something new: ask, then edit again with the answer.
     Ask { question: String },
     Nothing,
 }
@@ -620,58 +629,36 @@ impl Omagtd {
     /// What a line typed in the capture bar means: its colored parts and the line under it.
     /// `cursor` is a UTF-16 index (hints follow the word being typed).
     pub fn preview(&self, line: String, cursor: u32, place: String, at: Moment) -> Outcome<LinePreview> {
-        let inner = self.lock();
-        let world = load_world(&inner.store)?;
-        let places = Places::from_world(&world);
         let place = rows::parse_place(&place).unwrap_or(Place::List(omagtd_core::domain::task::ListId::Inbox));
-        let parsed = title::parse(&line, &places, at.today(), inner.date_order());
-        let utf16 = |byte: usize| line[..byte.min(line.len())].encode_utf16().count() as u32;
-        let spans = parsed
-            .spans
-            .iter()
-            .map(|(range, kind)| SpanView {
-                start: utf16(range.start),
-                end: utf16(range.end),
-                kind: match kind {
-                    SpanKind::Project => "project",
-                    SpanKind::Area => "area",
-                    SpanKind::Tag => "tag",
-                    SpanKind::Schedule => "schedule",
-                }
-                .to_string(),
-            })
-            .collect();
-        let byte = line.char_indices().map(|(i, _)| i).chain([line.len()]).find(|i| line[..*i].encode_utf16().count() as u32 >= cursor).unwrap_or(line.len());
-        let before = &line[..byte];
-        // The word at the cursor completes to these names (the computer's Tab), each a tap; they
-        // replace the line's hint. Else a likely typo's name, a tap away.
-        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
-        let names = if before.ends_with(char::is_whitespace) { Vec::new() } else { title::completions(&before[start..], &places) };
-        let mut choices: Vec<LineChoice> = names
-            .iter()
-            .take(6)
-            .map(|name| LineChoice { label: name.clone(), start: utf16(start), end: utf16(byte), text: format!("{name} ") })
-            .collect();
-        if names.is_empty() {
-            choices.extend(parsed.new_names.iter().filter_map(|new| {
-                let (name, range) = new.suggestion.as_ref()?;
-                let sigil = match new.kind {
-                    SpanKind::Area => '%',
-                    SpanKind::Tag => '#',
-                    _ => '+',
-                };
-                Some(LineChoice { label: format!("did you mean {name}?"), start: utf16(range.start), end: utf16(range.end), text: format!("{sigil}{name}") })
-            }));
-        }
-        let help = if names.is_empty() {
-            phone_words(title::Help::pick(before, &places, meaning(&parsed, place, &world, at.today(), None)).text())
-        } else if names.len() > choices.len() {
-            format!("…and {} more: type on to narrow them", names.len() - choices.len())
-        } else {
-            String::new()
-        };
-        Ok(LinePreview { spans, help, choices })
+        self.line_preview(&line, cursor, at, |parsed, world| meaning(parsed, place, world, at.today(), None))
     }
+
+    /// What an opened to-do's edited title means, as `preview` says a new line's; nothing for a
+    /// title that is only text (a project's or a repeat's).
+    pub fn edit_preview(&self, id: i64, line: String, cursor: u32, at: Moment) -> Outcome<LinePreview> {
+        let reads = load_world(&self.lock().store)?.task(id).is_some_and(capture::edit_reads_line);
+        if !reads {
+            return Ok(LinePreview { spans: Vec::new(), help: String::new(), choices: Vec::new() });
+        }
+        self.line_preview(&line, cursor, at, |parsed, world| capture::edit_meaning(parsed, world, at.today(), None))
+    }
+
+    /// Saves an opened to-do's edited title, read as a new line is (see `capture::edit`).
+    pub fn edit(&self, id: i64, line: String, create_new: Option<bool>, at: Moment) -> Outcome<EditResult> {
+        let mut inner = self.lock();
+        let snapshot = inner.store.snapshot()?;
+        let edited = capture::edit(&inner.store, id, &line, create_new, at.today(), at.seconds(), inner.date_order())?;
+        Ok(match edited {
+            Edited::Done => {
+                inner.keep(snapshot);
+                let title = load_world(&inner.store)?.task(id).map(|t| t.title.clone()).unwrap_or_default();
+                EditResult::Done { title }
+            }
+            Edited::Ask(question) => EditResult::Ask { question },
+            Edited::Nothing => EditResult::Nothing,
+        })
+    }
+
 
     /// Adds the to-do a line describes, typed in `place` (see `capture::add_in`).
     pub fn add(&self, line: String, place: String, create_new: Option<bool>, at: Moment) -> Outcome<AddResult> {
@@ -1458,6 +1445,62 @@ impl Omagtd {
 
 impl Omagtd {
     /// Runs a change with the lists as they are now, keeping the list as it was for undo.
+    /// What a typed line means: its colored parts, the line under it, and names to tap.
+    /// `cursor` is a UTF-16 index (hints follow the word being typed).
+    fn line_preview(&self, line: &str, cursor: u32, at: Moment, meaning: impl Fn(&title::ParsedTitle, &World) -> Option<String>) -> Outcome<LinePreview> {
+        let line = line.to_string();
+        let inner = self.lock();
+        let world = load_world(&inner.store)?;
+        let places = Places::from_world(&world);
+        let parsed = title::parse(&line, &places, at.today(), inner.date_order());
+        let utf16 = |byte: usize| line[..byte.min(line.len())].encode_utf16().count() as u32;
+        let spans = parsed
+            .spans
+            .iter()
+            .map(|(range, kind)| SpanView {
+                start: utf16(range.start),
+                end: utf16(range.end),
+                kind: match kind {
+                    SpanKind::Project => "project",
+                    SpanKind::Area => "area",
+                    SpanKind::Tag => "tag",
+                    SpanKind::Schedule => "schedule",
+                }
+                .to_string(),
+            })
+            .collect();
+        let byte = line.char_indices().map(|(i, _)| i).chain([line.len()]).find(|i| line[..*i].encode_utf16().count() as u32 >= cursor).unwrap_or(line.len());
+        let before = &line[..byte];
+        // The word at the cursor completes to these names (the computer's Tab), each a tap; they
+        // replace the line's hint. Else a likely typo's name, a tap away.
+        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let names = if before.ends_with(char::is_whitespace) { Vec::new() } else { title::completions(&before[start..], &places) };
+        let mut choices: Vec<LineChoice> = names
+            .iter()
+            .take(6)
+            .map(|name| LineChoice { label: name.clone(), start: utf16(start), end: utf16(byte), text: format!("{name} ") })
+            .collect();
+        if names.is_empty() {
+            choices.extend(parsed.new_names.iter().filter_map(|new| {
+                let (name, range) = new.suggestion.as_ref()?;
+                let sigil = match new.kind {
+                    SpanKind::Area => '%',
+                    SpanKind::Tag => '#',
+                    _ => '+',
+                };
+                Some(LineChoice { label: format!("did you mean {name}?"), start: utf16(range.start), end: utf16(range.end), text: format!("{sigil}{name}") })
+            }));
+        }
+        let help = if names.is_empty() {
+            phone_words(title::Help::pick(before, &places, meaning(&parsed, &world)).text())
+        } else if names.len() > choices.len() {
+            format!("…and {} more: type on to narrow them", names.len() - choices.len())
+        } else {
+            String::new()
+        };
+        Ok(LinePreview { spans, help, choices })
+    }
+
     fn change(&self, work: impl FnOnce(&Store, &World, &Ctx) -> anyhow::Result<()>, at: Moment) -> Outcome<()> {
         let mut inner = self.lock();
         let (world, ctx) = inner.now(at)?;

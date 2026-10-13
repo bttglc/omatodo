@@ -770,15 +770,15 @@ fn tab_completes_markers_and_cycles() {
 }
 
 #[test]
-fn new_todo_preview_shows_where_it_goes() {
+fn line_preview_shows_where_it_goes() {
     let now = at(10, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "PKitchen\nPKids party\n1nBuy paint +kit tomorrow", now);
-    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Kitchen · Tomorrow"));
+    assert_eq!(app.line_preview().as_deref(), Some("→ Kitchen · Tomorrow"));
     keys(&mut app, "\x1b\x1bnBuy cake +ki", now);
-    assert_eq!(app.new_todo_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
+    assert_eq!(app.line_preview().as_deref(), Some("→ Inbox · \"+ki\" matches Kids party, Kitchen"));
     keys(&mut app, "\x1b\x1bnPlain", now);
-    assert_eq!(app.new_todo_preview(), None);
+    assert_eq!(app.line_preview(), None);
 }
 
 fn shift(app: &mut App, code: KeyCode, now: DateTime<Local>) {
@@ -1136,7 +1136,7 @@ fn editing_text(app: &App) -> Option<String> {
 }
 
 fn question(app: &App) -> Option<String> {
-    match app.new_todo_help() {
+    match app.line_help() {
         Some(crate::domain::title::Help::Question(text)) => Some(text),
         _ => None,
     }
@@ -1210,7 +1210,7 @@ fn tab_takes_the_suggestion() {
     let now = at(10, 10);
     let mut app = app_with(LogbookMode::Daily, now);
     keys(&mut app, "PKitchen\n1nBuy +Kitchn paint", now);
-    assert!(app.new_todo_help().is_some_and(|h| h.text().contains("did you mean Kitchen? Tab")), "{:?}", app.new_todo_help());
+    assert!(app.line_help().is_some_and(|h| h.text().contains("did you mean Kitchen? Tab")), "{:?}", app.line_help());
     app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)), now);
     assert_eq!(editing_text(&app).as_deref(), Some("Buy +Kitchen paint"));
     keys(&mut app, "\n", now);
@@ -1662,4 +1662,57 @@ fn a_scheme_change_only_matters_for_the_pair() {
     keys(&mut app, ",l", now);
     assert!(app.wants_scheme_watch(), "choosing the pair asks for the watcher");
     assert!(!app.wants_scheme_watch(), "once");
+}
+
+#[test]
+fn an_edited_title_reads_as_a_new_line() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n1nBuy paint\n", now);
+    assert_eq!(app.selected_task().unwrap().title, "Buy paint");
+    keys(&mut app, "i +kit tomorrow 9am", now);
+    assert_eq!(app.line_preview().as_deref(), Some("→ Kitchen · Tomorrow at 09:00"));
+    assert!(!app.line_spans().is_empty(), "what it recognized is colored");
+    keys(&mut app, "\n", now);
+    let paint = find(&app, "Buy paint");
+    assert_eq!(paint.project, Some(find_kind(&app, "Kitchen", Kind::Project).id));
+    assert_eq!(paint.start_date, crate::domain::day::from_text("2026-10-11"));
+    assert!(matches!(app.mode(), Mode::Normal));
+    keys(&mut app, "u", now);
+    let undone = find(&app, "Buy paint");
+    assert_eq!((undone.project, undone.start_date), (None, None), "one undo puts it back");
+}
+
+#[test]
+fn an_edited_title_naming_something_new_asks_first() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "1nFix fence\ni +Garden\n", now);
+    assert_eq!(question(&app).as_deref(), Some("Create project \"Garden\"?"));
+    assert_eq!(find(&app, "Fix fence").project, None, "nothing changes before the answer");
+    keys(&mut app, "\n", now);
+    assert_eq!(find(&app, "Fix fence").project, Some(find_kind(&app, "Garden", Kind::Project).id));
+}
+
+#[test]
+fn tab_completes_while_editing_a_title() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n1nBuy tiles\ni +kit", now);
+    app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)), now);
+    assert_eq!(editing_text(&app).as_deref(), Some("Buy tiles +Kitchen"));
+}
+
+#[test]
+fn a_projects_title_stays_text() {
+    let now = at(10, 10);
+    let mut app = app_with(LogbookMode::Daily, now);
+    keys(&mut app, "PKitchen\n", now);
+    let kitchen = find_kind(&app, "Kitchen", Kind::Project).id;
+    app.show_place(Place::Project(kitchen), true);
+    app.focus = Focus::Sidebar;
+    keys(&mut app, "i tomorrow", now);
+    assert_eq!(app.line_preview(), None, "a project's title is only text");
+    keys(&mut app, "\n", now);
+    assert_eq!(find_kind(&app, "Kitchen tomorrow", Kind::Project).start_date, None);
 }

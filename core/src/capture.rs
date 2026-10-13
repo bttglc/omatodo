@@ -1,6 +1,6 @@
 //! Adding a to-do from one line, as every omagtd does it (the terminal's `omagtd add` and quick
-//! entry, the phone's capture bar): markers anywhere, a schedule at the end, a question before
-//! anything new is created.
+//! entry, the phone's capture bar), and editing one's title the same way: markers anywhere, a
+//! schedule at the end, a question before anything new is created.
 
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
@@ -8,13 +8,14 @@ use crate::domain::day::Day;
 use crate::domain::parse::DateOrder;
 use crate::domain::repeat;
 use crate::domain::sections::SectionKey;
-use crate::domain::task::{Kind, Start};
+use crate::domain::rules::Ctx;
+use crate::domain::task::{Kind, Start, Task};
 use crate::domain::title::{self, NewName, ParsedTitle, Places, Schedule, SpanKind};
 use crate::domain::when::{placement, When};
 use crate::domain::world::World;
 use crate::domain::sidebar::Place;
 use crate::domain::task::ListId;
-use crate::store::{NewTask, Store, INDEX_STEP};
+use crate::store::{Destination, NewTask, Store, INDEX_STEP};
 
 /// A day as omagtd says it everywhere (as Upcoming does): Today, Tomorrow, a weekday within the
 /// next six days, else "Fri, Oct 16".
@@ -239,6 +240,16 @@ pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder,
 /// mean Kitchen?" and then `take`, how this app takes it (the terminal's key); with no `take`, the
 /// app offers it some other way and the line leaves it out.
 pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day, take: Option<&str>) -> Option<String> {
+    meaning_in(parsed, Some(place), world, today, take)
+}
+
+/// What an edited to-do's line will do, said as `meaning` says it; a to-do stays where it is
+/// unless the line names a project or area, so no list is named.
+pub fn edit_meaning(parsed: &ParsedTitle, world: &World, today: Day, take: Option<&str>) -> Option<String> {
+    meaning_in(parsed, None, world, today, take)
+}
+
+fn meaning_in(parsed: &ParsedTitle, place: Option<Place>, world: &World, today: Day, take: Option<&str>) -> Option<String> {
     let schedule = describe(&parsed.schedule, today);
     let marked = parsed.project.map(Place::Project).or(parsed.area.map(Place::Area));
     if marked.is_none() && schedule.is_empty() && parsed.tags.is_empty() && parsed.notes.is_empty() && parsed.new_names.is_empty() {
@@ -261,7 +272,7 @@ pub fn meaning(parsed: &ParsedTitle, place: Place, world: &World, today: Day, ta
         }
         (None, Some(area), _) => parts.push(format!("new area \"{}\"", area.name)),
         (None, None, Some(marked)) => parts.push(title(marked)),
-        (None, None, None) if parsed.schedule.when.is_none() => parts.push(title(place)),
+        (None, None, None) if parsed.schedule.when.is_none() => parts.extend(place.map(title)),
         (None, None, None) => {}
     }
     parts.extend((!schedule.is_empty()).then_some(schedule));
@@ -380,6 +391,79 @@ pub fn add_in(store: &Store, place: Place, spot: &Spot, line: &str, create_new: 
     Ok(Added::Task { id, destination: plan.destination() })
 }
 
+/// What saving an edited title did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edited {
+    Done,
+    /// The line names something new: this question comes first (then edit again, answering).
+    Ask(String),
+    /// Nothing to save: an empty line, or a task that is gone.
+    Nothing,
+}
+
+/// Whether a task's edited title is read as a new to-do's line is: an open or done to-do, not a
+/// project, heading, repeat template or anything in the Trash (their titles are only text).
+pub fn edit_reads_line(task: &Task) -> bool {
+    task.kind == Kind::Todo && !task.is_template() && !task.trashed
+}
+
+/// Saves a to-do's edited title, read as a new to-do's line is: the title is what is left,
+/// `+project` and `%area` move it there, `#tag` adds tags, and a schedule is applied as When
+/// applies it. What the line doesn't say stays as it was; markers alone keep the title. A line
+/// naming something new is asked about first (`create_new` as in `add_in`).
+pub fn edit(store: &Store, id: i64, line: &str, create_new: Option<bool>, today: Day, now: i64, order: DateOrder) -> Result<Edited> {
+    let line = line.trim();
+    let world = load_world(store)?;
+    let Some(task) = world.task(id).cloned() else { return Ok(Edited::Nothing) };
+    if line.is_empty() {
+        return Ok(Edited::Nothing);
+    }
+    if !edit_reads_line(&task) {
+        if line != task.title {
+            store.update_title(id, line, now)?;
+        }
+        return Ok(Edited::Done);
+    }
+    let entry = Entry { title: line, ..Entry::default() };
+    let mut plan = self::plan(&entry, &places(store)?, today, order)?;
+    if !plan.parsed.new_names.is_empty() {
+        match create_new {
+            None => return Ok(Edited::Ask(question(&plan.parsed.new_names))),
+            Some(true) => {
+                create_names(store, &plan.parsed, now)?;
+                plan = self::plan(&entry, &places(store)?, today, order)?;
+            }
+            Some(false) => plan = plan_keeping_text(&entry, &places(store)?, today, order)?,
+        }
+    }
+    let parsed = &plan.parsed;
+    let title = parsed.title.trim();
+    if !title.is_empty() && title != task.title {
+        store.update_title(id, title, now)?;
+    }
+    match (parsed.project, parsed.area) {
+        (Some(project), _) if task.project != Some(project) => store.move_task(id, Destination::Project(project), now)?,
+        (None, Some(area)) if task.area != Some(area) || task.project.is_some() => store.move_task(id, Destination::Area(area), now)?,
+        _ => {}
+    }
+    if !plan.tags.is_empty() {
+        let mut names: Vec<String> = world.tags_of(id).iter().map(|t| t.title.clone()).collect();
+        for tag in &plan.tags {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(tag)) {
+                names.push(tag.clone());
+            }
+        }
+        store.set_task_tags(id, &names)?;
+    }
+    let ctx = Ctx { today, now, log_cutoff: 0 };
+    crate::actions::apply_schedule(store, &load_world(store)?, &ctx, id, &parsed.schedule, now)?;
+    Ok(Edited::Done)
+}
+
+fn load_world(store: &Store) -> Result<World> {
+    Ok(World::new(store.all_tasks()?, store.all_areas()?).with_tags(store.all_tags()?, store.task_tag_links()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +551,96 @@ mod tests {
         assert_eq!(destination, "Holiday");
         let Added::Task { id, .. } = add(&store, Place::List(ListId::Inbox), "Visit +Rome", Some(false)) else { panic!() };
         assert_eq!(store.all_tasks().unwrap().iter().find(|t| t.id == id).unwrap().title, "Visit +Rome", "kept as text");
+    }
+
+    fn edit(store: &Store, id: i64, line: &str, create_new: Option<bool>) -> Edited {
+        super::edit(store, id, line, create_new, now().date_naive(), now().timestamp(), DateOrder::YearMonthDay).unwrap()
+    }
+
+    fn get(store: &Store, id: i64) -> crate::domain::task::Task {
+        store.all_tasks().unwrap().into_iter().find(|t| t.id == id).unwrap()
+    }
+
+    fn tag_names(store: &Store, id: i64) -> Vec<String> {
+        let world = World::new(store.all_tasks().unwrap(), store.all_areas().unwrap()).with_tags(store.all_tags().unwrap(), store.task_tag_links().unwrap());
+        world.tags_of(id).iter().map(|t| t.title.clone()).collect()
+    }
+
+    #[test]
+    fn an_edited_line_reads_as_a_new_one() {
+        let store = Store::in_memory().unwrap();
+        let home = store.insert_area("Home").unwrap();
+        let kitchen = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let id = task(&store, add(&store, Place::List(ListId::Inbox), "Buy paint #errand", Some(true))).id;
+        assert_eq!(edit(&store, id, "Buy blue paint +Kitchen #shop tomorrow 9am by fri", Some(true)), Edited::Done);
+        let edited = get(&store, id);
+        assert_eq!(edited.title, "Buy blue paint");
+        assert_eq!(edited.project, Some(kitchen));
+        assert_eq!(edited.start_date, Some(now().date_naive() + chrono::Duration::days(1)));
+        assert_eq!(edited.reminder, chrono::NaiveTime::from_hms_opt(9, 0, 0));
+        assert_eq!(edited.deadline, Some(chrono::NaiveDate::from_ymd_opt(2026, 10, 16).unwrap()));
+        assert_eq!(tag_names(&store, id), ["errand", "shop"], "tags are added to the ones it has");
+        assert_eq!(edit(&store, id, "Buy paint %Home", None), Edited::Done);
+        let moved = get(&store, id);
+        assert_eq!((moved.project, moved.area), (None, Some(home)));
+        assert_eq!(moved.start_date, edited.start_date, "what the line doesn't say stays");
+        assert_eq!(moved.deadline, edited.deadline);
+        assert_eq!(tag_names(&store, id), ["errand", "shop"]);
+    }
+
+    #[test]
+    fn an_edited_line_without_markers_only_retitles() {
+        let store = Store::in_memory().unwrap();
+        let kitchen = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let id = task(&store, add(&store, Place::Project(kitchen), "Tiles fri", None)).id;
+        let before = get(&store, id);
+        assert_eq!(edit(&store, id, "Buy tiles", None), Edited::Done);
+        let after = get(&store, id);
+        assert_eq!(after.title, "Buy tiles");
+        assert_eq!((after.project, after.start, after.start_date), (before.project, before.start, before.start_date));
+        assert_eq!(edit(&store, id, "+Kitchen", None), Edited::Done, "markers alone keep the title");
+        assert_eq!(get(&store, id).title, "Buy tiles");
+        assert_eq!(edit(&store, id, "   ", None), Edited::Nothing);
+        assert_eq!(get(&store, id).title, "Buy tiles");
+    }
+
+    #[test]
+    fn an_edited_line_naming_something_new_asks_first() {
+        let store = Store::in_memory().unwrap();
+        let id = task(&store, add(&store, Place::List(ListId::Inbox), "Plan trip", None)).id;
+        assert_eq!(edit(&store, id, "Plan trip +Holiday", None), Edited::Ask("Create project \"Holiday\"?".into()));
+        assert_eq!(get(&store, id).title, "Plan trip", "nothing changes before the answer");
+        assert_eq!(edit(&store, id, "Plan trip +Holiday", Some(true)), Edited::Done);
+        let holiday = store.all_tasks().unwrap().into_iter().find(|t| t.title == "Holiday").unwrap().id;
+        assert_eq!(get(&store, id).project, Some(holiday));
+        assert_eq!(edit(&store, id, "Visit +Rome", Some(false)), Edited::Done);
+        assert_eq!(get(&store, id).title, "Visit +Rome", "kept as text");
+    }
+
+    #[test]
+    fn projects_headings_and_repeats_take_the_line_as_a_title() {
+        let store = Store::in_memory().unwrap();
+        let kitchen = store.insert(NewTask { title: "Kitchen".into(), kind: Kind::Project, start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        let heading = store.insert(NewTask { title: "Later".into(), kind: Kind::Heading, project: Some(kitchen), start: Start::Anytime, now: 1, ..NewTask::default() }).unwrap();
+        assert_eq!(edit(&store, kitchen, "Kitchen tomorrow", None), Edited::Done);
+        assert_eq!(get(&store, kitchen).title, "Kitchen tomorrow");
+        assert_eq!(edit(&store, heading, "Soon #x", None), Edited::Done);
+        assert_eq!(get(&store, heading).title, "Soon #x");
+        let repeat = task(&store, add(&store, Place::List(ListId::Inbox), "Standup", None)).id;
+        store.set_repeat(repeat, Some(&repeat::parse_rule("every day").unwrap().unwrap()), now().date_naive(), 2).unwrap();
+        let template = store.all_tasks().unwrap().into_iter().find(|t| t.is_template()).unwrap().id;
+        assert_eq!(edit(&store, template, "Standup fri", None), Edited::Done);
+        assert_eq!(get(&store, template).title, "Standup fri");
+    }
+
+    #[test]
+    fn an_edits_meaning_names_no_list() {
+        let store = Store::in_memory().unwrap();
+        let world = load_world(&store).unwrap();
+        let read = |line: &str| title::parse(line, &places(&store).unwrap(), now().date_naive(), DateOrder::YearMonthDay);
+        assert_eq!(edit_meaning(&read("Buy milk"), &world, now().date_naive(), None), None);
+        assert_eq!(edit_meaning(&read("Buy milk tomorrow"), &world, now().date_naive(), None).as_deref(), Some("→ Tomorrow"));
+        assert_eq!(edit_meaning(&read("Buy milk #shop"), &world, now().date_naive(), None).as_deref(), Some("→ new tag \"shop\""));
     }
 
     #[test]

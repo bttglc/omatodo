@@ -785,10 +785,34 @@ impl App {
         Ok(())
     }
 
-    /// Where the new to-do being typed will go, when markers or a date say something.
-    pub fn new_todo_preview(&self) -> Option<String> {
-        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
-        crate::capture::meaning(&self.parse_title(editor.text()), self.place, &self.world, self.ctx.today, Some("Tab"))
+    /// What the title being typed will do, when markers or a date say something: where a new
+    /// to-do goes, or what an edited one changes.
+    pub fn line_preview(&self) -> Option<String> {
+        let (editor, target) = self.typed_line()?;
+        let parsed = self.parse_title(editor.text());
+        match target {
+            Target::New { .. } => crate::capture::meaning(&parsed, self.place, &self.world, self.ctx.today, Some("Tab")),
+            Target::Existing(_) => crate::capture::edit_meaning(&parsed, &self.world, self.ctx.today, Some("Tab")),
+        }
+    }
+
+    /// The title being typed, when it is read as a line (markers and a schedule): a new to-do's,
+    /// or an edited to-do's (a project's, heading's or repeat's title is only text).
+    fn typed_line(&self) -> Option<(&LineEditor, Target)> {
+        let Mode::EditTitle(editor, target) = &self.mode else { return None };
+        self.reads_line(*target).then_some((editor, *target))
+    }
+
+    fn reads_line(&self, target: Target) -> bool {
+        match target {
+            Target::New { .. } => true,
+            Target::Existing(id) => self.world.task(id).is_some_and(crate::capture::edit_reads_line),
+        }
+    }
+
+    /// Whether the title being typed is read as a line, for the key hints.
+    pub fn typing_line(&self) -> bool {
+        self.typed_line().is_some()
     }
 
     /// omagtd was updated on disk: the key bar says to reopen it.
@@ -881,20 +905,20 @@ impl App {
         self.asking
     }
 
-    /// The line under the new to-do being typed: a hint at the cursor, what the line means, or
-    /// the legend until something is recognized.
-    pub fn new_todo_help(&self) -> Option<title::Help> {
-        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return None };
+    /// The line under the title being typed: a hint at the cursor, what the line means, or the
+    /// legend until something is recognized.
+    pub fn line_help(&self) -> Option<title::Help> {
+        let (editor, _) = self.typed_line()?;
         let names = self.parse_title(editor.text()).new_names;
         if self.asking && !names.is_empty() {
             return Some(title::Help::Question(crate::capture::question(&names)));
         }
-        Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.new_todo_preview()))
+        Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.line_preview()))
     }
 
-    /// The recognized parts of the new to-do being typed, for coloring.
-    pub fn new_todo_spans(&self) -> Vec<(std::ops::Range<usize>, title::SpanKind)> {
-        let Mode::EditTitle(editor, Target::New { .. }) = &self.mode else { return Vec::new() };
+    /// The recognized parts of the title being typed, for coloring.
+    pub fn line_spans(&self) -> Vec<(std::ops::Range<usize>, title::SpanKind)> {
+        let Some((editor, _)) = self.typed_line() else { return Vec::new() };
         self.parse_title(editor.text()).spans
     }
 
@@ -1165,7 +1189,7 @@ impl App {
                 } else {
                     self.discard_armed = false;
                 }
-                if key.code == KeyCode::Tab && matches!(target, Target::New { .. }) {
+                if key.code == KeyCode::Tab && self.reads_line(target) {
                     self.complete_marker(&mut editor);
                     self.mode = Mode::EditTitle(editor, target);
                     return Ok(());
@@ -1177,7 +1201,7 @@ impl App {
                         Ok(())
                     }
                     EditOutcome::Cancel => Ok(()),
-                    EditOutcome::Submit(text) if matches!(target, Target::New { .. }) && !self.parse_title(&text).new_names.is_empty() => {
+                    EditOutcome::Submit(text) if self.reads_line(target) && !self.parse_title(&text).new_names.is_empty() => {
                         self.asking = true;
                         self.mode = Mode::EditTitle(editor, target);
                         Ok(())
@@ -1992,7 +2016,10 @@ impl App {
             return Ok(());
         }
         match target {
-            Target::Existing(id) => self.store.update_title(id, title, now.timestamp()),
+            // The line was asked about (Enter on the question), so what it names new is created.
+            Target::Existing(id) => {
+                crate::capture::edit(&self.store, id, title, Some(true), self.ctx.today, now.timestamp(), self.config.date_order).map(|_| ())
+            }
             Target::New { above } => self.create_task(title, above, now),
         }
     }
