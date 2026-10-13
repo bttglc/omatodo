@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,9 +69,9 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
         }
         if (askingTime) {
             var typed by remember { mutableStateOf(s.deadlineTime) }
-            AlertDialog(
+            FrameDialog(
                 onDismissRequest = { askingTime = false },
-                title = { Text("Deadline notice at") },
+                title = "Deadline notice at",
                 text = { TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("09:00") }, modifier = Modifier.testTag("time-field")) },
                 confirmButton = {
                     TextButton(onClick = {

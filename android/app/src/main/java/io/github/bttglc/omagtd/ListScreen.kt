@@ -20,8 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -147,7 +145,7 @@ fun ListScreen(worker: CoreWorker) {
                         Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "List menu" },
                         contentAlignment = Alignment.Center,
                     ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
                         if (inTrash) {
@@ -372,9 +370,9 @@ fun ListScreen(worker: CoreWorker) {
     }
     headingMenu?.let { heading ->
         val title = rows.firstOrNull { it.kind == RowKind.HEADER && it.dropBelow == Insert.Heading(heading) }?.title ?: ""
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { headingMenu = null },
-            title = { Text(title) },
+            title = title,
             confirmButton = {
                 TextButton(onClick = { headingMenu = null; naming = Naming.Rename("heading:$heading", title) }) { Text("Rename") }
             },
@@ -387,7 +385,7 @@ fun ListScreen(worker: CoreWorker) {
         )
     }
     emptying?.let { count ->
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { emptying = null },
             text = { Text("Delete $count to-do${if (count == 1) "" else "s"} for good? Other devices delete them too.") },
             confirmButton = {
@@ -400,7 +398,7 @@ fun ListScreen(worker: CoreWorker) {
         )
     }
     if (deletingArea) {
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { deletingArea = false },
             text = { Text("Delete \"${screen?.title}\"? Its projects and to-dos go to the Trash.") },
             confirmButton = {
@@ -414,7 +412,7 @@ fun ListScreen(worker: CoreWorker) {
         )
     }
     canceling?.let { (id, question) ->
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { canceling = null },
             text = { Text(question) },
             confirmButton = {
@@ -429,7 +427,7 @@ fun ListScreen(worker: CoreWorker) {
     }
 
     closing?.let { (id, question) ->
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { closing = null },
             text = { Text(question) },
             confirmButton = {

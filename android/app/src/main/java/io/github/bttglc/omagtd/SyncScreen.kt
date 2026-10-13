@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -166,7 +165,7 @@ fun QuestionDialog(question: Question, onAnswer: (String) -> Unit, onRejoin: (St
     // The `p` choice (another device changed the key): the new passphrase is typed right here.
     var typing by remember(question) { mutableStateOf<String?>(null) }
     var said by remember(question) { mutableStateOf<String?>(null) }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = { onAnswer("later") },
         text = {
             Column {
@@ -248,7 +247,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     }
 
     removing?.let { device ->
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { removing = null },
             text = { Text("Remove ${device.name} from sync? Its changes are no longer waited for, on every device.") },
             confirmButton = {
@@ -263,7 +262,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
         )
     }
     if (leaving) {
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { leaving = false },
             text = { Text("Stop syncing on this phone? Your list stays here; the folder no longer gets its changes.") },
             confirmButton = {
@@ -278,7 +277,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     newPassphrase?.let { typed ->
         var again by remember { mutableStateOf("") }
         var said by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { newPassphrase = null },
             text = {
                 Column {
@@ -310,7 +309,7 @@ fun SyncSettings(worker: CoreWorker, onClose: () -> Unit, onSetUp: () -> Unit) {
     newKey?.let { typed ->
         var again by remember { mutableStateOf("") }
         var said by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { newKey = null },
             text = {
                 Column {

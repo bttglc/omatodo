@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,10 +73,10 @@ fun WhenChooser(worker: CoreWorker, ids: List<Long>, onSet: () -> Unit = {}, onD
         return
     }
 
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = onDone,
         modifier = Modifier.testTag("when-chooser"),
-        title = { Text("When") },
+        title = "When",
         text = {
             Column {
                 TextField(
@@ -117,9 +116,9 @@ fun DeadlineChooser(worker: CoreWorker, id: Long, hasOne: Boolean, onDone: () ->
         onDone()
         worker.change { core, at -> core.setDeadline(listOf(id), text, at) }
     }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = onDone,
-        title = { Text("Deadline") },
+        title = "Deadline",
         text = {
             Column {
                 TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("fri, oct 20, in 2 weeks") }, modifier = Modifier.testTag("deadline-field"))
@@ -144,9 +143,9 @@ fun TagsChooser(worker: CoreWorker, ids: List<Long>, given: List<String>, onDone
     var chosen by remember { mutableStateOf(given.toSet()) }
     var typed by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { worker.run({ core -> core.tags() }) { all = it } }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = onDone,
-        title = { Text("Tags") },
+        title = "Tags",
         text = {
             Column {
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
@@ -181,9 +180,9 @@ fun MoveChooser(worker: CoreWorker, ids: List<Long>, projects: Boolean, onDone: 
     val colors = LocalColors.current
     var targets by remember { mutableStateOf<List<MoveRow>>(emptyList()) }
     LaunchedEffect(Unit) { worker.run({ core -> core.moveTargets(projects, worker.clock.now()) }) { targets = it } }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = { onDone(false) },
-        title = { Text("Move") },
+        title = "Move",
         text = {
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 items(targets) { target ->
@@ -209,9 +208,9 @@ fun MoveChooser(worker: CoreWorker, ids: List<Long>, projects: Boolean, onDone: 
 @Composable
 fun NameDialog(title: String, confirm: String, initial: String = "", onDone: (String?) -> Unit) {
     var typed by remember { mutableStateOf(initial) }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = { onDone(null) },
-        title = { Text(title) },
+        title = title,
         text = { TextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name-field")) },
         confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) onDone(typed.trim()) }) { Text(confirm) } },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
@@ -229,9 +228,9 @@ fun RepeatChooser(worker: CoreWorker, id: Long, repeating: Boolean, onDone: () -
         onDone()
         worker.change { core, at -> core.setRepeat(id, rule, at) }
     }
-    AlertDialog(
+    FrameDialog(
         onDismissRequest = onDone,
-        title = { Text("Repeat") },
+        title = "Repeat",
         text = {
             Column {
                 TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("every monday, every 2 weeks…") }, modifier = Modifier.testTag("repeat-field"))

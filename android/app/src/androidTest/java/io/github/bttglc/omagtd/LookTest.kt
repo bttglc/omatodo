@@ -6,6 +6,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
@@ -76,5 +80,32 @@ class LookTest {
         rule.setContent { Text("Привет 日本 🙂", style = omagtdTypography().bodyLarge, modifier = Modifier.testTag("other")) }
         val bounds = rule.onNodeWithTag("other").getUnclippedBoundsInRoot()
         assertTrue("drawn with some width", bounds.right - bounds.left > 40.dp)
+    }
+
+    @Test
+    fun frameShowsTitleAndButtons() {
+        rule.setContent {
+            FrameDialog(
+                onDismissRequest = {},
+                title = "New area",
+                text = { Text("A name") },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = {}) { Text("Create") } },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = {}) { Text("Cancel") } },
+            )
+        }
+        rule.onNodeWithText("New area").assertIsDisplayed()
+        rule.onNodeWithText("A name").assertIsDisplayed()
+        rule.onNodeWithText("Create").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").assertIsDisplayed()
+    }
+
+    @Test
+    fun titleLineBackIsLabelled() {
+        var back = false
+        rule.setContent { TitleLine("Today", glyph = Glyphs.list("today"), glyphColor = Color.Yellow, glyphName = "today", onBack = { back = true }) }
+        rule.onNodeWithText("Today").assertIsDisplayed()
+        rule.onNodeWithTag("glyph-today", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertTrue(back)
     }
 }

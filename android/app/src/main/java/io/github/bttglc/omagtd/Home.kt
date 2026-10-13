@@ -2,7 +2,6 @@ package io.github.bttglc.omagtd
 
 import android.content.Intent
 import androidx.compose.foundation.Canvas
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.platform.LocalContext
 import uniffi.omagtd_ffi.ExportFormat
 import androidx.compose.foundation.background
@@ -32,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -102,7 +100,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                         Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
                         contentAlignment = Alignment.Center,
                     ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
                         DropdownMenuItem(text = { Text("New area") }, onClick = { menu = false; making = Making.Area })
@@ -172,9 +170,9 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
             exporting = false
             worker.run(make, share)
         }
-        AlertDialog(
+        FrameDialog(
             onDismissRequest = { exporting = false },
-            title = { Text("Export") },
+            title = "Export",
             text = {
                 Column {
                     Text("Shared with the app you pick.", color = colors.dim, fontSize = 13.sp)

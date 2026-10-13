@@ -26,6 +26,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 
 /** Omarchy's font (JetBrains Mono Nerd Font Mono), the terminal's letters and glyphs. */
@@ -156,5 +182,146 @@ private class PressNode(private val source: InteractionSource, private val color
     override fun ContentDrawScope.draw() {
         if (pressed) drawRect(color)
         drawContent()
+    }
+}
+
+/**
+ * The terminal's pop-up frame: the palette's background, small round corners, an accent border with
+ * the title (bold, bright) set into its top edge.
+ */
+@Composable
+fun Frame(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = LocalColors.current
+    val shape = MaterialTheme.shapes.small
+    Box(modifier) {
+        Column(
+            Modifier.padding(top = if (title != null) 10.dp else 0.dp).fillMaxWidth()
+                .background(colors.background, shape).border(1.dp, colors.accent, shape).padding(16.dp),
+        ) {
+            if (title != null) Spacer(Modifier.height(4.dp))
+            CompositionLocalProvider(LocalContentColor provides colors.foreground) { content() }
+        }
+        if (title != null) {
+            Text(
+                title, color = colors.bright, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp).background(colors.background).padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+/** A dialog in the frame. Same slots as Material's alert dialog; the confirming button is bold. */
+@Composable
+fun FrameDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: String? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        Frame(title, modifier) {
+            text?.let { ProvideTextStyle(MaterialTheme.typography.bodyLarge) { it() } }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                dismissButton?.invoke()
+                Bold { confirmButton() }
+            }
+        }
+    }
+}
+
+/** Buttons inside are bold (Material's buttons take their text style from `labelLarge`). */
+@Composable
+fun Bold(content: @Composable () -> Unit) {
+    val type = MaterialTheme.typography
+    MaterialTheme(typography = type.copy(labelLarge = type.labelLarge.copy(fontWeight = FontWeight.Bold)), content = content)
+}
+
+/** A menu in the frame. */
+@Composable
+fun FrameMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val colors = LocalColors.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.small,
+        containerColor = colors.background,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, colors.accent),
+        content = content,
+    )
+}
+
+/** A button as the terminal would write it: accent text, bold when it is the main one. */
+@Composable
+fun FrameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, main: Boolean = false) {
+    val colors = LocalColors.current
+    Box(
+        modifier.heightIn(min = 48.dp).clickable(onClick = onClick).semantics { role = Role.Button }.padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = colors.accent, fontWeight = if (main) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+/**
+ * A screen's first line, as the terminal's list title: Back, the place's glyph in its color, the
+ * title bold and bright, a dim or accent remark after it, and the menu at the right.
+ */
+@Composable
+fun TitleLine(
+    title: String,
+    modifier: Modifier = Modifier,
+    glyph: String? = null,
+    glyphColor: Color = Color.Unspecified,
+    glyphName: String? = null,
+    suffix: String? = null,
+    suffixColor: Color = Color.Unspecified,
+    onBack: (() -> Unit)? = null,
+    menu: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalColors.current
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) {
+            Box(
+                Modifier.size(48.dp).clickable(onClick = onBack).semantics { contentDescription = "Back" },
+                contentAlignment = Alignment.Center,
+            ) { Text(Glyphs.BACK, color = colors.accent) }
+        } else {
+            Spacer(Modifier.size(width = 20.dp, height = 48.dp))
+        }
+        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName, fontSize = 20.sp)
+        Text(
+            title, style = MaterialTheme.typography.titleLarge, color = colors.bright, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = suffix == null),
+        )
+        if (suffix != null) {
+            Text(
+                "  $suffix", color = suffixColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        menu?.invoke()
+    }
+}
+
+/** A section's header: its title (bold), then a muted rule to the end of the line. */
+@Composable
+fun SectionHeader(
+    title: String,
+    titleColor: Color,
+    modifier: Modifier = Modifier,
+    glyph: String? = null,
+    glyphColor: Color = Color.Unspecified,
+    glyphName: String? = null,
+) {
+    val colors = LocalColors.current
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (!glyph.isNullOrEmpty()) Glyph(glyph, glyphColor, name = glyphName)
+        Text(title, color = titleColor, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.size(8.dp))
+        Box(Modifier.weight(1f).height(1.dp).background(colors.muted))
     }
 }
