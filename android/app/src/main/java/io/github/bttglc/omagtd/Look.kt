@@ -330,10 +330,7 @@ fun TitleLine(
     val colors = LocalColors.current
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
-            Box(
-                Modifier.size(48.dp).clickable(onClick = onBack).semantics { contentDescription = "Back" },
-                contentAlignment = Alignment.Center,
-            ) { Text(Glyphs.BACK, color = colors.accent) }
+            TitleButton(Glyphs.BACK, "Back", onClick = onBack)
         } else {
             Spacer(Modifier.size(width = 20.dp, height = 48.dp))
         }
@@ -350,6 +347,15 @@ fun TitleLine(
         }
         menu?.invoke()
     }
+}
+
+/** A button on the title line (Back, the menu): an accent glyph at the title's size, 48dp to touch. */
+@Composable
+fun TitleButton(glyph: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(Sizes.touch).clickable(onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { Text(glyph, color = LocalColors.current.accent, fontFamily = MonoFamily, fontSize = Sizes.titleGlyph) }
 }
 
 /** A section's header: its title (bold), then a muted rule to the end of the line. */

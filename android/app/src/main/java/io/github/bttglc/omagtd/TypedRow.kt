@@ -39,7 +39,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.AddResult
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.SpanView
@@ -89,7 +88,7 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
     Column(Modifier.fillMaxWidth().background(colors.raised).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 8.dp).testTag("typed-row")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.padding(start = 9.dp).size(48.dp), contentAlignment = Alignment.Center) {
-                Glyph(Glyphs.CHECK_OPEN, colors.accent, fontSize = 18.sp)
+                Glyph(Glyphs.CHECK_OPEN, colors.accent)
             }
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 if (typed.isEmpty()) Text(hint, color = colors.dim)
@@ -116,7 +115,7 @@ fun TypedRow(worker: CoreWorker, typing: Typing, hint: String) {
         }
         val help = if (typed.isEmpty()) null else preview?.help
         if (!help.isNullOrEmpty()) {
-            Text(help, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 57.dp, end = 12.dp).testTag("meaning"))
+            Text(help, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 57.dp, end = 12.dp).testTag("meaning"))
         }
         question?.let { q ->
             Row(Modifier.padding(start = 57.dp), verticalAlignment = Alignment.CenterVertically) {

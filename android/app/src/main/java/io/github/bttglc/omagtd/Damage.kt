@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -80,7 +79,7 @@ fun DamagedScreen(reason: String, onShare: () -> Unit, onStartOver: () -> Unit) 
         Text("omagtd can't open its list", style = MaterialTheme.typography.titleLarge, color = colors.bright)
         Spacer(Modifier.height(12.dp))
         Text("Its file on this phone is damaged. Nothing has been deleted.", color = colors.foreground)
-        Text(reason, color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+        Text(reason, color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
         Text(
             "Share the file to keep it or look at it on a computer, or start with an empty list (the damaged " +
                 "file is kept and can still be shared). If this phone synced with a computer, set sync up again " +

@@ -65,7 +65,6 @@ import kotlinx.coroutines.delay
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.DoneResult
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.RowKind
@@ -161,10 +160,7 @@ fun ListScreen(worker: CoreWorker) {
                 onBack = { worker.home() },
                 menu = {
                 Box {
-                    Box(
-                        Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "List menu" },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("⋮", color = colors.accent, fontSize = 22.sp) }
+                    TitleButton("⋮", "List menu") { menu = true }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; worker.select(true) })
@@ -206,7 +202,7 @@ fun ListScreen(worker: CoreWorker) {
                     Text("  ✕", color = colors.dim)
                 }
             }
-            problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
+            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
             LazyColumn(
@@ -485,7 +481,7 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
         }
         RowKind.EMPTY -> Text(row.title, color = colors.dim, fontStyle = FontStyle.Italic, modifier = Modifier.fillMaxWidth().then(tap).padding(32.dp))
         RowKind.INFO -> Text(
-            row.title, color = colors.dim, fontStyle = FontStyle.Italic, fontSize = 13.sp,
+            row.title, color = colors.dim, fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth().then(tap).padding(horizontal = 20.dp, vertical = 4.dp),
         )
         RowKind.TASK -> Row(
@@ -510,7 +506,7 @@ private fun ListRow(row: RowView, selected: Boolean, onTap: () -> Unit, onToggle
                     row.canceled -> "canceled"
                     else -> null
                 }
-                Glyph(glyph, color, name = name, fontSize = 18.sp)
+                Glyph(glyph, color, name = name)
             }
             val spoken = row.parts.filter { it.text.isNotEmpty() }.joinToString(", ") { it.text }
             Column(
@@ -559,10 +555,10 @@ private fun RowDetails(parts: List<RowDetail>) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (glyph != null) {
-                    Text(glyph, color = color, fontSize = 13.sp, modifier = Modifier.testTag("glyph-$name").semantics { hideFromAccessibility() })
-                    if (part.text.isNotEmpty()) Text(" ", fontSize = 13.sp)
+                    Text(glyph, color = color, fontSize = Sizes.smallGlyph, modifier = Modifier.testTag("glyph-$name").semantics { hideFromAccessibility() })
+                    if (part.text.isNotEmpty()) Text(" ", style = MaterialTheme.typography.bodySmall)
                 }
-                if (part.text.isNotEmpty()) Text(part.text, color = color, fontSize = 13.sp)
+                if (part.text.isNotEmpty()) Text(part.text, color = color, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

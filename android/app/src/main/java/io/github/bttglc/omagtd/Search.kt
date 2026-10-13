@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.FindRow
 
 /** Pulling a list down past its top (by about 80dp) opens search. */
@@ -106,7 +105,7 @@ fun SearchScreen(worker: CoreWorker) {
             items(found) { row ->
                 Column(Modifier.fillMaxWidth().clickable { worker.goTo(row) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
                     Text(lit(row.label, row.lit, colors), color = colors.foreground)
-                    if (row.hint.isNotEmpty()) Text(row.hint, color = colors.dim, fontSize = 13.sp)
+                    if (row.hint.isNotEmpty()) Text(row.hint, color = colors.dim, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (query.isNotBlank() && !further) {

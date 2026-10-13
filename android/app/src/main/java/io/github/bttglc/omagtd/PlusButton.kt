@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.RowView
 
@@ -79,7 +78,7 @@ fun PlusButton(
         Box(
             Modifier.graphicsLayer { translationX = moved.x; translationY = moved.y }.size(56.dp).background(colors.accent, MaterialTheme.shapes.small),
             contentAlignment = Alignment.Center,
-        ) { Text("+", color = colors.background, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("+", color = colors.background, fontSize = Sizes.title, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -95,7 +94,7 @@ fun InboxTarget(modifier: Modifier = Modifier, over: Boolean, bounds: (Rect) -> 
             .border(1.dp, colors.blue, MaterialTheme.shapes.small)
             .semantics { contentDescription = "Inbox target" },
         contentAlignment = Alignment.Center,
-    ) { Text(Glyphs.list("inbox"), color = if (over) colors.background else colors.blue, fontSize = 22.sp) }
+    ) { Text(Glyphs.list("inbox"), color = if (over) colors.background else colors.blue, fontSize = Sizes.titleGlyph) }
 }
 
 /**

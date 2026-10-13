@@ -1,5 +1,6 @@
 package io.github.bttglc.omagtd
 
+import androidx.compose.material3.MaterialTheme
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import uniffi.omagtd_ffi.ExportFormat
@@ -49,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.Insert
 import uniffi.omagtd_ffi.PaletteChoice
 import uniffi.omagtd_ffi.PlaceRow
@@ -94,10 +94,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
         Column(Modifier.fillMaxSize()) {
             TitleLine("omagtd", menu = {
                 Box {
-                    Box(
-                        Modifier.size(48.dp).clickable { menu = true }.semantics { contentDescription = "Menu" },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("⋮", color = colors.accent, fontSize = 20.sp) }
+                    TitleButton("⋮", "Menu") { menu = true }
                     FrameMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Search") }, onClick = { menu = false; worker.searching.value = true })
                         DropdownMenuItem(text = { Text("New project") }, onClick = { menu = false; making = Making.Project(null, null) })
@@ -109,7 +106,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
                     }
                 }
             })
-            problem?.let { Text(it, color = colors.yellow, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
+            problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
             LazyColumn(
@@ -173,7 +170,7 @@ fun HomeScreen(worker: CoreWorker, onSync: () -> Unit, onTheme: () -> Unit, onSe
             title = "Export",
             text = {
                 Column {
-                    Text("Shared with the app you pick.", color = colors.dim, fontSize = 13.sp)
+                    Text("Shared with the app you pick.", color = colors.dim, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.MARKDOWN, worker.clock.now()) } }) { Text("Markdown") }
                     TextButton(onClick = { offer { core -> Share.export(context, core, ExportFormat.JSON, worker.clock.now()) } }) { Text("JSON (for import on a computer)") }
                     TextButton(onClick = { offer { core -> Share.backup(context, core, worker.clock.now()) } }) { Text("Backup (the whole database)") }
@@ -278,7 +275,7 @@ fun PaletteList(
                 item {
                     Text(
                         "The computer's palettes arrive here once this phone syncs with it.",
-                        color = colors.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp),
+                        color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
             } else {

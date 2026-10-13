@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uniffi.omagtd_ffi.MoveRow
 import uniffi.omagtd_ffi.TaskDetail
 
@@ -88,7 +87,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 contentAlignment = Alignment.Center,
             ) {
                 val glyph = if (detail.isProject && !detail.done) Glyphs.progress(0, 1) else Glyphs.check(detail.done, canceled = false)
-                Glyph(glyph, if (detail.isProject) colors.accent else colors.checkColor(detail.done, canceled = false), fontSize = 18.sp)
+                Glyph(glyph, if (detail.isProject) colors.accent else colors.checkColor(detail.done, canceled = false))
             }
             BasicTextField(
                 value = title,
