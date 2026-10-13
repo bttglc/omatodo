@@ -17,7 +17,7 @@ if adb devices | grep -q "emulator-"; then
 fi
 window=(-no-window)
 [[ "${1:-}" == --window ]] && window=()
-nohup emulator -avd omagtd -no-snapshot-save -no-boot-anim -no-audio "${window[@]}" >/tmp/omagtd-emulator.log 2>&1 &
+nohup emulator -avd omagtd -no-snapshot-save -no-boot-anim -no-audio ${window[@]+"${window[@]}"} >/tmp/omagtd-emulator.log 2>&1 &
 for _ in $(seq 1 150); do
   [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
   sleep 2
