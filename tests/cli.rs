@@ -420,3 +420,14 @@ fn open_without_omarchy_says_so() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("omatodo quick"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn open_with_another_database_uses_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_programs(dir.path(), &[("omarchy-shell", "ok"), ("omarchy-launch-tui", "")]);
+    let out = Command::new(env!("CARGO_BIN_EXE_omatodo")).args(["--db", "/tmp/other.db", "quick", "--open"]).env("PATH", dir.path()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!dir.path().join("omarchy-shell.log").exists(), "the overlay always uses the usual database");
+    let launched = std::fs::read_to_string(dir.path().join("omarchy-launch-tui.log")).unwrap();
+    assert_eq!(launched.trim(), format!("--app-id=org.omarchy.omatodo-quick {} --db /tmp/other.db quick", env!("CARGO_BIN_EXE_omatodo")));
+}

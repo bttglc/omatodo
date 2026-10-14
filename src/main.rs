@@ -59,7 +59,7 @@ enum Command {
     Sync { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
     QuickServe { db: Option<PathBuf> },
-    QuickOpen,
+    QuickOpen { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
     Import { db: Option<PathBuf>, file: PathBuf },
@@ -84,7 +84,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--serve" => return Ok(Command::QuickServe { db }),
-                        "--open" => return Ok(Command::QuickOpen),
+                        "--open" => return Ok(Command::QuickOpen { db }),
                         "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
                         other => return Err(format!("quick takes --serve or --open (got {other})")),
                     }
@@ -178,7 +178,7 @@ fn main() -> ExitCode {
         Command::Bar { db, once } => bar(db, once),
         Command::Quick { db } => quick(db),
         Command::QuickServe { db } => quick_serve(db),
-        Command::QuickOpen => quick_open(),
+        Command::QuickOpen { db } => quick_open(db),
         Command::Add { db, title, notes, when, project, area } => {
             let entry = omatodo::capture::Entry {
                 title: &title,
@@ -410,11 +410,13 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
 }
 
 /// Opens quick entry: the Omarchy shell's overlay when the shell answers, else the window in a
-/// terminal (no shell, the plugin off or not installed).
-fn quick_open() -> Result<()> {
+/// terminal (no shell, the plugin off or not installed, or another database than the usual one,
+/// which the overlay never uses).
+fn quick_open(db: Option<PathBuf>) -> Result<()> {
     use std::os::unix::process::CommandExt;
 
-    let summoned = std::process::Command::new("omarchy-shell")
+    let summoned = db.is_none()
+        && std::process::Command::new("omarchy-shell")
         .args(["shell", "summon", "omatodo"])
         .stderr(std::process::Stdio::null())
         .output()
@@ -423,7 +425,12 @@ fn quick_open() -> Result<()> {
         return Ok(());
     }
     let me = std::env::current_exe().context("cannot find omatodo itself")?;
-    let error = std::process::Command::new("omarchy-launch-tui").arg("--app-id=org.omarchy.omatodo-quick").arg(&me).arg("quick").exec();
+    let mut window = std::process::Command::new("omarchy-launch-tui");
+    window.arg("--app-id=org.omarchy.omatodo-quick").arg(&me);
+    if let Some(db) = db {
+        window.arg("--db").arg(db);
+    }
+    let error = window.arg("quick").exec();
     Err(error).context("no Omarchy here to open quick entry in; run omatodo quick in a terminal")
 }
 
