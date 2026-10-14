@@ -2,7 +2,7 @@
 name = "omatodo"
 version = "0.1.0"
 edition = "2024"
-description = "A keyboard-only GTD to-do list for the terminal, themed by Omarchy"
+description = "A keyboard-only to-do list for the terminal, themed by Omarchy"
 
 [workspace]
 members = ["core", "ffi"]

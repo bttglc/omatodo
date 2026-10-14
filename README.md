@@ -1,6 +1,6 @@
 # omatodo
 
-A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with
+A keyboard-only to-do list for the terminal that **wears your Omarchy theme**. Switch themes with
 `omarchy-theme-set` and omatodo recolors live.
 
 - **One line says it all:** `Standup +Work #calls weekdays 9:30 by fri` files, tags, schedules and
@@ -12,8 +12,6 @@ A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme*
 ![omatodo in 40 seconds: typing a to-do, the lists, Find, four Omarchy themes, quick entry and sync](docs/media/demo.gif)
 
 The same in full quality: [docs/media/demo.mp4](docs/media/demo.mp4).
-
-GTD® is a trademark of the David Allen Company; omatodo is not affiliated with it.
 
 ## Install on Omarchy
 

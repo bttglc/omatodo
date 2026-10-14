@@ -1,4 +1,4 @@
-//! omatodo: a keyboard-only GTD to-do list for the terminal, themed by Omarchy.
+//! omatodo: a keyboard-only to-do list for the terminal, themed by Omarchy.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,7 +19,7 @@ use omatodo::theme::{self, Theme};
 use omatodo::ui::{self, UiState};
 
 const USAGE: &str = "\
-omatodo — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
+omatodo — a keyboard-only to-do list for the terminal, themed by Omarchy
 
 Usage: omatodo [--db PATH] [quick [--serve | --open] | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
