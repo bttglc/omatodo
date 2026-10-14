@@ -9,6 +9,10 @@ A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme*
 - **Yours:** a local file, no account, no server; sync through a folder you already sync, encrypted,
   with an Android app for the phone.
 
+![omatodo in 40 seconds: typing a to-do, the lists, Find, four Omarchy themes, quick entry and sync](docs/media/demo.gif)
+
+The same in full quality: [docs/media/demo.mp4](docs/media/demo.mp4).
+
 GTD® is a trademark of the David Allen Company; omatodo is not affiliated with it.
 
 ## Install on Omarchy
