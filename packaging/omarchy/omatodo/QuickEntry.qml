@@ -79,6 +79,8 @@ Item {
     try { next = JSON.parse(line) } catch (e) { return }
     var first = root.card === null
     root.card = next
+    // A slow first answer still counts.
+    root.failed = false
     answerTimer.stop()
     if (first) root.send({ width: root.columns() })
     if (next.done) root.dismiss()
