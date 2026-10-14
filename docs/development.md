@@ -137,6 +137,15 @@ tools/android/setup.sh
   adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omatodo.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omatodo.test/androidx.test.runner.AndroidJUnitRunner
   ```
 
+## The demo video
+
+`tools/demo/make.sh` remakes `docs/media/demo.mp4` and the README's `demo.gif`. It records the real
+window through scripted sessions (`src/demo.rs`, an ignored test: the same `App` and drawing as the
+terminal, every frame's cells and colors), then `tools/demo/render.py` draws those frames in
+Omarchy's font and exact theme colors (`tools/demo/themes/`, copied from Omarchy) and adds the
+captions, keycaps and the quick-entry, bar and sync scenes. Change the story in `src/demo.rs` (what is
+typed) and `render.py` (`build`: the shots, their timing and captions). Needs Pillow and ffmpeg.
+
 ## Keeping documents current
 
 Documentation is part of the change, in the same commit or branch:

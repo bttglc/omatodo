@@ -16,3 +16,6 @@ pub use omatodo_core::{actions, backup, clock, domain, export, find, fuzzy, stor
 
 #[cfg(test)]
 mod fuzz;
+
+#[cfg(test)]
+mod demo;
