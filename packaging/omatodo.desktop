@@ -8,5 +8,5 @@ Exec=omatodo
 Terminal=false
 Icon=omatodo
 Categories=Office;ProjectManagement;
-Keywords=todo;to-do;tasks;gtd;things;today;
+Keywords=todo;to-do;tasks;today;
 StartupNotify=true
