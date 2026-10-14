@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "omatodo",
+  "name": "omatodo",
+  "version": "1.0.0",
+  "author": "omatodo",
+  "description": "Today's to-dos on the bar, and quick entry over the screen",
+  "kinds": [
+    "bar-widget",
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "overlay": "QuickEntry.qml"
+  },
+  "barWidget": {
+    "displayName": "omatodo Today",
+    "description": "Today's open to-dos; click opens omatodo, right click adds one",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

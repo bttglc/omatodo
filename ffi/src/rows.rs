@@ -1,13 +1,13 @@
 //! The core's places and list rows, shaped for the phone's screens. What is in a list and in what
 //! order is the core's (`view::View::build`, the same as the terminal's); this only says it.
 
-use omagtd_core::domain::day;
-use omagtd_core::domain::sections::SectionKey;
-use omagtd_core::domain::rules::{open_count, progress, Ctx};
-use omagtd_core::domain::sidebar::{place_title, sidebar_entries, Place, SidebarEntry};
-use omagtd_core::domain::task::{Kind, ListId, Status, Task};
-use omagtd_core::domain::world::World;
-use omagtd_core::view::{self, appointment_time, details, shows_notes, today_star, Row, View};
+use omatodo_core::domain::day;
+use omatodo_core::domain::sections::SectionKey;
+use omatodo_core::domain::rules::{open_count, progress, Ctx};
+use omatodo_core::domain::sidebar::{place_title, sidebar_entries, Place, SidebarEntry};
+use omatodo_core::domain::task::{Kind, ListId, Status, Task};
+use omatodo_core::domain::world::World;
+use omatodo_core::view::{self, appointment_time, details, shows_notes, today_star, Row, View};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaceRow {

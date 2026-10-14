@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const ENTRY: &str = r#"  "trigger.todo": {"label":"To-do","action":"omagtd quick"},"#;
+const ENTRY: &str = r#"  "trigger.todo": {"label":"To-do","action":"omatodo quick --open"},"#;
 
 fn blocks(script: &str, file: &Path) {
     let root = env!("CARGO_MANIFEST_DIR");
@@ -46,7 +46,7 @@ fn jsonc_block_inserts_replaces_and_drops() {
         std::fs::write(&file, original).unwrap();
         blocks(r#"put_jsonc_block "$FILE" "$ENTRY"; put_jsonc_block "$FILE" "$ENTRY""#, &file);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text.matches("// >>> omagtd >>>").count(), 1, "{name}: one block\n{text}");
+        assert_eq!(text.matches("// >>> omatodo >>>").count(), 1, "{name}: one block\n{text}");
         let value = parses_as_jsonc(&text);
         assert_eq!(value["trigger.todo"]["label"], "To-do", "{name}");
         assert_eq!(value["setup.mine"]["label"], "Mine", "{name}: the user's entries stay");
@@ -67,7 +67,7 @@ fn lua_block_still_appends() {
     let file = dir.path().join("bindings.lua");
     std::fs::write(&file, "o.bind(\"A\")\n").unwrap();
     blocks(r#"put_block "$FILE" 'o.bind("B")'; put_block "$FILE" 'o.bind("B")'"#, &file);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "o.bind(\"A\")\n-- >>> omagtd >>>\no.bind(\"B\")\n-- <<< omagtd <<<\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "o.bind(\"A\")\n-- >>> omatodo >>>\no.bind(\"B\")\n-- <<< omatodo <<<\n");
 }
 
 #[test]
@@ -84,27 +84,27 @@ fn bar_widget_drops_from_every_section() {
     "position": "top",
     "layout": {
       "left": [{ "id": "omarchy.menu" }],
-      "center": [{ "id": "omagtd.today" }, { "id": "omarchy.clock", "format": "HH:mm" }],
-      "right": [{ "id": "omarchy.audio" }, { "id": "omagtd.today" }]
+      "center": [{ "id": "omatodo" }, { "id": "omarchy.clock", "format": "HH:mm" }],
+      "right": [{ "id": "omarchy.audio" }, { "id": "omatodo" }]
     }
   },
   "plugins": []
 }
 "#;
     std::fs::write(&file, shell).unwrap();
-    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &file);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &file);
     let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let mut expected: serde_json::Value = serde_json::from_str(shell).unwrap();
     expected["bar"]["layout"]["center"] = serde_json::json!([{ "id": "omarchy.clock", "format": "HH:mm" }]);
     expected["bar"]["layout"]["right"] = serde_json::json!([{ "id": "omarchy.audio" }]);
-    assert_eq!(after, expected, "only omagtd.today goes");
+    assert_eq!(after, expected, "only omatodo goes");
 
     let untouched = std::fs::read_to_string(&file).unwrap();
-    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &file);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &file);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), untouched, "nothing to drop: the file is not rewritten");
 
     let missing = dir.path().join("none.json");
-    blocks(r#"drop_bar_widget "$FILE" omagtd.today"#, &missing);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &missing);
     assert!(!missing.exists(), "a missing file stays missing");
 }
 

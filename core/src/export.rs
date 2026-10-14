@@ -14,22 +14,22 @@ const FORMAT: i64 = 1;
 
 /// Everything in the database as JSON: every user table, row by row, column by column.
 pub fn export_json(store: &Store) -> Result<String> {
-    let export = json!({ "omagtd": FORMAT, "schema": store.schema_version()?, "tables": store.tables_json()? });
+    let export = json!({ "omatodo": FORMAT, "schema": store.schema_version()?, "tables": store.tables_json()? });
     Ok(serde_json::to_string_pretty(&export)?)
 }
 
 /// Reads an export into `store`, which must be empty; returns how many tasks (to-dos, projects,
 /// headings) it brought.
 pub fn import_json(store: &Store, json: &str) -> Result<usize> {
-    let export: Value = serde_json::from_str(json).context("not an omagtd export (not JSON)")?;
-    let Some(format) = export.get("omagtd").and_then(Value::as_i64) else {
-        bail!("not an omagtd export (no \"omagtd\" field)");
+    let export: Value = serde_json::from_str(json).context("not an omatodo export (not JSON)")?;
+    let Some(format) = export.get("omatodo").and_then(Value::as_i64) else {
+        bail!("not an omatodo export (no \"omatodo\" field)");
     };
     let schema = export.get("schema").and_then(Value::as_i64).unwrap_or(0);
     if format > FORMAT || schema > store.schema_version()? {
-        bail!("this export was made by a newer omagtd; update omagtd first");
+        bail!("this export was made by a newer omatodo; update omatodo first");
     }
-    let tables = export.get("tables").and_then(Value::as_object).context("not an omagtd export (no tables)")?;
+    let tables = export.get("tables").and_then(Value::as_object).context("not an omatodo export (no tables)")?;
     if !store.is_empty()? {
         bail!("import only goes into an empty database; use --db with a new file");
     }
@@ -43,7 +43,7 @@ pub fn export_markdown(store: &Store, today: Day) -> Result<String> {
         .with_tags(store.all_tags()?, store.task_tag_links()?)
         .with_checklists(store.all_checklist_items()?);
     let shown = |t: &&Task| !t.trashed && !t.is_template();
-    let mut out = format!("# omagtd · {}\n", day::to_text(today));
+    let mut out = format!("# omatodo · {}\n", day::to_text(today));
     let loose = |pred: &dyn Fn(&Task) -> bool| -> Vec<&Task> {
         let mut todos: Vec<&Task> = world
             .tasks
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn import_refuses_values_of_the_wrong_kind() {
-        let json = r#"{"omagtd": 1, "schema": 1, "tables": {"task": [{"id": 1, "title": "x", "idx": 1.5, "created": 1, "modified": 1}]}}"#;
+        let json = r#"{"omatodo": 1, "schema": 1, "tables": {"task": [{"id": 1, "title": "x", "idx": 1.5, "created": 1, "modified": 1}]}}"#;
         let target = Store::in_memory().unwrap();
         let err = import_json(&target, json).unwrap_err().to_string();
         assert!(err.contains("task") && err.contains("idx"), "{err}");

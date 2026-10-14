@@ -3,6 +3,7 @@
 pub(crate) mod icons;
 pub mod list;
 mod overlay;
+mod quick;
 mod sidebar;
 mod text;
 
@@ -16,6 +17,8 @@ use crate::app::{App, Mode};
 use crate::domain::parse::parse_when;
 use crate::domain::title;
 use crate::theme::Theme;
+
+pub use quick::{card, draw_quick, Card, Done, Piece};
 
 const SIDEBAR_WIDTH: u16 = 24;
 /// Below this many columns the sidebar is hidden.
@@ -76,40 +79,6 @@ pub fn draw(frame: &mut Frame, app: &App, state: &mut UiState) {
         Mode::HolidayPrompt => overlay::holiday_prompt(frame, pane, app.theme()),
         Mode::Countries(picker) | Mode::Links(picker) => overlay::picker(frame, pane, app.theme(), picker),
         _ => {}
-    }
-}
-
-/// The quick-entry window: a title line, the input, and where the to-do will go.
-pub fn draw_quick(frame: &mut Frame, quick: &crate::capture::Quick, theme: &Theme, today: crate::domain::day::Day) {
-    let area = frame.area();
-    if area.height < 3 || area.width < 10 {
-        return;
-    }
-    let title = Line::from(Span::styled(" New to-do", Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
-    frame.render_widget(Paragraph::new(title), Rect::new(area.x, area.y, area.width, 1));
-    // Scroll sideways so the text before the cursor stays in view.
-    let room = (area.width as usize).saturating_sub(4);
-    let before = text::tail(quick.editor.before_cursor(), room);
-    let shown_from = quick.editor.before_cursor().len() - before.len();
-    let mut input = vec![Span::styled(" › ", Style::new().fg(theme.accent))];
-    let shown = &quick.editor.text()[shown_from..];
-    input.extend(recognized(theme, shown, shown_from, &quick.spans(today), Style::new().fg(theme.bright)));
-    let input = Line::from(input);
-    frame.render_widget(Paragraph::new(input), Rect::new(area.x, area.y + 1, area.width, 1));
-    let cursor = 3 + text::width(before) as u16;
-    frame.set_cursor_position((area.x + cursor.min(area.width - 1), area.y + 1));
-    // The line under the input wraps over the rows left; the last row says the keys.
-    let keys_row = area.bottom() - 1;
-    let room = keys_row.saturating_sub(area.y + 2).max(1) as usize;
-    for (i, line) in help_lines(theme, &quick.help(today), 3, area.width as usize, room).into_iter().enumerate() {
-        frame.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + 2 + i as u16, area.width, 1));
-    }
-    if keys_row > area.y + 2 {
-        let keys = if quick.asking { "Enter creates · Esc back to the line" } else { "Enter adds · Esc closes" };
-        frame.render_widget(
-            Paragraph::new(Line::styled(format!("   {keys}"), Style::new().fg(theme.dim))),
-            Rect::new(area.x, keys_row, area.width, 1),
-        );
     }
 }
 
@@ -356,7 +325,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                     Style::new().fg(theme.accent),
                 )),
                 None if name.is_empty() && app.updated() => spans.push(Span::styled(
-                    "omagtd was updated · quit (q) and reopen to use it",
+                    "omatodo was updated · quit (q) and reopen to use it",
                     Style::new().fg(theme.yellow).add_modifier(Modifier::BOLD),
                 )),
                 None => {

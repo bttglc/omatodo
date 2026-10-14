@@ -15,9 +15,9 @@ use crate::store::Store;
 /// name, and draws a missing-image placeholder; a file path always loads.
 fn icon_arg(data_home: Option<&Path>) -> String {
     data_home
-        .map(|d| d.join("icons/hicolor/scalable/apps/omagtd.svg"))
+        .map(|d| d.join("icons/hicolor/scalable/apps/omatodo.svg"))
         .filter(|p| p.is_file())
-        .map_or_else(|| "omagtd".to_string(), |p| p.to_string_lossy().into_owned())
+        .map_or_else(|| "omatodo".to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 /// `$XDG_DATA_HOME`, or `~/.local/share` (where install.sh puts the icon).
@@ -27,27 +27,27 @@ fn data_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
 }
 
-pub use omagtd_core::notify::{Notice, NoticeSettings, Sent};
+pub use omatodo_core::notify::{Notice, NoticeSettings, Sent};
 
 /// What the settings in `config.toml` ask to be told.
 pub fn settings(config: &Config) -> NoticeSettings {
     NoticeSettings { reminders: config.notify_reminders, deadlines: config.notify_deadlines, deadline_time: config.deadline_time }
 }
 
-/// What is due now, as the settings allow (see `omagtd_core::notify::due`).
+/// What is due now, as the settings allow (see `omatodo_core::notify::due`).
 pub fn due(store: &Store, config: &Config, now: NaiveDateTime) -> Result<Vec<Notice>> {
-    omagtd_core::notify::due(store, &settings(config), now)
+    omatodo_core::notify::due(store, &settings(config), now)
 }
 
 /// Sends what is due and records each one that went out; returns how many were sent.
 pub fn deliver(store: &Store, config: &Config, now: NaiveDateTime, send: impl FnMut(&str, &str) -> bool) -> Result<usize> {
-    omagtd_core::notify::deliver(store, &settings(config), now, send)
+    omatodo_core::notify::deliver(store, &settings(config), now, send)
 }
 
 /// `notify-send`'s arguments. A title is any text (a to-do's): after `--`, so one starting with a
 /// dash ("-5kg by June") is never read as an option.
 fn notify_send_args(icon: &str, title: &str, body: &str) -> Vec<String> {
-    vec!["--app-name=omagtd".into(), format!("--icon={icon}"), "--".into(), title.into(), body.into()]
+    vec!["--app-name=omatodo".into(), format!("--icon={icon}"), "--".into(), title.into(), body.into()]
 }
 
 /// Shows a notification; returns whether a notifier ran successfully.
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn a_title_starting_with_a_dash_is_never_an_option() {
-        let args = notify_send_args("omagtd", "-5kg by June", "Reminder · 11:30");
+        let args = notify_send_args("omatodo", "-5kg by June", "Reminder · 11:30");
         let dashes = args.iter().position(|a| a == "--").expect("options end before the title");
         assert_eq!(&args[dashes + 1..], ["-5kg by June", "Reminder · 11:30"]);
     }
@@ -142,11 +142,11 @@ mod tests {
     #[test]
     fn icon_is_the_installed_file_when_there_is_one() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(icon_arg(Some(dir.path())), "omagtd", "not installed: the theme name");
-        let svg = dir.path().join("icons/hicolor/scalable/apps/omagtd.svg");
+        assert_eq!(icon_arg(Some(dir.path())), "omatodo", "not installed: the theme name");
+        let svg = dir.path().join("icons/hicolor/scalable/apps/omatodo.svg");
         std::fs::create_dir_all(svg.parent().unwrap()).unwrap();
         std::fs::write(&svg, "<svg/>").unwrap();
         assert_eq!(icon_arg(Some(dir.path())), svg.to_str().unwrap(), "installed: its path, no theme lookup");
-        assert_eq!(icon_arg(None), "omagtd");
+        assert_eq!(icon_arg(None), "omatodo");
     }
 }

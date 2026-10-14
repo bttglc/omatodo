@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::storage::{FsStorage, Storage};
 
-/// `<synced folder>/omagtd-sync`, and the storage its files are reached through.
+/// `<synced folder>/omatodo-sync`, and the storage its files are reached through.
 #[derive(Clone)]
 pub struct Layout {
     pub root: PathBuf,
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn files_are_found_by_number() {
         let dir = tempfile::tempdir().unwrap();
-        let layout = Layout::new(dir.path().join("omagtd-sync"));
+        let layout = Layout::new(dir.path().join("omatodo-sync"));
         for n in [3, 1, 12] {
             write_atomic(&layout.change_file("Abc", n), b"x").unwrap();
         }

@@ -1,6 +1,6 @@
 //! The system's light or dark preference (`color-scheme`), read and watched through `gsettings`.
 //! Omarchy writes it when its theme changes; other tools (a schedule, a toggle) may too. No
-//! preference, no `gsettings` or an error read as dark, as omagtd and Omarchy are dark first.
+//! preference, no `gsettings` or an error read as dark, as omatodo and Omarchy are dark first.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -69,7 +69,7 @@ mod tests {
         assert!(parse("'prefer-light'\n"));
         assert!(parse("color-scheme: 'prefer-light'"), "a line from gsettings monitor");
         assert!(!parse("'prefer-dark'\n"));
-        assert!(!parse("'default'\n"), "no preference: dark, as omagtd and Omarchy are");
+        assert!(!parse("'default'\n"), "no preference: dark, as omatodo and Omarchy are");
         assert!(!parse(""));
     }
 

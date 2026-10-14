@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use omagtd_core::sync::storage::{Entry, KeySafe as CoreKeySafe, Storage};
+use omatodo_core::sync::storage::{Entry, KeySafe as CoreKeySafe, Storage};
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum StorageError {
@@ -39,7 +39,7 @@ pub struct FolderEntry {
     pub modified_ms: Option<i64>,
 }
 
-/// The folder the person picked. Paths are relative to it (`omagtd-sync/devices/…`), `/`-separated.
+/// The folder the person picked. Paths are relative to it (`omatodo-sync/devices/…`), `/`-separated.
 #[uniffi::export(with_foreign)]
 pub trait FolderStorage: Send + Sync {
     /// The entries of a folder; none when it doesn't exist.

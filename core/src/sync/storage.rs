@@ -240,19 +240,19 @@ mod tests {
     #[test]
     fn mem_storage_fails_the_nth_write() {
         let mem = MemStorage::default();
-        let path = Path::new("omagtd-sync/devices/A/device.age");
+        let path = Path::new("omatodo-sync/devices/A/device.age");
         mem.write(path, b"old").unwrap();
         mem.fail_write_after(1);
         mem.write(path, b"next").unwrap();
         assert!(mem.write(path, b"broken").is_err());
         assert_eq!(mem.read(path).unwrap(), b"next", "a failed write leaves the last whole file");
-        assert!(mem.is_dir(Path::new("omagtd-sync/devices")));
+        assert!(mem.is_dir(Path::new("omatodo-sync/devices")));
     }
 
     #[test]
     fn a_layout_reads_through_its_storage() {
         let mem = Arc::new(MemStorage::default());
-        let layout = Layout::with_storage("omagtd-sync", mem.clone());
+        let layout = Layout::with_storage("omatodo-sync", mem.clone());
         for n in [2, 1] {
             layout.write(&layout.change_file("A", n), b"x").unwrap();
         }

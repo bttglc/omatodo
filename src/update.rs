@@ -1,9 +1,9 @@
-//! Noticing that omagtd itself was updated while it runs, so it can say so.
+//! Noticing that omatodo itself was updated while it runs, so it can say so.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-/// The program file as it was when omagtd started.
+/// The program file as it was when omatodo started.
 pub struct BinaryWatch {
     path: PathBuf,
     seen: Option<(SystemTime, u64)>,
@@ -41,7 +41,7 @@ mod tests {
     #[test]
     fn binary_change_is_noticed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("omagtd");
+        let path = dir.path().join("omatodo");
         std::fs::write(&path, "version one").unwrap();
         let watch = BinaryWatch::new(path.clone());
         assert!(!watch.changed(), "nothing happened yet");

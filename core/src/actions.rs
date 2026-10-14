@@ -1,4 +1,4 @@
-//! Changes a person makes to a to-do, as every omagtd makes them (the terminal and the phone).
+//! Changes a person makes to a to-do, as every omatodo makes them (the terminal and the phone).
 
 use anyhow::Result;
 

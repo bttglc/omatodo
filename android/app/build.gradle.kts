@@ -4,19 +4,19 @@ plugins {
 }
 
 android {
-    namespace = "io.github.bttglc.omagtd"
+    namespace = "io.github.bttglc.omatodo"
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "io.github.bttglc.omagtd"
+        applicationId = "io.github.bttglc.omatodo"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Steps that only scripts run (tools/e2e/phone_sync.py, the monkey check).
-        testInstrumentationRunnerArguments["notAnnotation"] = "io.github.bttglc.omagtd.ScriptOnly"
+        testInstrumentationRunnerArguments["notAnnotation"] = "io.github.bttglc.omatodo.ScriptOnly"
     }
 
     buildFeatures {

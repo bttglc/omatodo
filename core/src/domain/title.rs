@@ -1,6 +1,6 @@
 //! What a typed to-do line means: its title, `+project` / `%area` / `#tag` markers anywhere, and a
 //! schedule at the end (date, time, repeat, deadline) in any order. One parse serves the app, its
-//! live preview, quick entry and `omagtd add`. Text in quotes is never read as anything.
+//! live preview, quick entry and `omatodo add`. Text in quotes is never read as anything.
 
 use std::ops::Range;
 
@@ -134,7 +134,7 @@ pub fn parse_keeping_text(line: &str, places: &Places, today: Day, order: DateOr
     parse_with(line, places, Some((today, order)), false)
 }
 
-/// Markers only, no schedule: for `omagtd add --when`, where the schedule is given apart.
+/// Markers only, no schedule: for `omatodo add --when`, where the schedule is given apart.
 pub fn parse_markers(line: &str, places: &Places) -> ParsedTitle {
     parse_with(line, places, None, true)
 }
@@ -1167,7 +1167,7 @@ mod tests {
     #[test]
     fn new_names_read_as_agreed() {
         let cases: &[(&str, &str)] = &[
-            // the name runs to the next thing omagtd recognizes
+            // the name runs to the next thing omatodo recognizes
             ("Fix fence +Garden work tomorrow at 9am", "Fix fence | +Garden work | - | 2026-10-11"),
             ("Fix fence +Garden tomorrow", "Fix fence | +Garden | - | 2026-10-11"),
             ("Fix fence +Garden", "Fix fence | +Garden | - | -"),

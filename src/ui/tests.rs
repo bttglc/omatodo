@@ -567,7 +567,7 @@ fn update_notice_shows_in_the_key_bar() {
     let mut app = seeded();
     assert!(!key_bar(&app).contains("updated"));
     app.set_updated();
-    assert!(key_bar(&app).contains("omagtd was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
+    assert!(key_bar(&app).contains("omatodo was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
 }
 
 #[test]
@@ -777,7 +777,7 @@ fn turning_sync_on_in_an_empty_folder() {
         app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)), now());
     }
     typed(&mut app, "laptop\n");
-    assert!(folder.path().join("omagtd-sync").join("key.age").exists(), "sync is on");
+    assert!(folder.path().join("omatodo-sync").join("key.age").exists(), "sync is on");
     let screen = render(&app, 121, 34);
     assert!(screen.contains("laptop"), "this device in the list: {screen}");
 }
@@ -798,14 +798,14 @@ fn a_new_passphrase_is_typed_twice() {
     let mut app = project_world();
     at_sync_row(&mut app, data.path());
     typed(&mut app, &format!("\n\n{}\ncorrect horse\ncorrect horse\nlaptop\n", folder.path().display()));
-    let locked = std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap();
+    let locked = std::fs::read(folder.path().join("omatodo-sync/key.age")).unwrap();
     typed(&mut app, "jj\n");
     assert!(key_bar(&app).contains("New passphrase"), "{}", key_bar(&app));
     typed(&mut app, "a new passphrase\n");
     assert!(key_bar(&app).contains("again"), "asked again: {}", key_bar(&app));
     typed(&mut app, "a new passphrasf\n");
     assert!(app.status().is_some_and(|s| s.contains("differ")), "{:?}", app.status());
-    assert_eq!(std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap(), locked, "nothing changed yet");
+    assert_eq!(std::fs::read(folder.path().join("omatodo-sync/key.age")).unwrap(), locked, "nothing changed yet");
     typed(&mut app, "a new passphrase\na new passphrase\n");
     assert!(app.status().is_some_and(|s| s.contains("Passphrase changed")), "{:?}", app.status());
 }
@@ -858,7 +858,7 @@ fn removing_a_device_asks_first() {
     let screen = render(&app, 121, 34);
     assert!(screen.contains("Remove phone"), "asks first: {screen}");
     typed(&mut app, "y");
-    let marks = std::fs::read_dir(folder.path().join("omagtd-sync/devices")).unwrap().flatten().filter(|d| d.path().join("removed").exists()).count();
+    let marks = std::fs::read_dir(folder.path().join("omatodo-sync/devices")).unwrap().flatten().filter(|d| d.path().join("removed").exists()).count();
     assert_eq!(marks, 1, "removed everywhere");
 }
 
@@ -933,7 +933,7 @@ fn a_failing_sync_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (mut app, _phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
-    let devices = folder.path().join("omagtd-sync/devices");
+    let devices = folder.path().join("omatodo-sync/devices");
     std::fs::set_permissions(&devices, std::fs::Permissions::from_mode(0o000)).unwrap();
     app.handle(AppEvent::SyncFolderChanged, now());
     app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));
@@ -1033,4 +1033,58 @@ fn an_empty_project_says_which_key_adds() {
     keys(&mut app, "PGarden\n");
     let screen = render(&app, 100, 20);
     assert!(screen.contains("No to-dos yet — press n to add one"), "the terminal names its key:\n{screen}");
+}
+
+fn quick_row(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+    (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_string()).collect::<String>().trim().to_string()
+}
+
+fn type_quick(quick: &mut crate::capture::Quick, text: &str) {
+    for c in text.chars() {
+        quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
+
+fn joined(pieces: &[Piece]) -> String {
+    pieces.iter().map(|p| p.text.as_str()).collect()
+}
+
+#[test]
+fn card_matches_the_terminal_window() {
+    use ratatui::style::Color;
+    let theme = Theme { accent: Color::Rgb(1, 2, 3), green: Color::Rgb(4, 5, 6), bright: Color::Rgb(7, 8, 9), ..Theme::ansi() };
+    let places = crate::domain::title::Places { projects: vec![(1, "Kitchen".into(), None)], ..Default::default() };
+    let mut quick = crate::capture::Quick { places, ..Default::default() };
+    type_quick(&mut quick, "Buy tiles +Kitchen tomorrow");
+    let today = now().date_naive();
+    let card = card(&quick, &theme, today, 77);
+    assert_eq!(card.title, "New to-do");
+    assert_eq!(card.text, "Buy tiles +Kitchen tomorrow");
+    assert_eq!(card.cursor, 27);
+    assert_eq!(joined(&card.pieces), card.text);
+    let color_of = |text: &str| card.pieces.iter().find(|p| p.text.contains(text)).and_then(|p| p.color.clone());
+    assert_eq!(color_of("+Kitchen").as_deref(), Some("#010203"));
+    assert_eq!(color_of("tomorrow").as_deref(), Some("#040506"));
+    assert_eq!(color_of("Buy tiles").as_deref(), Some("#070809"));
+    assert_eq!(card.keys, "Enter adds · Esc closes");
+    assert_eq!(card.done, None);
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
+    terminal.draw(|frame| draw_quick(frame, &quick, &theme, today)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    assert_eq!(joined(&card.lines[0]), quick_row(&buffer, 2));
+    assert_eq!(card.keys, quick_row(&buffer, 3));
+}
+
+#[test]
+fn card_asks_before_creating() {
+    let store = Store::in_memory().unwrap();
+    let mut quick = crate::capture::Quick::default();
+    type_quick(&mut quick, "Call +Garden");
+    quick.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store, now()).unwrap();
+    let card = card(&quick, &Theme::ansi(), now().date_naive(), 60);
+    assert_eq!(card.keys, "Enter creates · Esc back to the line");
+    assert!(card.lines[0][0].bold);
+    assert!(joined(&card.lines[0]).contains("Garden"), "{:?}", card.lines);
+    assert_eq!(card.pieces.iter().find(|p| !p.text.is_empty()).and_then(|p| p.color.clone()), None, "ANSI colors have no hex");
 }

@@ -1,8 +1,8 @@
 [package]
-name = "omagtd-core"
+name = "omatodo-core"
 version = "0.1.0"
 edition = "2024"
-description = "omagtd's shared core: lists, the database and sync"
+description = "omatodo's shared core: lists, the database and sync"
 
 [dependencies]
 age = "0.11"

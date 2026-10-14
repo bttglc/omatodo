@@ -1,4 +1,4 @@
-//! The phone's calls. One `Omagtd` per process owns the database; calls are serialized (the app
+//! The phone's calls. One `Omatodo` per process owns the database; calls are serialized (the app
 //! makes them from one worker thread, and a lock keeps any other caller in line).
 
 use std::collections::HashMap;
@@ -6,31 +6,31 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{FixedOffset, TimeZone};
-use omagtd_core::actions;
-use omagtd_core::capture::{self, add_in, day_words, describe, meaning, Added, Edited, Spot};
-use omagtd_core::domain::day;
-use omagtd_core::domain::repeat;
-use omagtd_core::domain::sidebar::place_title;
-use omagtd_core::domain::task::{Kind, Start};
-use omagtd_core::domain::title::Schedule;
-use omagtd_core::domain::when::When;
-use omagtd_core::find;
-use omagtd_core::fuzzy;
-use omagtd_core::notify::{self, NoticeSettings};
-use omagtd_core::store::{Destination, NewTask, INDEX_STEP};
-use omagtd_core::view::{order_field, order_group};
-use omagtd_core::domain::day::Day;
-use omagtd_core::domain::parse::DateOrder;
-use omagtd_core::domain::rules::{Ctx, LogbookMode};
-use omagtd_core::domain::sidebar::Place;
-use omagtd_core::domain::task::Status;
-use omagtd_core::domain::title::{self, Places, SpanKind};
-use omagtd_core::domain::world::World;
-use omagtd_core::store::{Delta, Snapshot, Store};
-use omagtd_core::sync::engine::{Engine, Pause, ReturnReason};
-use omagtd_core::sync::setup::{Here, JoinChoice, Joined, ReturnChoice, DIR};
-use omagtd_core::sync::storage::{KeySafe as CoreKeySafe, Storage};
-use omagtd_core::view::{ctx_at, load_world};
+use omatodo_core::actions;
+use omatodo_core::capture::{self, add_in, day_words, describe, meaning, Added, Edited, Spot};
+use omatodo_core::domain::day;
+use omatodo_core::domain::repeat;
+use omatodo_core::domain::sidebar::place_title;
+use omatodo_core::domain::task::{Kind, Start};
+use omatodo_core::domain::title::Schedule;
+use omatodo_core::domain::when::When;
+use omatodo_core::find;
+use omatodo_core::fuzzy;
+use omatodo_core::notify::{self, NoticeSettings};
+use omatodo_core::store::{Destination, NewTask, INDEX_STEP};
+use omatodo_core::view::{order_field, order_group};
+use omatodo_core::domain::day::Day;
+use omatodo_core::domain::parse::DateOrder;
+use omatodo_core::domain::rules::{Ctx, LogbookMode};
+use omatodo_core::domain::sidebar::Place;
+use omatodo_core::domain::task::Status;
+use omatodo_core::domain::title::{self, Places, SpanKind};
+use omatodo_core::domain::world::World;
+use omatodo_core::store::{Delta, Snapshot, Store};
+use omatodo_core::sync::engine::{Engine, Pause, ReturnReason};
+use omatodo_core::sync::setup::{Here, JoinChoice, Joined, ReturnChoice, DIR};
+use omatodo_core::sync::storage::{KeySafe as CoreKeySafe, Storage};
+use omatodo_core::view::{ctx_at, load_world};
 
 use crate::foreign::{FolderStorage, ForeignKeySafe, ForeignStorage, KeySafe};
 use crate::rows::{self, Insert, ListScreen, PlaceRow};
@@ -81,22 +81,22 @@ const PALETTE_DARK_KEY: &str = "phone_palette_dark";
 const PAIR: &str = "\u{1}pair";
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
-pub enum OmagtdError {
+pub enum OmatodoError {
     Failed { reason: String },
 }
 
-impl std::fmt::Display for OmagtdError {
+impl std::fmt::Display for OmatodoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OmagtdError::Failed { reason } => write!(f, "{reason}"),
+            OmatodoError::Failed { reason } => write!(f, "{reason}"),
         }
     }
 }
 
-impl std::error::Error for OmagtdError {}
+impl std::error::Error for OmatodoError {}
 
-impl From<anyhow::Error> for OmagtdError {
-    fn from(e: anyhow::Error) -> OmagtdError {
+impl From<anyhow::Error> for OmatodoError {
+    fn from(e: anyhow::Error) -> OmatodoError {
         failed(format!("{e:#}"))
     }
 }
@@ -109,7 +109,7 @@ fn phone_words(text: &str) -> String {
     )
 }
 
-type Outcome<T> = Result<T, OmagtdError>;
+type Outcome<T> = Result<T, OmatodoError>;
 
 /// The phone's clock: Unix milliseconds and the local offset from UTC, as Android says them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -410,7 +410,7 @@ impl Inner {
     /// project, its day in Upcoming), first under a heading or on a day, or at the top or end.
     fn place_at(&self, place: Place, id: i64, position: &Insert, at: Moment) -> Outcome<()> {
         let (store, now) = (&self.store, at.seconds());
-        let task = |id: i64| -> Outcome<Option<omagtd_core::domain::task::Task>> { Ok(store.all_tasks()?.into_iter().find(|t| t.id == id)) };
+        let task = |id: i64| -> Outcome<Option<omatodo_core::domain::task::Task>> { Ok(store.all_tasks()?.into_iter().find(|t| t.id == id)) };
         let Some(moving) = task(id)? else { return Ok(()) };
         if matches!(position, Insert::After { id: anchor } if *anchor == id) {
             return Ok(());
@@ -420,7 +420,7 @@ impl Inner {
             (Insert::Heading { id: heading }, _) => (Some(Some(*heading)), None),
             (Insert::Day { day }, _) => (None, Some(day::from_text(day).ok_or_else(|| failed("not a day"))?)),
             (Insert::After { id: anchor }, Place::Project(_)) => (task(*anchor)?.map(|a| a.heading), None),
-            (Insert::After { id: anchor }, Place::List(omagtd_core::domain::task::ListId::Upcoming)) => (None, task(*anchor)?.and_then(|a| a.start_date)),
+            (Insert::After { id: anchor }, Place::List(omatodo_core::domain::task::ListId::Upcoming)) => (None, task(*anchor)?.and_then(|a| a.start_date)),
             (Insert::Top, Place::Project(_)) => (Some(None), None),
             _ => (None, None),
         };
@@ -456,7 +456,7 @@ impl Inner {
         }
     }
 
-    /// The colors to draw with (see `Omagtd::palettes`), kept until something changes them.
+    /// The colors to draw with (see `Omatodo::palettes`), kept until something changes them.
     fn palettes(&mut self) -> Palettes {
         if self.palettes.is_none() {
             let themes = self.engine.as_ref().map(|e| e.themes()).unwrap_or_default();
@@ -538,7 +538,7 @@ impl Inner {
 }
 
 #[derive(uniffi::Object)]
-pub struct Omagtd {
+pub struct Omatodo {
     inner: Mutex<Inner>,
 }
 
@@ -552,18 +552,18 @@ fn ago(now_ms: i64, then_ms: i64) -> String {
     }
 }
 
-impl Omagtd {
+impl Omatodo {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 #[uniffi::export]
-impl Omagtd {
+impl Omatodo {
     /// Opens (or creates) the phone's database. `storage` is the picked sync folder (it may be
     /// empty until sync is set up); `fingerprint` notices a database copied from another phone.
     #[uniffi::constructor]
-    pub fn open(db_path: String, data_dir: String, fingerprint: String, storage: Arc<dyn FolderStorage>, key_safe: Arc<dyn KeySafe>) -> Outcome<Arc<Omagtd>> {
+    pub fn open(db_path: String, data_dir: String, fingerprint: String, storage: Arc<dyn FolderStorage>, key_safe: Arc<dyn KeySafe>) -> Outcome<Arc<Omatodo>> {
         let store = Store::open(Path::new(&db_path))?;
         let mut inner = Inner {
             store,
@@ -586,7 +586,7 @@ impl Omagtd {
                 Err(_) => inner.key_lost = true,
             }
         }
-        Ok(Arc::new(Omagtd { inner: Mutex::new(inner) }))
+        Ok(Arc::new(Omatodo { inner: Mutex::new(inner) }))
     }
 
     /// Everything a screen shows after a change, read once: the places, the open list (Today when
@@ -595,7 +595,7 @@ impl Omagtd {
         let mut inner = self.lock();
         let (world, ctx) = inner.now(at)?;
         let places = rows::places(&world, &ctx);
-        let today_place = Place::List(omagtd_core::domain::task::ListId::Today);
+        let today_place = Place::List(omatodo_core::domain::task::ListId::Today);
         let (shown, tag) = match rows::parse_place(&place) {
             Some(p) if places.iter().any(|r| r.id == place) || matches!(p, Place::List(_)) => (p, tag),
             _ => (today_place, None),
@@ -622,14 +622,14 @@ impl Omagtd {
     pub fn view_tagged(&self, place: String, tag: Option<i64>, at: Moment) -> Outcome<ListScreen> {
         let inner = self.lock();
         let (world, ctx) = inner.now(at)?;
-        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
+        let place = rows::parse_place(&place).ok_or_else(|| OmatodoError::Failed { reason: format!("no place {place}") })?;
         Ok(rows::screen(place, tag, &world, &ctx, at.offset()))
     }
 
     /// What a line typed in the capture bar means: its colored parts and the line under it.
     /// `cursor` is a UTF-16 index (hints follow the word being typed).
     pub fn preview(&self, line: String, cursor: u32, place: String, at: Moment) -> Outcome<LinePreview> {
-        let place = rows::parse_place(&place).unwrap_or(Place::List(omagtd_core::domain::task::ListId::Inbox));
+        let place = rows::parse_place(&place).unwrap_or(Place::List(omatodo_core::domain::task::ListId::Inbox));
         self.line_preview(&line, cursor, at, |parsed, world| meaning(parsed, place, world, at.today(), None))
     }
 
@@ -663,7 +663,7 @@ impl Omagtd {
     /// Adds the to-do a line describes, typed in `place` (see `capture::add_in`).
     pub fn add(&self, line: String, place: String, create_new: Option<bool>, at: Moment) -> Outcome<AddResult> {
         let mut inner = self.lock();
-        let place = rows::parse_place(&place).ok_or_else(|| OmagtdError::Failed { reason: format!("no place {place}") })?;
+        let place = rows::parse_place(&place).ok_or_else(|| OmatodoError::Failed { reason: format!("no place {place}") })?;
         let snapshot = inner.store.snapshot()?;
         let added = add_in(&inner.store, place, &Spot::default(), &line, create_new, at.today(), at.seconds(), inner.date_order())?;
         Ok(match added {
@@ -680,10 +680,10 @@ impl Omagtd {
     pub fn set_done(&self, id: i64, done: bool, confirmed: bool, at: Moment) -> Outcome<DoneResult> {
         let mut inner = self.lock();
         let (world, ctx) = inner.now(at)?;
-        let task = world.task(id).cloned().ok_or_else(|| OmagtdError::Failed { reason: "that to-do is gone".into() })?;
+        let task = world.task(id).cloned().ok_or_else(|| OmatodoError::Failed { reason: "that to-do is gone".into() })?;
         let status = if done { Status::Completed } else { Status::Open };
         let snapshot = inner.store.snapshot()?;
-        match omagtd_core::actions::set_status(&inner.store, &world, &task, status, ctx.today, at.seconds(), confirmed)? {
+        match omatodo_core::actions::set_status(&inner.store, &world, &task, status, ctx.today, at.seconds(), confirmed)? {
             Some(question) => Ok(DoneResult::Ask { question }),
             None => {
                 inner.keep(snapshot);
@@ -705,7 +705,7 @@ impl Omagtd {
         self.lock().setup()
     }
 
-    /// Whether the picked folder already holds omagtd sync (join it) or not (start it).
+    /// Whether the picked folder already holds omatodo sync (join it) or not (start it).
     pub fn folder_has_sync(&self) -> bool {
         let inner = self.lock();
         inner.storage.read(&Path::new(DIR).join("key.age")).is_ok()
@@ -768,7 +768,7 @@ impl Omagtd {
         let mut problems: Vec<String> = Vec::new();
         match &report.paused {
             Some(Pause::FolderMissing) => problems.push("Folder not found: changes wait here".to_string()),
-            Some(Pause::NewerFormat { device }) => problems.push(format!("{} runs a newer omagtd: update omagtd here", inner.device_name(device))),
+            Some(Pause::NewerFormat { device }) => problems.push(format!("{} runs a newer omatodo: update omatodo here", inner.device_name(device))),
             Some(Pause::Returning(_) | Pause::MassChange { .. }) => problems.push("Sync paused: it has a question".to_string()),
             Some(Pause::CopiedDatabase) | None => {}
         }
@@ -1154,7 +1154,7 @@ impl Omagtd {
         let mut order: Vec<i64> = headings;
         let at_index = after.and_then(|a| order.iter().position(|h| *h == a)).map_or(0, |p| p + 1);
         order.insert(at_index, id);
-        inner.store.reorder(&order, omagtd_core::store::OrderField::Index)?;
+        inner.store.reorder(&order, omatodo_core::store::OrderField::Index)?;
         inner.keep(snapshot);
         Ok(id)
     }
@@ -1222,11 +1222,11 @@ impl Omagtd {
 /// Why a new passphrase can't be used (the core's rule, said as the computer says it).
 #[uniffi::export]
 pub fn passphrase_problem(passphrase: String) -> Option<String> {
-    omagtd_core::sync::setup::passphrase_problem(&passphrase)
+    omatodo_core::sync::setup::passphrase_problem(&passphrase)
 }
 
-fn failed(reason: impl Into<String>) -> OmagtdError {
-    OmagtdError::Failed { reason: phone_words(&reason.into()) }
+fn failed(reason: impl Into<String>) -> OmatodoError {
+    OmatodoError::Failed { reason: phone_words(&reason.into()) }
 }
 
 fn number(text: &str) -> Outcome<i64> {
@@ -1235,7 +1235,7 @@ fn number(text: &str) -> Outcome<i64> {
 
 /// Structure, checklists, repeats, settings, the Trash and export: step 3's calls.
 #[uniffi::export]
-impl Omagtd {
+impl Omatodo {
     /// The phone's own settings.
     pub fn settings(&self) -> PhoneSettings {
         self.lock().settings()
@@ -1299,10 +1299,10 @@ impl Omagtd {
                     store.move_task(id, area.map_or(Destination::NoArea, Destination::Area), at.seconds())?;
                 }
                 let mut ids: Vec<i64> =
-                    omagtd_core::domain::sidebar::sidebar_projects(world, ctx, area).into_iter().map(|p| p.id).filter(|p| *p != id).collect();
+                    omatodo_core::domain::sidebar::sidebar_projects(world, ctx, area).into_iter().map(|p| p.id).filter(|p| *p != id).collect();
                 let at_index = after.and_then(|a| ids.iter().position(|p| *p == a)).map_or(0, |p| p + 1);
                 ids.insert(at_index.min(ids.len()), id);
-                store.reorder(&ids, omagtd_core::store::OrderField::Index)
+                store.reorder(&ids, omatodo_core::store::OrderField::Index)
             },
             at,
         )
@@ -1411,7 +1411,7 @@ impl Omagtd {
         Ok(world.tasks.iter().filter(|t| t.trashed && !t.is_template()).count() as u32)
     }
 
-    /// Deletes what is in the Trash for good (undo still brings it back while omagtd is open);
+    /// Deletes what is in the Trash for good (undo still brings it back while omatodo is open);
     /// returns how many.
     pub fn empty_trash(&self, at: Moment) -> Outcome<u32> {
         let _ = at;
@@ -1422,12 +1422,12 @@ impl Omagtd {
         Ok(deleted as u32)
     }
 
-    /// Everything, as the computer's `omagtd export` writes it.
+    /// Everything, as the computer's `omatodo export` writes it.
     pub fn export(&self, format: ExportFormat, at: Moment) -> Outcome<String> {
         let inner = self.lock();
         Ok(match format {
-            ExportFormat::Markdown => omagtd_core::export::export_markdown(&inner.store, at.today())?,
-            ExportFormat::Json => omagtd_core::export::export_json(&inner.store)?,
+            ExportFormat::Markdown => omatodo_core::export::export_markdown(&inner.store, at.today())?,
+            ExportFormat::Json => omatodo_core::export::export_json(&inner.store)?,
         })
     }
 
@@ -1436,14 +1436,14 @@ impl Omagtd {
         let inner = self.lock();
         let dir = inner.data_dir.join("share");
         std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
-        let target = dir.join(format!("omagtd-{}.db", day::to_text(at.today())));
+        let target = dir.join(format!("omatodo-{}.db", day::to_text(at.today())));
         let _ = std::fs::remove_file(&target);
         inner.store.vacuum_into(&target)?;
         Ok(target.to_string_lossy().into_owned())
     }
 }
 
-impl Omagtd {
+impl Omatodo {
     /// Runs a change with the lists as they are now, keeping the list as it was for undo.
     /// What a typed line means: its colored parts, the line under it, and names to tap.
     /// `cursor` is a UTF-16 index (hints follow the word being typed).
@@ -1513,7 +1513,7 @@ impl Omagtd {
 
 /// The palettes `choice` names among the computers' theme files (`themes`: device, when it was last
 /// active, its file), newest computer first.
-fn resolve_palettes(mut themes: Vec<(String, i64, omagtd_core::sync::format::ThemeFile)>, choice: &PaletteChoice) -> Palettes {
+fn resolve_palettes(mut themes: Vec<(String, i64, omatodo_core::sync::format::ThemeFile)>, choice: &PaletteChoice) -> Palettes {
     themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
     let find = |name: &str| {
         let colors = themes.iter().find_map(|(_, _, t)| t.palettes.get(name).cloned())?;
@@ -1533,7 +1533,7 @@ fn resolve_palettes(mut themes: Vec<(String, i64, omagtd_core::sync::format::The
 /// A first light and dark pair among the computers' palettes (newest computer first): the first
 /// palette with a light background, and the computer's current one when it is dark, else the
 /// first dark one.
-fn default_pair(themes: &[(String, i64, omagtd_core::sync::format::ThemeFile)]) -> Option<(String, String)> {
+fn default_pair(themes: &[(String, i64, omatodo_core::sync::format::ThemeFile)]) -> Option<(String, String)> {
     let mut themes = themes.to_vec();
     themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
     let light_background = |colors: &std::collections::BTreeMap<String, String>| {
@@ -1554,7 +1554,7 @@ fn default_pair(themes: &[(String, i64, omagtd_core::sync::format::ThemeFile)]) 
 #[cfg(test)]
 mod palette_tests {
     use super::*;
-    use omagtd_core::sync::format::{ThemeFile, VERSION};
+    use omatodo_core::sync::format::{ThemeFile, VERSION};
 
     fn computer(current: &str, names: &[&str]) -> ThemeFile {
         let palettes = names.iter().map(|n| (n.to_string(), [("background".to_string(), format!("#{:0>6}", n.len()))].into_iter().collect())).collect();

@@ -184,7 +184,7 @@ mod tests {
     fn two_processes_delivering_at_once_send_a_reminder_once() {
         // The window and the timer both deliver at the turn of the minute.
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("omagtd.db");
+        let path = dir.path().join("omatodo.db");
         let window = Store::open(&path).unwrap();
         reminder(&window, "Call mom", "2026-10-12", 8);
         let timer = Store::open(&path).unwrap();

@@ -1,4 +1,4 @@
-//! Today for the Omarchy bar (or Waybar): `omagtd bar` prints one JSON line whenever it changes.
+//! Today for the Omarchy bar (or Waybar): `omatodo bar` prints one JSON line whenever it changes.
 
 use std::path::PathBuf;
 
@@ -63,7 +63,7 @@ pub fn line(world: &World, ctx: &Ctx, holiday: Option<&str>, icon_set: Icons) ->
 pub fn error_line(reason: &str, icon_set: Icons) -> BarLine {
     BarLine {
         text: format!("{} ?", icons::list(icon_set, ListId::Today)),
-        tooltip: format!("omagtd: {reason}"),
+        tooltip: format!("omatodo: {reason}"),
         class: "error",
     }
 }
@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn watcher_prints_on_change_only() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("omagtd.db");
+        let path = dir.path().join("omatodo.db");
         let mut watcher = Watcher::new(path.clone(), Config::default());
         let first = watcher.poll(at(10, 10)).expect("a line at start");
         assert!(first.contains("\"empty\""), "{first}");
@@ -238,7 +238,7 @@ mod tests {
     fn watcher_recovers_from_a_missing_database() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("not-yet");
-        let mut watcher = Watcher::new(folder.join("omagtd.db"), Config::default());
+        let mut watcher = Watcher::new(folder.join("omatodo.db"), Config::default());
         let error = watcher.poll(at(10, 10)).expect("an error line");
         assert!(error.contains("\"error\"") && error.contains("\u{f005} ?"), "{error}");
         std::fs::create_dir_all(&folder).unwrap();

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Measure how much omagtd writes to the terminal: after each key, and while idle.
+"""Measure how much omatodo writes to the terminal: after each key, and while idle.
 
     redraws.py [ARGS]
 
-ARGS is a JSON list of arguments for omagtd (e.g. '["--db", "/tmp/e2e.db"]'). An idle window must
-write 0 bytes: omagtd draws only when something changed. OMAGTD_BIN picks the binary.
+ARGS is a JSON list of arguments for omatodo (e.g. '["--db", "/tmp/e2e.db"]'). An idle window must
+write 0 bytes: omatodo draws only when something changed. OMATODO_BIN picks the binary.
 """
 import fcntl
 import json
@@ -20,7 +20,7 @@ args = json.loads(sys.argv[1] if len(sys.argv) > 1 else "[]")
 pid, fd = pty.fork()
 if pid == 0:
     os.environ["TERM"] = "xterm-256color"
-    os.execv(os.environ.get("OMAGTD_BIN", os.path.expanduser("~/.local/bin/omagtd")), ["omagtd"] + args)
+    os.execv(os.environ.get("OMATODO_BIN", os.path.expanduser("~/.local/bin/omatodo")), ["omatodo"] + args)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 121, 0, 0))
 
 

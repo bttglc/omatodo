@@ -1,4 +1,4 @@
-//! omagtd: a keyboard-only GTD to-do list for the terminal, themed by Omarchy.
+//! omatodo: a keyboard-only GTD to-do list for the terminal, themed by Omarchy.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -11,22 +11,24 @@ use anyhow::{Context, Result};
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use ratatui::crossterm::execute;
 
-use omagtd::app::{App, AppEvent};
-use omagtd::clock::Clock;
-use omagtd::config::Config;
-use omagtd::store::Store;
-use omagtd::theme::{self, Theme};
-use omagtd::ui::{self, UiState};
+use omatodo::app::{App, AppEvent};
+use omatodo::clock::Clock;
+use omatodo::config::Config;
+use omatodo::store::Store;
+use omatodo::theme::{self, Theme};
+use omatodo::ui::{self, UiState};
 
 const USAGE: &str = "\
-omagtd — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
+omatodo — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omagtd [--db PATH] [quick | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omatodo [--db PATH] [quick [--serve | --open] | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
-  add TITLE…     Add a to-do, read like a title typed in omagtd: +project %area #tag anywhere,
+  quick --open   Quick entry over the screen (the Omarchy shell), else in a small terminal window
+  quick --serve  Quick entry for the Omarchy overlay: keys in, the card out, as JSON lines
+  add TITLE…     Add a to-do, read like a title typed in omatodo: +project %area #tag anywhere,
                  a schedule at the end (\"Standup weekdays 9:30 by fri\"), or pass --when;
                  --project / --area file it without a marker
   bar [--once]   Today for the Omarchy bar or Waybar: a JSON line now and whenever it changes
@@ -37,15 +39,15 @@ Commands:
   import FILE    Read a JSON export into an empty database (use --db with a new file)
 
 Options:
-  --db PATH      Use this database (default: $XDG_DATA_HOME/omagtd/omagtd.db)
+  --db PATH      Use this database (default: $XDG_DATA_HOME/omatodo/omatodo.db)
   -h, --help     Show this help
   -V, --version  Show the version
 
 Environment:
-  OMAGTD_NOW=2026-10-12T09:00   Pretend it is this local time (for trying day changes)
+  OMATODO_NOW=2026-10-12T09:00   Pretend it is this local time (for trying day changes)
 
-Config: $XDG_CONFIG_HOME/omagtd/config.toml — press , in omagtd to change settings
-Press ? inside omagtd for keys.
+Config: $XDG_CONFIG_HOME/omatodo/config.toml — press , in omatodo to change settings
+Press ? inside omatodo for keys.
 ";
 
 /// How often to look for changes from other windows (and the minute and day rolling over).
@@ -56,6 +58,8 @@ enum Command {
     Notify { db: Option<PathBuf> },
     Sync { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
+    QuickServe { db: Option<PathBuf> },
+    QuickOpen { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
     Import { db: Option<PathBuf>, file: PathBuf },
@@ -75,7 +79,17 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
             "sync" => return Ok(Command::Sync { db }),
-            "quick" => quick = true,
+            "quick" => {
+                quick = true;
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--serve" => return Ok(Command::QuickServe { db }),
+                        "--open" => return Ok(Command::QuickOpen { db }),
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        other => return Err(format!("quick takes --serve or --open (got {other})")),
+                    }
+                }
+            }
             "export" => {
                 let (mut markdown, mut file) = (false, None);
                 for arg in args.by_ref() {
@@ -99,7 +113,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 return Ok(Command::Bar { db, once });
             }
             "import" => {
-                let file = args.next().ok_or("import needs a file (made by omagtd export)")?;
+                let file = args.next().ok_or("import needs a file (made by omatodo export)")?;
                 return Ok(Command::Import { db, file: PathBuf::from(file) });
             }
             "add" => {
@@ -134,16 +148,16 @@ fn default_db_path() -> Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .context("neither XDG_DATA_HOME nor HOME is set")?;
-    let dir = base.join("omagtd");
+    let dir = base.join("omatodo");
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    Ok(dir.join("omagtd.db"))
+    Ok(dir.join("omatodo.db"))
 }
 
 fn main() -> ExitCode {
     let command = match parse_args(std::env::args().skip(1)) {
         Ok(command) => command,
         Err(message) => {
-            eprintln!("omagtd: {message}\n\n{USAGE}");
+            eprintln!("omatodo: {message}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -153,7 +167,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Version => {
-            println!("omagtd {}", env!("CARGO_PKG_VERSION"));
+            println!("omatodo {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Command::Run { db } => run(db),
@@ -163,8 +177,10 @@ fn main() -> ExitCode {
         Command::Import { db, file } => import(db, &file),
         Command::Bar { db, once } => bar(db, once),
         Command::Quick { db } => quick(db),
+        Command::QuickServe { db } => quick_serve(db),
+        Command::QuickOpen { db } => quick_open(db),
         Command::Add { db, title, notes, when, project, area } => {
-            let entry = omagtd::capture::Entry {
+            let entry = omatodo::capture::Entry {
                 title: &title,
                 notes: &notes,
                 when: when.as_deref(),
@@ -177,7 +193,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("omagtd: {e:#}");
+            eprintln!("omatodo: {e:#}");
             ExitCode::from(1)
         }
     }
@@ -189,7 +205,7 @@ fn require_terminal() -> Result<()> {
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         Ok(())
     } else {
-        anyhow::bail!("omagtd needs a terminal; from scripts use `omagtd add …`")
+        anyhow::bail!("omatodo needs a terminal; from scripts use `omatodo add …`")
     }
 }
 
@@ -209,7 +225,7 @@ fn open_store(db: Option<PathBuf>) -> Result<Store> {
 fn bar(db: Option<PathBuf>, once: bool) -> Result<()> {
     use std::io::Write;
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
-    let mut watcher = omagtd::bar::Watcher::new(db_path(db)?, Config::load().0);
+    let mut watcher = omatodo::bar::Watcher::new(db_path(db)?, Config::load().0);
     let mut out = std::io::stdout().lock();
     loop {
         if let Some(line) = watcher.poll(clock.now())
@@ -226,7 +242,7 @@ fn bar(db: Option<PathBuf>, once: bool) -> Result<()> {
 
 /// Today's backup, if it isn't there yet; problems are reported, never fatal.
 fn backup(store: &Store, path: &std::path::Path, today: chrono::NaiveDate) -> Option<String> {
-    omagtd::backup::backup_if_due(store, path, today).err().map(|e| format!("Backup failed: {e:#}"))
+    omatodo::backup::backup_if_due(store, path, today).err().map(|e| format!("Backup failed: {e:#}"))
 }
 
 /// Writes everything as JSON (or a Markdown outline) to a file or stdout.
@@ -234,9 +250,9 @@ fn export(db: Option<PathBuf>, markdown: bool, file: Option<PathBuf>) -> Result<
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let store = open_store(db)?;
     let text = if markdown {
-        omagtd::export::export_markdown(&store, clock.now().date_naive())?
+        omatodo::export::export_markdown(&store, clock.now().date_naive())?
     } else {
-        omagtd::export::export_json(&store)?
+        omatodo::export::export_json(&store)?
     };
     match file {
         Some(path) => std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?,
@@ -249,13 +265,13 @@ fn export(db: Option<PathBuf>, markdown: bool, file: Option<PathBuf>) -> Result<
 fn import(db: Option<PathBuf>, file: &std::path::Path) -> Result<()> {
     let store = open_store(db)?;
     let json = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
-    let count = omagtd::export::import_json(&store, &json)?;
+    let count = omatodo::export::import_json(&store, &json)?;
     println!("Imported {count} to-dos, projects and headings");
     Ok(())
 }
 
 /// Adds one to-do from the command line (quick capture from any shell or keybinding).
-fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
+fn add(db: Option<PathBuf>, entry: &omatodo::capture::Entry) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let path = db_path(db)?;
     let store = Store::open(&path)?;
@@ -270,7 +286,7 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
         let mut answer = String::new();
         std::io::stdin().lock().read_line(&mut answer).is_ok() && matches!(answer.trim(), "" | "y" | "Y" | "yes" | "Yes")
     };
-    let added = omagtd::capture::add(&store, entry, clock.now(), Config::load().0.date_order, &mut ask)?;
+    let added = omatodo::capture::add(&store, entry, clock.now(), Config::load().0.date_order, &mut ask)?;
     println!("Added \u{201c}{}\u{201d} → {}", added.title(), added.destination());
     for note in &added.parsed.notes {
         println!("  {note}");
@@ -279,49 +295,49 @@ fn add(db: Option<PathBuf>, entry: &omagtd::capture::Entry) -> Result<()> {
     Ok(())
 }
 
-/// The colors omagtd shows here (for the phone).
-fn palettes() -> omagtd::sync::format::ThemeFile {
+/// The colors omatodo shows here (for the phone).
+fn palettes() -> omatodo::sync::format::ThemeFile {
     let config = Config::load().0;
-    omagtd::theme::palettes(config.shown_theme(system_light(&config)).as_deref())
+    omatodo::theme::palettes(config.shown_theme(system_light(&config)).as_deref())
 }
 
 /// Whether the system prefers light; asked only when the settings follow it (it runs `gsettings`).
 fn system_light(config: &Config) -> bool {
-    config.theme == omagtd::config::ThemeChoice::System && theme::scheme::prefers_light()
+    config.theme == omatodo::config::ThemeChoice::System && theme::scheme::prefers_light()
 }
 
 /// A short-lived command sends what it changed before it exits (the window may be closed).
 /// It waits a while for the round, never for good: a sync folder that stops answering (a network
 /// share) must not hang a script, quick entry or the reminder timer. What wasn't sent goes next time.
 fn send_before_exit(_store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
-    let patience = std::env::var("OMAGTD_SYNC_PATIENCE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let patience = std::env::var("OMATODO_SYNC_PATIENCE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
     let (done, wait) = mpsc::channel();
     let (db, now_ms, theme) = (path.to_path_buf(), now.timestamp_millis(), palettes());
     // Its own connection: the round may still be running when this process exits.
     thread::spawn(move || {
-        let result = Store::open(&db).and_then(|store| omagtd::sync::run_once(&store, &db, now_ms, Some(&theme)));
+        let result = Store::open(&db).and_then(|store| omatodo::sync::run_once(&store, &db, now_ms, Some(&theme)));
         let _ = done.send(result);
     });
     match wait.recv_timeout(Duration::from_millis(patience)) {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => eprintln!("omagtd: sync: {e:#}"),
-        Err(_) => eprintln!("omagtd: sync: the sync folder isn't answering; this change goes out next time"),
+        Ok(Err(e)) => eprintln!("omatodo: sync: {e:#}"),
+        Err(_) => eprintln!("omatodo: sync: the sync folder isn't answering; this change goes out next time"),
     }
 }
 
-/// `omagtd sync`: one round now, and how it went.
+/// `omatodo sync`: one round now, and how it went.
 fn sync(db: Option<PathBuf>) -> Result<()> {
-    use omagtd::sync::engine::Pause;
+    use omatodo::sync::engine::Pause;
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let path = db_path(db)?;
     let store = Store::open(&path)?;
     let now = clock.now();
-    let Some(report) = omagtd::sync::run_once(&store, &path, now.timestamp_millis(), Some(&palettes()))? else {
-        println!("Sync is off: turn it on in omagtd's settings (press , then Sync).");
+    let Some(report) = omatodo::sync::run_once(&store, &path, now.timestamp_millis(), Some(&palettes()))? else {
+        println!("Sync is off: turn it on in omatodo's settings (press , then Sync).");
         return Ok(());
     };
     println!("Synced: sent {}, received {}", report.sent, report.applied);
-    if let Ok(Ok(Some(engine))) = omagtd::sync::open(&store, &path) {
+    if let Ok(Ok(Some(engine))) = omatodo::sync::open(&store, &path) {
         for device in engine.devices()? {
             let when = device.active_ms.map_or_else(|| "never synced".to_string(), |ms| ago(now.timestamp_millis(), ms));
             let waiting = if device.waiting > 0 { format!(" · {} updates waiting for it", device.waiting) } else { String::new() };
@@ -331,10 +347,10 @@ fn sync(db: Option<PathBuf>) -> Result<()> {
     match report.paused {
         None => {}
         Some(Pause::FolderMissing) => println!("Paused: the sync folder isn't there (changes wait here)."),
-        Some(Pause::NewerFormat { .. }) => println!("Paused: another device runs a newer omagtd. Update omagtd here."),
-        Some(Pause::MassChange { removed, .. }) => println!("Paused: another device's changes would remove {removed} items. Open omagtd to decide."),
-        Some(Pause::Returning(_)) => println!("Paused: this device needs to catch up. Open omagtd to choose how."),
-        Some(Pause::CopiedDatabase) => println!("Off here: this database was copied from another device. Set sync up again in omagtd."),
+        Some(Pause::NewerFormat { .. }) => println!("Paused: another device runs a newer omatodo. Update omatodo here."),
+        Some(Pause::MassChange { removed, .. }) => println!("Paused: another device's changes would remove {removed} items. Open omatodo to decide."),
+        Some(Pause::Returning(_)) => println!("Paused: this device needs to catch up. Open omatodo to choose how."),
+        Some(Pause::CopiedDatabase) => println!("Off here: this database was copied from another device. Set sync up again in omatodo."),
     }
     if report.skipped > 0 {
         println!("  {} changes from other devices couldn't be used.", report.skipped);
@@ -358,7 +374,7 @@ fn ago(now_ms: i64, then_ms: i64) -> String {
 
 /// The floating quick-entry window: one line, live preview, Enter saves and closes.
 fn quick(db: Option<PathBuf>) -> Result<()> {
-    use omagtd::capture::{Quick, QuickOutcome};
+    use omatodo::capture::{Quick, QuickOutcome};
 
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
     let path = db_path(db)?;
@@ -366,7 +382,7 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     require_terminal()?;
     let config = Config::load().0;
     let (theme, _) = Theme::load_choice(config.shown_theme(system_light(&config)).as_deref());
-    let places = omagtd::capture::places(&store)?;
+    let places = omatodo::capture::places(&store)?;
     let mut quick = Quick { order: config.date_order, places, ..Quick::default() };
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
@@ -393,6 +409,55 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     result
 }
 
+/// Opens quick entry: the Omarchy shell's overlay when the shell answers, else the window in a
+/// terminal (no shell, the plugin off or not installed, or another database than the usual one,
+/// which the overlay never uses).
+fn quick_open(db: Option<PathBuf>) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let summoned = db.is_none()
+        && std::process::Command::new("omarchy-shell")
+        .args(["shell", "summon", "omatodo"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok");
+    if summoned {
+        return Ok(());
+    }
+    let me = std::env::current_exe().context("cannot find omatodo itself")?;
+    let mut window = std::process::Command::new("omarchy-launch-tui");
+    window.arg("--app-id=org.omarchy.omatodo-quick").arg(&me);
+    if let Some(db) = db {
+        window.arg("--db").arg(db);
+    }
+    let error = window.arg("quick").exec();
+    Err(error).context("no Omarchy here to open quick entry in; run omatodo quick in a terminal")
+}
+
+/// Quick entry for the Omarchy overlay: the same `Quick` as the window, over stdin and stdout.
+fn quick_serve(db: Option<PathBuf>) -> Result<()> {
+    use omatodo::serve::{serve, Done, Session, DEFAULT_WIDTH};
+
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
+    let config = Config::load().0;
+    let (theme, _) = Theme::load_choice(config.shown_theme(system_light(&config)).as_deref());
+    let places = omatodo::capture::places(&store)?;
+    let quick = omatodo::capture::Quick { order: config.date_order, places, ..omatodo::capture::Quick::default() };
+    let mut session = Session { quick, store: &store, theme, width: DEFAULT_WIDTH };
+    let clipboard = || {
+        let out = std::process::Command::new("wl-paste").arg("--no-newline").output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let done = serve(&mut session, std::io::stdin().lock(), std::io::stdout().lock(), &|| clock.now(), &clipboard)?;
+    // The overlay has closed by now; the new to-do goes to the other devices on the way out.
+    if done == Some(Done::Saved) {
+        send_before_exit(&store, &path, clock.now());
+    }
+    Ok(())
+}
+
 /// Sends due reminders once and exits.
 fn notify(db: Option<PathBuf>) -> Result<()> {
     let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
@@ -400,13 +465,13 @@ fn notify(db: Option<PathBuf>) -> Result<()> {
     let store = Store::open(&path)?;
     let now = clock.now();
     if let Some(problem) = backup(&store, &path, now.date_naive()) {
-        eprintln!("omagtd: {problem}");
+        eprintln!("omatodo: {problem}");
     }
     // The window may be closed: bring in other devices' changes (and send this one's), then make
     // today's repeating to-dos, so their reminders can fire.
     send_before_exit(&store, &path, now);
     store.run_repeats(now.date_naive(), now.timestamp())?;
-    omagtd::notify::deliver(&store, &Config::load().0, now.naive_local(), omagtd::notify::send)?;
+    omatodo::notify::deliver(&store, &Config::load().0, now.naive_local(), omatodo::notify::send)?;
     Ok(())
 }
 
@@ -419,20 +484,20 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let (config, config_warning) = Config::load();
     let light = system_light(&config);
     let (theme, theme_warning) = Theme::load_choice(config.shown_theme(light).as_deref());
-    let following_system = config.theme == omagtd::config::ThemeChoice::System;
+    let following_system = config.theme == omatodo::config::ThemeChoice::System;
     let mut app = App::new(store, config, theme, clock.now())?;
     app.handle(AppEvent::SchemeChanged(light), clock.now());
-    if let Some(path) = omagtd::config::config_path() {
+    if let Some(path) = omatodo::config::config_path() {
         app.set_config_path(path);
     }
     app.set_status(config_warning.or(theme_warning).or(backup_problem));
-    app.set_sync_context(omagtd::sync::data_dir_of(&path), omagtd::sync::fingerprint(&path));
-    match omagtd::sync::open(app.store_for_sync(), &path) {
+    app.set_sync_context(omatodo::sync::data_dir_of(&path), omatodo::sync::fingerprint(&path));
+    match omatodo::sync::open(app.store_for_sync(), &path) {
         Ok(Ok(engine)) => app.set_sync(engine),
         Ok(Err(_)) => app.ask_copied(),
         Err(e) => app.set_status(Some(format!("Sync: {e:#}"))),
     }
-    app.set_notifier(Box::new(omagtd::notify::send));
+    app.set_notifier(Box::new(omatodo::notify::send));
 
     let (tx, rx) = mpsc::channel();
     let input = InputGate::default();
@@ -443,10 +508,10 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     app.set_jobs(Box::new(move |job| {
         let tx = jobs_tx.clone();
         thread::spawn(move || {
-            use omagtd::holidays::{curl_fetch, fetch_countries, fetch_year};
+            use omatodo::holidays::{curl_fetch, fetch_countries, fetch_year};
             let event = match job {
-                omagtd::app::Job::Countries => AppEvent::CountriesFetched(fetch_countries(curl_fetch)),
-                omagtd::app::Job::Holidays { country, year } => {
+                omatodo::app::Job::Countries => AppEvent::CountriesFetched(fetch_countries(curl_fetch)),
+                omatodo::app::Job::Holidays { country, year } => {
                     let result = fetch_year(curl_fetch, &country, year);
                     AppEvent::HolidaysFetched { country, year, result }
                 }
@@ -462,7 +527,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         let (tx, db) = (rounds_tx.clone(), rounds_db.clone());
         thread::spawn(move || {
             let result = Store::open(&db)
-                .and_then(|store| omagtd::sync::run_once(&store, &db, round.now_ms, Some(&round.palettes)))
+                .and_then(|store| omatodo::sync::run_once(&store, &db, round.now_ms, Some(&round.palettes)))
                 .map(Option::unwrap_or_default)
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(AppEvent::Synced(result));
@@ -485,7 +550,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let sync_tx = tx.clone();
     let watch = move |root: &std::path::Path| {
         let tx = sync_tx.clone();
-        omagtd::watch::spawn(root, move || {
+        omatodo::watch::spawn(root, move || {
             let _ = tx.send(AppEvent::SyncFolderChanged);
         })
     };
@@ -493,7 +558,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
 
     // ratatui::init enters raw mode + the alternate screen and restores them on panic;
     // bracketed paste is ours to undo, on panic as well as on exit. The mouse stays the
-    // terminal's: omagtd is keyboard only.
+    // terminal's: omatodo is keyboard only.
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste)?;
     let previous_hook = std::panic::take_hook();
@@ -505,8 +570,8 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     let mut ui_state = UiState::default();
     let result = (|| -> Result<()> {
         let mut dirty = true;
-        // An install while omagtd runs leaves this window on the old version: say so.
-        let binary = omagtd::update::BinaryWatch::current();
+        // An install while omatodo runs leaves this window on the old version: say so.
+        let binary = omatodo::update::BinaryWatch::current();
         let mut checked = std::time::Instant::now();
         loop {
             if std::mem::take(&mut dirty) {
@@ -535,7 +600,7 @@ fn run(db: Option<PathBuf>) -> Result<()> {
                 _sync_watcher = watch(&root);
             }
             if let Some(url) = app.take_open_url()
-                && let Err(e) = omagtd::links::open(&url)
+                && let Err(e) = omatodo::links::open(&url)
             {
                 app.set_status(Some(e));
                 dirty = true;
@@ -587,7 +652,7 @@ fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, no
     let file = private_notes_file(&std::env::temp_dir(), notes)?;
     let mut command = editor_command();
     let program = command.remove(0);
-    // Nothing between pause and resume may return early, or omagtd would stop reading keys.
+    // Nothing between pause and resume may return early, or omatodo would stop reading keys.
     input.pause();
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
@@ -608,7 +673,7 @@ fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, no
 /// guess or prepare (created new: an existing file or link there is never written through).
 fn private_notes_file(dir: &std::path::Path, notes: &str) -> Result<PathBuf> {
     use std::io::Write;
-    let file = dir.join(format!("omagtd-notes-{}.md", omagtd::sync::ids::new_uid()));
+    let file = dir.join(format!("omatodo-notes-{}.md", omatodo::sync::ids::new_uid()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -678,6 +743,15 @@ fn spawn_ticker(tx: mpsc::Sender<AppEvent>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quick_takes_its_options_and_the_db_after_it() {
+        let parse = |args: &[&str]| super::parse_args(args.iter().map(|a| a.to_string()));
+        assert!(matches!(parse(&["quick", "--db", "x.db"]), Ok(super::Command::Quick { db: Some(_) })));
+        assert!(matches!(parse(&["quick", "--serve"]), Ok(super::Command::QuickServe { db: None })));
+        assert!(matches!(parse(&["--db", "x.db", "quick", "--serve"]), Ok(super::Command::QuickServe { db: Some(_) })));
+        assert!(parse(&["quick", "--frob"]).is_err());
+    }
+
     #[test]
     fn notes_for_the_editor_are_private_and_never_reuse_a_name() {
         let dir = tempfile::tempdir().unwrap();

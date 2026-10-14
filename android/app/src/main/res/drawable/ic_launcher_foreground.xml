@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Drawn by tools/pixel_icon.py from packaging/omagtd.txt: don't edit by hand. -->
+<!-- Drawn by tools/pixel_icon.py from packaging/omatodo.txt: don't edit by hand. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#ff9ece6a" android:pathData="M24,28h40v4h-40z M76,28h8v4h-8z M24,32h4v4h-4z M72,32h8v4h-8z M24,36h4v4h-4z M68,36h8v4h-8z M24,40h4v4h-4z M64,40h8v4h-8z M24,44h4v4h-4z M60,44h8v4h-8z M24,48h4v4h-4z M56,48h8v4h-8z M72,48h4v4h-4z M24,52h4v4h-4z M52,52h8v4h-8z M72,52h4v4h-4z M24,56h4v4h-4z M32,56h8v4h-8z M48,56h8v4h-8z M72,56h4v4h-4z M24,60h4v4h-4z M36,60h16v4h-16z M72,60h4v4h-4z M24,64h4v4h-4z M40,64h8v4h-8z M72,64h4v4h-4z M24,68h4v4h-4z M72,68h4v4h-4z M24,72h4v4h-4z M72,72h4v4h-4z M24,76h52v4h-52z" />

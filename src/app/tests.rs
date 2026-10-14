@@ -886,7 +886,7 @@ fn settings_popup_changes_and_saves() {
     use crate::domain::parse::DateOrder;
     let now = at(10, 10);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd/config.toml");
+    let path = dir.path().join("omatodo/config.toml");
     let mut app = app_with(LogbookMode::Daily, now);
     app.set_config_path(path.clone());
     keys(&mut app, ",", now);
@@ -1372,7 +1372,7 @@ fn file_app(path: &std::path::Path, now: DateTime<Local>) -> App {
 fn undo_never_deletes_what_another_window_added() {
     let now = at(10, 10);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let mut app = file_app(&path, now);
     keys(&mut app, "1nBuy milk\n", now);
     // The quick-entry window (another process) adds a to-do while the app is open.
@@ -1392,7 +1392,7 @@ fn undo_never_deletes_what_another_window_added() {
 fn a_tick_shows_what_another_window_added() {
     let now = at(10, 10);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let mut app = file_app(&path, now);
     keys(&mut app, "1", now);
     let entry = crate::capture::Entry { title: "From quick entry", ..Default::default() };
@@ -1412,7 +1412,7 @@ fn ticks_reload_only_when_something_changed() {
 fn a_reminder_timer_with_nothing_to_do_keeps_undo() {
     let now = at(10, 10);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let mut app = file_app(&path, now);
     keys(&mut app, "1nBuy milk\n", now);
     let timer = Store::open(&path).unwrap();
@@ -1563,7 +1563,7 @@ fn undo_survives_an_idle_sync_round_in_another_process() {
     // With sync on, the reminder timer runs a round every minute; when nothing changed it must
     // write nothing, or the window would forget its undo steps every minute.
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("omagtd.db");
+    let db = dir.path().join("omatodo.db");
     let folder = dir.path().join("Sync");
     std::fs::create_dir_all(&folder).unwrap();
     let now = at(12, 10);
@@ -1592,7 +1592,7 @@ fn a_sync_round_runs_off_the_window_and_its_result_comes_back() {
     // A sync folder on a slow network share must never freeze the window: the round is handed to
     // the binary's sync thread and comes back as an event.
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("omagtd.db");
+    let db = dir.path().join("omatodo.db");
     let folder = dir.path().join("Sync");
     std::fs::create_dir_all(&folder).unwrap();
     let now = at(12, 10);

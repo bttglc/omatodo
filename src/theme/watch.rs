@@ -23,7 +23,7 @@ fn spawn_at(dir: &std::path::Path, on_change: impl Fn() + Send + 'static) -> Opt
 
     let (tx, rx) = mpsc::channel::<()>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        // Only a change counts: Linux also reports reads (omagtd's own reload among them), and
+        // Only a change counts: Linux also reports reads (omatodo's own reload among them), and
         // reacting to those would reload again and again.
         if res.is_ok_and(|event| !matches!(event.kind, EventKind::Access(_))) {
             let _ = tx.send(());
@@ -46,7 +46,7 @@ fn spawn_at(dir: &std::path::Path, on_change: impl Fn() + Send + 'static) -> Opt
 mod tests {
     use super::*;
 
-    /// Linux reports reads too; omagtd reading the theme must not count as the theme changing,
+    /// Linux reports reads too; omatodo reading the theme must not count as the theme changing,
     /// or every reload would set off the next one.
     #[test]
     fn reading_the_theme_is_not_a_change() {

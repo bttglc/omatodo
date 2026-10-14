@@ -1,4 +1,4 @@
-//! Adding a to-do from one line, as every omagtd does it (the terminal's `omagtd add` and quick
+//! Adding a to-do from one line, as every omatodo does it (the terminal's `omatodo add` and quick
 //! entry, the phone's capture bar), and editing one's title the same way: markers anywhere, a
 //! schedule at the end, a question before anything new is created.
 
@@ -17,7 +17,7 @@ use crate::domain::sidebar::Place;
 use crate::domain::task::ListId;
 use crate::store::{Destination, NewTask, Store, INDEX_STEP};
 
-/// A day as omagtd says it everywhere (as Upcoming does): Today, Tomorrow, a weekday within the
+/// A day as omatodo says it everywhere (as Upcoming does): Today, Tomorrow, a weekday within the
 /// next six days, else "Fri, Oct 16".
 pub fn day_words(day: Day, today: Day) -> String {
     match (day - today).num_days() {

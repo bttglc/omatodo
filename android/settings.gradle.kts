@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "omagtd"
+rootProject.name = "omatodo"
 include(":app")

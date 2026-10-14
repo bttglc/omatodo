@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=omatodo
+GenericName=To-dos
+Comment=Keyboard-only to-do list for the terminal
+Exec=omatodo
+Terminal=false
+Icon=omatodo
+Categories=Office;ProjectManagement;
+Keywords=todo;to-do;tasks;gtd;things;today;
+StartupNotify=true

@@ -1,0 +1,6 @@
+[Unit]
+Description=Send due omatodo reminders
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omatodo notify
