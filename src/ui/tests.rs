@@ -1034,3 +1034,57 @@ fn an_empty_project_says_which_key_adds() {
     let screen = render(&app, 100, 20);
     assert!(screen.contains("No to-dos yet — press n to add one"), "the terminal names its key:\n{screen}");
 }
+
+fn quick_row(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+    (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_string()).collect::<String>().trim().to_string()
+}
+
+fn type_quick(quick: &mut crate::capture::Quick, text: &str) {
+    for c in text.chars() {
+        quick.editor.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
+
+fn joined(pieces: &[Piece]) -> String {
+    pieces.iter().map(|p| p.text.as_str()).collect()
+}
+
+#[test]
+fn card_matches_the_terminal_window() {
+    use ratatui::style::Color;
+    let theme = Theme { accent: Color::Rgb(1, 2, 3), green: Color::Rgb(4, 5, 6), bright: Color::Rgb(7, 8, 9), ..Theme::ansi() };
+    let places = crate::domain::title::Places { projects: vec![(1, "Kitchen".into(), None)], ..Default::default() };
+    let mut quick = crate::capture::Quick { places, ..Default::default() };
+    type_quick(&mut quick, "Buy tiles +Kitchen tomorrow");
+    let today = now().date_naive();
+    let card = card(&quick, &theme, today, 77);
+    assert_eq!(card.title, "New to-do");
+    assert_eq!(card.text, "Buy tiles +Kitchen tomorrow");
+    assert_eq!(card.cursor, 27);
+    assert_eq!(joined(&card.pieces), card.text);
+    let color_of = |text: &str| card.pieces.iter().find(|p| p.text.contains(text)).and_then(|p| p.color.clone());
+    assert_eq!(color_of("+Kitchen").as_deref(), Some("#010203"));
+    assert_eq!(color_of("tomorrow").as_deref(), Some("#040506"));
+    assert_eq!(color_of("Buy tiles").as_deref(), Some("#070809"));
+    assert_eq!(card.keys, "Enter adds · Esc closes");
+    assert_eq!(card.done, None);
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
+    terminal.draw(|frame| draw_quick(frame, &quick, &theme, today)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    assert_eq!(joined(&card.lines[0]), quick_row(&buffer, 2));
+    assert_eq!(card.keys, quick_row(&buffer, 3));
+}
+
+#[test]
+fn card_asks_before_creating() {
+    let store = Store::in_memory().unwrap();
+    let mut quick = crate::capture::Quick::default();
+    type_quick(&mut quick, "Call +Garden");
+    quick.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store, now()).unwrap();
+    let card = card(&quick, &Theme::ansi(), now().date_naive(), 60);
+    assert_eq!(card.keys, "Enter creates · Esc back to the line");
+    assert!(card.lines[0][0].bold);
+    assert!(joined(&card.lines[0]).contains("Garden"), "{:?}", card.lines);
+    assert_eq!(card.pieces.iter().find(|p| !p.text.is_empty()).and_then(|p| p.color.clone()), None, "ANSI colors have no hex");
+}
