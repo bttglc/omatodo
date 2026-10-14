@@ -1,6 +1,6 @@
-# omagtd
+# omatodo
 
-A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omagtd recolors live.
+A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omatodo recolors live.
 
 ## Install on Omarchy
 
@@ -9,11 +9,11 @@ sudo pacman -S --needed rust      # or: mise use -g rust
 ./install.sh
 ```
 
-This builds omagtd, installs it to `~/.local/bin`, adds it to the app launcher, and sets up:
+This builds omatodo, installs it to `~/.local/bin`, adds it to the app launcher, and sets up:
 
-- **SUPER + SHIFT + T** — omagtd in a floating window
+- **SUPER + SHIFT + T** — omatodo in a floating window
 - **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
-- a systemd user timer (`omagtd-notify`) that checks every minute and shows due reminders (and a daily
+- a systemd user timer (`omatodo-notify`) that checks every minute and shows due reminders (and a daily
   notice of deadlines due) as desktop notifications, and keeps a daily backup
 - **Today on the Omarchy bar**, just before the clock (see below)
 - **Trigger › To-do** in the Omarchy menu (SUPER + SPACE): quick entry from anywhere
@@ -26,26 +26,26 @@ to-dos.
 ### On the Omarchy bar
 
 The Today star and how many to-dos are open today (only the star when none are). Hover for Today's list,
-timed ones first with their time; click to open omagtd, right-click to add a to-do. It updates the moment
-anything changes, from omagtd, quick entry or the shell. It is an Omarchy shell plugin (`omagtd.today`):
-move it on the bar like any widget, or turn it off with `omarchy plugin disable omagtd.today` (a re-run
+timed ones first with their time; click to open omatodo, right-click to add a to-do. It updates the moment
+anything changes, from omatodo, quick entry or the shell. It is an Omarchy shell plugin (`omatodo.today`):
+move it on the bar like any widget, or turn it off with `omarchy plugin disable omatodo.today` (a re-run
 of `install.sh` leaves it where you put it, and off if you turned it off; the shell keeps the widget
 it loaded, so a changed widget shows after you log in again).
 
 On Omarchy with Waybar (before Omarchy 4), add a custom module to `~/.config/waybar/config.jsonc` and
-put `"custom/omagtd"` in one of the `modules-*` lists:
+put `"custom/omatodo"` in one of the `modules-*` lists:
 
 ```jsonc
-"custom/omagtd": {
-  "exec": "omagtd bar",
+"custom/omatodo": {
+  "exec": "omatodo bar",
   "return-type": "json",
   "escape": true,
-  "on-click": "omarchy-launch-or-focus-tui omagtd",
-  "on-click-right": "omarchy-launch-tui --app-id=org.omarchy.omagtd-quick omagtd quick"
+  "on-click": "omarchy-launch-or-focus-tui omatodo",
+  "on-click-right": "omarchy-launch-tui --app-id=org.omarchy.omatodo-quick omatodo quick"
 }
 ```
 
-Anywhere else: `cargo install --path .` and run `omagtd` (ANSI colors when no Omarchy theme is found).
+Anywhere else: `cargo install --path .` and run `omatodo` (ANSI colors when no Omarchy theme is found).
 
 ## How it works
 
@@ -94,14 +94,14 @@ until they're logged (at midnight by default).
 | `,` | settings (and Sync) |
 | `?` `q` | every key, the ones for here first (type to find one, `Enter` does it) / quit |
 
-omagtd is keyboard only; the mouse stays your terminal's (select and copy text as usual). The bottom
+omatodo is keyboard only; the mouse stays your terminal's (select and copy text as usual). The bottom
 line shows the keys that matter where you are (Settings › Key hints turns it off), and the prompts show
 what you can type and what is set now. Forgot a key? `?` lists them all, the ones that work here first;
 type a few letters (`dead`) and `Enter` does it.
 
 Every list you pick from (`F`, `m`, `#`, `?`…) matches the letters you type in order, even apart:
 `bnkfee` finds "Call the bank about fees", `jose` finds "José"; case and accents don't matter. Best
-matches come first and the matched letters light up. Updated omagtd while a window was open? That window says so: quit it and reopen.
+matches come first and the matched letters light up. Updated omatodo while a window was open? That window says so: quit it and reopen.
 Pasted text never runs as keys: it goes into whatever you are typing, and pasted in a list it adds one
 to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste).
 
@@ -130,9 +130,9 @@ Standup +Work #calls weekdays 9:30 by fri
   Whatever the line leaves out stays as it was, and markers on their own leave the title as it is.
   A project's or heading's title is plain text.
 
-While you type, what omagtd recognized is colored and the line under it says what it understood
+While you type, what omatodo recognized is colored and the line under it says what it understood
 (`→ Work · Weekdays at 09:30 from Mon, Oct 12 · due Fri, Oct 16 · #calls`); until it recognizes
-something, it shows what you can write. Quick entry and `omagtd add` read lines the same way.
+something, it shows what you can write. Quick entry and `omatodo add` read lines the same way.
 
 A to-do with a day and a time reads like an appointment: the time comes first (`09:30  Standup`) and it
 sorts by time ahead of the rest of its day in Today and Upcoming.
@@ -142,24 +142,24 @@ Every key, plus the date, reminder and repeat syntax: [docs/cheatsheet.md](docs/
 ## Command line
 
 ```bash
-omagtd add Buy milk                       # → Inbox
-omagtd add Pay rent tomorrow              # → scheduled
-omagtd add Standup weekdays 9:30 #work    # repeating, with a reminder and a tag
-omagtd add --notes "two bags" --when "fri 9am" Groceries
-omagtd add Buy paint +Kitchen             # → into a project (%Area for an area)
-omagtd add --project Kitchen Buy brushes  # the same, no marker needed
-omagtd quick                              # the quick-entry window
-omagtd bar                                # Today as JSON lines for a bar (--once: just one)
-omagtd notify                             # send due notifications (the systemd timer runs this)
-omagtd sync                               # sync now and say how it went (see Sync)
-omagtd export backup.json                 # everything, as JSON (--markdown for a readable outline)
-omagtd --db new.db import backup.json     # into an empty database
+omatodo add Buy milk                       # → Inbox
+omatodo add Pay rent tomorrow              # → scheduled
+omatodo add Standup weekdays 9:30 #work    # repeating, with a reminder and a tag
+omatodo add --notes "two bags" --when "fri 9am" Groceries
+omatodo add Buy paint +Kitchen             # → into a project (%Area for an area)
+omatodo add --project Kitchen Buy brushes  # the same, no marker needed
+omatodo quick                              # the quick-entry window
+omatodo bar                                # Today as JSON lines for a bar (--once: just one)
+omatodo notify                             # send due notifications (the systemd timer runs this)
+omatodo sync                               # sync now and say how it went (see Sync)
+omatodo export backup.json                 # everything, as JSON (--markdown for a readable outline)
+omatodo --db new.db import backup.json     # into an empty database
 ```
 
 ## Settings
 
-Press `,` in omagtd. Changes apply at once and are saved to `~/.config/omagtd/config.toml`.
-You can edit that file by hand too: saving from omagtd changes only the settings you changed and
+Press `,` in omatodo. Changes apply at once and are saved to `~/.config/omatodo/config.toml`.
+You can edit that file by hand too: saving from omatodo changes only the settings you changed and
 keeps your comments, blank lines and order (a file it can't read is kept as `config.toml.bak`).
 
 ```toml
@@ -177,14 +177,14 @@ notify_deadlines = true      # one notice a day listing deadlines due
 deadline_time = "09:00"
 ```
 
-**Light and dark:** with `theme = "system"` (Settings › Theme › By the system) omagtd shows your
+**Light and dark:** with `theme = "system"` (Settings › Theme › By the system) omatodo shows your
 light theme while the system prefers light and your dark theme otherwise, switching live. It reads
 the system's `color-scheme` with `gsettings`; Omarchy's own theme switch sets it, and so does
 anything else that changes it (a schedule, a toggle). No preference, or no `gsettings`, means dark.
 Choosing it the first time fills the pair from your themes (their `mode`, else their background).
 A theme of your own named `system` can't be chosen by that name.
 
-**Holidays** are never shipped: when you pick a country, omagtd fetches that year's and next year's
+**Holidays** are never shipped: when you pick a country, omatodo fetches that year's and next year's
 public holidays once (from Nager.Date, with `curl`), keeps them in its database, and shows them in
 Upcoming and Today. Nothing is fetched until you choose.
 
@@ -192,7 +192,7 @@ Upcoming and Today. Nothing is fetched until you choose.
 
 One list on every device, through a folder you already sync with Syncthing, Nextcloud, Dropbox or
 anything else that keeps a folder the same on each machine. There is no server and no account, and
-omagtd never talks to a cloud: it reads and writes files in that folder.
+omatodo never talks to a cloud: it reads and writes files in that folder.
 
 Turn it on in Settings (`,`) › Sync: pick the folder (Tab completes; `~/Sync` and friends are
 offered when they exist), choose a passphrase (at least 10 characters; a few words are easy to
@@ -206,7 +206,7 @@ remember), name the device. On the next device, pick the same folder and type th
 - **Edits merge:** each change to each field carries a time; the newer one wins, so editing a
   to-do's title on the phone and its date on the laptop keeps both. Notes edited on two devices
   merge line by line. Emptying the Trash is final everywhere.
-- **It just works offline:** changes wait and go out when the folder syncs; quick entry, `omagtd add`
+- **It just works offline:** changes wait and go out when the folder syncs; quick entry, `omatodo add`
   and the reminder timer sync too, so the bar follows edits from the phone.
 - **It asks when it must:** joining with a list of your own (merge both, use the shared list, or keep
   yours), a device you removed coming back (catch up, or merge — nothing is lost), or another device
@@ -220,15 +220,15 @@ remember), name the device. On the next device, pick the same folder and type th
 - Old changes are trimmed once every device has them, so the folder stays small. A copied database
   doesn't sync until you set it up again as a new device.
 
-Data lives in `~/.local/share/omagtd/omagtd.db` (SQLite); `--db PATH` uses another file. A backup is
-written once a day to `backups/` next to it (the newest seven are kept); to restore, quit omagtd and
-copy one over `omagtd.db`.
-`OMAGTD_NOW=2026-10-12T09:00 omagtd` pretends it's another time, handy for watching Upcoming roll into Today.
+Data lives in `~/.local/share/omatodo/omatodo.db` (SQLite); `--db PATH` uses another file. A backup is
+written once a day to `backups/` next to it (the newest seven are kept); to restore, quit omatodo and
+copy one over `omatodo.db`.
+`OMATODO_NOW=2026-10-12T09:00 omatodo` pretends it's another time, handy for watching Upcoming roll into Today.
 
 ## On your phone
 
-omagtd for Android shows the same lists and syncs with your computers through the same folder. It is
-made for GrapheneOS and runs on any Android 10 or newer, without Google services. It looks like omagtd
+omatodo for Android shows the same lists and syncs with your computers through the same folder. It is
+made for GrapheneOS and runs on any Android 10 or newer, without Google services. It looks like omatodo
 in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
 
 - **Home:** every list with its count, then each area with its projects (a pie shows how far along
@@ -273,23 +273,23 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
 - **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
   after, or at the end of the day as the computer does by default), how typed dates read, reminders,
   the deadline notice and its time.
-- **From anywhere:** share text from another app to omagtd and it waits as a new to-do typed in
-  the Inbox (read as a line, never added unseen); long-press omagtd's icon for New to-do; the Today
+- **From anywhere:** share text from another app to omatodo and it waits as a new to-do typed in
+  the Inbox (read as a line, never added unseen); long-press omatodo's icon for New to-do; the Today
   widget shows what's open today in your theme's colors (the light or dark one, with the pair), as
   the terminal's ASCII mode draws it (`*`, `[ ]`), and a tap opens Today.
-- **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omagtd import` reads on a
+- **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omatodo import` reads on a
   computer) or a backup (the whole database) through the share sheet, with the app you pick.
 - **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
   access, so it can't reach the network at all.
 - **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,
-  from F-Droid, does this). In omagtd choose *Sync with your computer*, pick that folder (omagtd
+  from F-Droid, does this). In omatodo choose *Sync with your computer*, pick that folder (omatodo
   reaches only that folder), type the passphrase and name the phone. Home's ⋮ › Sync lists your
   devices, changes the passphrase, gives the folder a new key or stops syncing.
-- **Reminders:** a to-do's time rings as a notification at that time, even with omagtd closed, after
+- **Reminders:** a to-do's time rings as a notification at that time, even with omatodo closed, after
   a restart (one missed while the phone was off rings when it starts) and across a clock change or a
   new time zone (9:00 stays 9:00 where the phone is), and once a day the
   deadlines due, as on the computer. Done on the notification completes the to-do (a project's
-  opens it in omagtd, which asks first while it has open to-dos); Open shows omagtd. omagtd asks to show notifications the first time one is waiting, saying why.
+  opens it in omatodo, which asks first while it has open to-dos); Open shows omatodo. omatodo asks to show notifications the first time one is waiting, saying why.
 - **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open,
   every 15 minutes in the background and when a reminder is due; the sync app moves the files on
   its own schedule.
@@ -297,10 +297,10 @@ in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
   chosen in ⋮ › Theme, or **Light and dark with the phone**: one palette while the phone is light
   and another while it is dark, switching with it (a scheduled dark mode too). Until the first
   sync, the phone's own light or dark look.
-- **Size:** omagtd follows the phone's Font size and Display size settings; at the largest font,
+- **Size:** omatodo follows the phone's Font size and Display size settings; at the largest font,
   long titles wrap and an opened to-do's buttons stack one per line. On a tablet or a phone on its
   side, lines stop at a comfortable width.
-- **If its file is damaged:** omagtd says so instead of opening, keeps the file, and offers to share
+- **If its file is damaged:** omatodo says so instead of opening, keeps the file, and offers to share
   it or to start with an empty list (set sync up again and the list comes back).
 - **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android
   backups (a copy on another phone is set up again).
@@ -317,4 +317,4 @@ cargo clippy --all-targets -- -D warnings
   `docs/development.md`
 - How each list decides what it shows: `docs/list-rules.md`
 - The sync folder's files, for other programs: `docs/sync-format.md`
-- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omagtd.txt`; `python3 tools/pixel_icon.py` redraws the SVG, the PNGs and the phone's launcher icon
+- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omatodo.txt`; `python3 tools/pixel_icon.py` redraws the SVG, the PNGs and the phone's launcher icon

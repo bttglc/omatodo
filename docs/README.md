@@ -1,8 +1,8 @@
-# omagtd documents
+# omatodo documents
 
 | Document | For |
 |---|---|
-| [`../README.md`](../README.md) | using omagtd: install, lists, keys, typing a to-do, commands, settings, sync |
+| [`../README.md`](../README.md) | using omatodo: install, lists, keys, typing a to-do, commands, settings, sync |
 | [`cheatsheet.md`](cheatsheet.md) | every key and typed syntax on one page |
 | [`list-rules.md`](list-rules.md) | which list shows what, and in what order |
 | [`sync-format.md`](sync-format.md) | the sync folder's files, for any program that reads or writes them |

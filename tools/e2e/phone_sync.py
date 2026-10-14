@@ -4,7 +4,7 @@
     phone_sync.py
 
 This script plays the sync tool: it copies each device's own folder between a folder on the Mac
-(used by the terminal omagtd, run with its own database) and the emulator's /sdcard/Sync/e2e, with
+(used by the terminal omatodo, run with its own database) and the emulator's /sdcard/Sync/e2e, with
 adb, late and out of order. The phone's side runs the real core over the real folder grant
 (`ScriptedPhone` in the app's instrumented tests). Needs the emulator running
 (`tools/android/emulator.sh`) and the app's debug and test APKs (built here).
@@ -53,8 +53,8 @@ def phone(step, cls="ScriptedPhone", **extra):
     """Runs one scripted step (`ScriptedPhone` by default) on the emulator; True when it passed."""
     # The phone's own shell reads the command again: every value is quoted for it.
     args = " ".join(f"-e {k} {shlex.quote(v)}" for k, v in {"e2e": "1", **extra}.items())
-    remote = (f"am instrument -w {args} -e class io.github.bttglc.omagtd.{cls}#{step} "
-              "io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner")
+    remote = (f"am instrument -w {args} -e class io.github.bttglc.omatodo.{cls}#{step} "
+              "io.github.bttglc.omatodo.test/androidx.test.runner.AndroidJUnitRunner")
     out = sh(f"adb shell {shlex.quote(remote)}", check=False, quiet=True)
     ok = "OK (1 test)" in out
     if not ok:
@@ -62,18 +62,18 @@ def phone(step, cls="ScriptedPhone", **extra):
     return ok
 
 
-tmp = tempfile.mkdtemp(prefix="omagtd-phone-sync-")
+tmp = tempfile.mkdtemp(prefix="omatodo-phone-sync-")
 mac_folder = os.path.join(tmp, "folder")
 mac_db = os.path.join(tmp, "mac.db")
 os.makedirs(mac_folder)
 config = os.path.join(tmp, "config")
-binary = os.path.join(ROOT, "target", "release", "omagtd")
+binary = os.path.join(ROOT, "target", "release", "omatodo")
 # One theme the computer has installed (its colors go to the folder for the phone).
 themes = os.path.join(tmp, "omarchy")
 os.makedirs(os.path.join(themes, "themes", "e2e-dusk"))
 with open(os.path.join(themes, "themes", "e2e-dusk", "colors.toml"), "w") as f:
     f.write('background = "#1b1d2b"\nforeground = "#c8d3f5"\naccent = "#ff966c"\n')
-mac_env = dict(os.environ, XDG_CONFIG_HOME=config, OMAGTD_BIN=binary, OMARCHY_PATH=themes)
+mac_env = dict(os.environ, XDG_CONFIG_HOME=config, OMATODO_BIN=binary, OMARCHY_PATH=themes)
 
 
 def mac(*words):
@@ -87,14 +87,14 @@ def mac_device():
 
 
 def devices_dir():
-    return os.path.join(mac_folder, "omagtd-sync", "devices")
+    return os.path.join(mac_folder, "omatodo-sync", "devices")
 
 
 def push_mac(only=None):
     """The Mac's own folder → the phone (`only`: just these file names, as a late delivery)."""
     mine = mac_device()
     local = os.path.join(devices_dir(), mine)
-    remote = f"{PHONE_DIR}/omagtd-sync/devices/{mine}"
+    remote = f"{PHONE_DIR}/omatodo-sync/devices/{mine}"
     if only is None:
         sh(f"adb shell rm -rf {remote} && adb shell mkdir -p {remote} && adb push {local}/. {remote}/ >/dev/null")
     else:
@@ -105,22 +105,22 @@ def push_mac(only=None):
 def pull_phone():
     """Every other device's folder on the phone → the Mac (the phone writes only its own)."""
     mine = mac_device()
-    listed = sh(f"adb shell ls {PHONE_DIR}/omagtd-sync/devices", quiet=True).split()
+    listed = sh(f"adb shell ls {PHONE_DIR}/omatodo-sync/devices", quiet=True).split()
     for device in [d for d in listed if d != mine]:
         target = os.path.join(devices_dir(), device)
         shutil.rmtree(target, ignore_errors=True)
-        sh(f"adb pull {PHONE_DIR}/omagtd-sync/devices/{device} {devices_dir()}/ >/dev/null")
+        sh(f"adb pull {PHONE_DIR}/omatodo-sync/devices/{device} {devices_dir()}/ >/dev/null")
 
 
 def titles():
     return [line[6:] for line in mac("export", "--markdown").splitlines() if line.startswith("- [ ] ")]
 
 
-print("== building the terminal omagtd and the app", flush=True)
+print("== building the terminal omatodo and the app", flush=True)
 subprocess.run(["cargo", "build", "--release", "-q"], cwd=ROOT, check=True)
 sh(f"cd {ROOT}/android && ./gradlew --no-daemon -q installDebug installDebugAndroidTest")
 # A fresh phone: no database, key or folder grant left from an earlier run.
-sh("adb shell pm clear io.github.bttglc.omagtd >/dev/null")
+sh("adb shell pm clear io.github.bttglc.omatodo >/dev/null")
 sh(f"adb shell rm -rf {PHONE_DIR}")
 
 print("== the computer starts sync and adds", flush=True)
@@ -130,11 +130,11 @@ steps = [["d", 1.5, "Inbox"], [",", 1, ""], [to_sync, 1, "Sync"], ["\r", 1, "Syn
          ["\x1b", 1, ""], ["\x1b", 1, ""]]
 drive = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "e2e", "drive.py"), json.dumps(steps), json.dumps({"XDG_CONFIG_HOME": config}),
                         json.dumps(["--db", mac_db])], env=mac_env)
-check("the computer started sync", drive.returncode == 0 and os.path.exists(os.path.join(mac_folder, "omagtd-sync", "key.age")))
+check("the computer started sync", drive.returncode == 0 and os.path.exists(os.path.join(mac_folder, "omatodo-sync", "key.age")))
 mac("add", "From the Mac")
 
 print("== the folder reaches the phone; it joins and adds", flush=True)
-sh(f"adb shell mkdir -p {PHONE_DIR} && adb push {mac_folder}/omagtd-sync {PHONE_DIR}/ >/dev/null")
+sh(f"adb shell mkdir -p {PHONE_DIR} && adb push {mac_folder}/omatodo-sync {PHONE_DIR}/ >/dev/null")
 check("the phone joined", phone("join", passphrase=PASS))
 check("the phone has the computer's to-do", phone("expect", titles="From the Mac"))
 check("the phone added", phone("add", line="From the phone"))
@@ -156,7 +156,7 @@ check("then takes both, in order", phone("expect", titles="Second|Third"))
 
 print("== the phone is stopped during the round that sends 20 to-dos", flush=True)
 check("the phone added 20", phone("add", line="Kept", count="20", sync="no"))
-subprocess.Popen(["bash", "-c", f". {ENV} && sleep 0.15 && adb shell am force-stop io.github.bttglc.omagtd"])
+subprocess.Popen(["bash", "-c", f". {ENV} && sleep 0.15 && adb shell am force-stop io.github.bttglc.omatodo"])
 phone("sync")
 check("the next round goes on", phone("sync"))
 pull_phone()

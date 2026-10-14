@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Drive the real omagtd binary in a pseudo-terminal and check what it shows.
+"""Drive the real omatodo binary in a pseudo-terminal and check what it shows.
 
     drive.py STEPS [ENV] [ARGS]
 
 STEPS  JSON list of [keys, seconds, expected text]: the keys are typed, then the screen is read for up
        to that many seconds; with expected text, the step passes when the text is on screen.
 ENV    JSON object added to the environment (e.g. {"XDG_CONFIG_HOME": "/tmp/cfg"}).
-ARGS   JSON list of arguments for omagtd (e.g. ["--db", "/tmp/e2e.db"]).
+ARGS   JSON list of arguments for omatodo (e.g. ["--db", "/tmp/e2e.db"]).
 
 Example (a fresh database opens on the holiday question, so answer it first):
 
@@ -18,7 +18,7 @@ Notes:
   check sees the whole screen and not only the cells that changed.
 - Send Esc as a step of its own: Esc and a key in one write read as Alt+key.
 - Escape codes become spaces, so highlighted letters split a word ("b a nk"); expect plain runs.
-- OMAGTD_BIN picks the binary (default ~/.local/bin/omagtd); OMAGTD_COLS / OMAGTD_ROWS the size
+- OMATODO_BIN picks the binary (default ~/.local/bin/omatodo); OMATODO_COLS / OMATODO_ROWS the size
   (default 110x32). A step that fails prints the screen.
 """
 import fcntl
@@ -35,13 +35,13 @@ import time
 steps = json.loads(sys.argv[1])
 env = dict(os.environ, **json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"))
 args = json.loads(sys.argv[3] if len(sys.argv) > 3 else "[]")
-cols = int(os.environ.get("OMAGTD_COLS", 110))
-rows = int(os.environ.get("OMAGTD_ROWS", 32))
+cols = int(os.environ.get("OMATODO_COLS", 110))
+rows = int(os.environ.get("OMATODO_ROWS", 32))
 
 pid, fd = pty.fork()
 if pid == 0:
     env["TERM"] = "xterm-256color"
-    os.execve(os.environ.get("OMAGTD_BIN", os.path.expanduser("~/.local/bin/omagtd")), ["omagtd"] + args, env)
+    os.execve(os.environ.get("OMATODO_BIN", os.path.expanduser("~/.local/bin/omatodo")), ["omatodo"] + args, env)
 
 
 def resize(width):

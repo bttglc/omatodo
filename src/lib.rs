@@ -11,4 +11,4 @@ pub mod ui;
 pub mod update;
 pub mod watch;
 
-pub use omagtd_core::{actions, backup, clock, domain, export, find, fuzzy, store, sync, view};
+pub use omatodo_core::{actions, backup, clock, domain, export, find, fuzzy, store, sync, view};

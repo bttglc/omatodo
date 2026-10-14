@@ -1,5 +1,5 @@
-//! Recording every change to the synced tables, whichever omagtd process makes it (the window, quick
-//! entry, `omagtd add`, the notifier, the repeat engine). The triggers are TEMP: each connection
+//! Recording every change to the synced tables, whichever omatodo process makes it (the window, quick
+//! entry, `omatodo add`, the notifier, the repeat engine). The triggers are TEMP: each connection
 //! creates its own when it opens, so nothing is written to the database file unless data changes,
 //! and they record only while sync is on (`sync_state.capture = '1'`) and not while other devices'
 //! changes are being applied.
@@ -45,11 +45,11 @@ pub const LINK: &str = "link";
 /// SQL functions the store registers on its connection: whether changes being written are other
 /// devices' (not recorded) or automatic consequences (recorded as derived). Flags in memory, so
 /// toggling them writes nothing.
-pub const APPLYING_FN: &str = "omagtd_applying";
-pub const DERIVED_FN: &str = "omagtd_derived";
+pub const APPLYING_FN: &str = "omatodo_applying";
+pub const DERIVED_FN: &str = "omatodo_derived";
 
-const ON: &str = "(SELECT value FROM sync_state WHERE key = 'capture') = '1' AND omagtd_applying() = 0";
-const DERIVED: &str = "omagtd_derived()";
+const ON: &str = "(SELECT value FROM sync_state WHERE key = 'capture') = '1' AND omatodo_applying() = 0";
+const DERIVED: &str = "omatodo_derived()";
 
 /// The per-connection session flags and triggers; run on every open, after the migrations.
 pub fn session_sql() -> String {

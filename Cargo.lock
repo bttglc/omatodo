@@ -1561,13 +1561,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "omagtd"
+name = "omatodo"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
  "notify",
- "omagtd-core",
+ "omatodo-core",
  "ratatui",
  "serde",
  "serde_json",
@@ -1578,7 +1578,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omagtd-core"
+name = "omatodo-core"
 version = "0.1.0"
 dependencies = [
  "age",
@@ -1593,12 +1593,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "omagtd-ffi"
+name = "omatodo-ffi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "omagtd-core",
+ "omatodo-core",
  "tempfile",
  "uniffi",
 ]

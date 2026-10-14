@@ -12,10 +12,10 @@ hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 omarchy_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy"
 
 # Today on the bar first, so the bar doesn't keep restarting a removed binary.
-plugin_dir="$omarchy_dir/plugins/omagtd.today"
+plugin_dir="$omarchy_dir/plugins/omatodo.today"
 if [[ -d $plugin_dir ]]; then
   if command -v omarchy-plugin-disable >/dev/null; then
-    omarchy-plugin-disable omagtd.today >/dev/null 2>&1 || true
+    omarchy-plugin-disable omatodo.today >/dev/null 2>&1 || true
   fi
   rm -rf "$plugin_dir"
   if command -v omarchy-shell >/dev/null; then
@@ -23,21 +23,21 @@ if [[ -d $plugin_dir ]]; then
   fi
 fi
 # Outside the graphical session the shell can't be asked, so take the widget off the bar directly.
-drop_bar_widget "$omarchy_dir/shell.json" omagtd.today
-pkill -f "^$bin_dir/omagtd bar\$" 2>/dev/null || true
+drop_bar_widget "$omarchy_dir/shell.json" omatodo.today
+pkill -f "^$bin_dir/omatodo bar\$" 2>/dev/null || true
 drop_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc"
 
 if command -v systemctl >/dev/null; then
-  systemctl --user disable --now omagtd-notify.timer >/dev/null 2>&1 || true
+  systemctl --user disable --now omatodo-notify.timer >/dev/null 2>&1 || true
 fi
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-rm -f "$units/omagtd-notify.service" "$units/omagtd-notify.timer"
+rm -f "$units/omatodo-notify.service" "$units/omatodo-notify.timer"
 
-rm -f "$bin_dir/omagtd" \
-  "$data_home/applications/omagtd.desktop" \
-  "$data_home/icons/hicolor/scalable/apps/omagtd.svg"
+rm -f "$bin_dir/omatodo" \
+  "$data_home/applications/omatodo.desktop" \
+  "$data_home/icons/hicolor/scalable/apps/omatodo.svg"
 for size in 16 32 48 64 128 256; do
-  rm -f "$data_home/icons/hicolor/${size}x${size}/apps/omagtd.png"
+  rm -f "$data_home/icons/hicolor/${size}x${size}/apps/omatodo.png"
 done
 drop_block "$hypr_dir/bindings.lua"
 drop_block "$hypr_dir/hyprland.lua"
@@ -45,4 +45,4 @@ if command -v hyprctl >/dev/null; then
   hyprctl reload >/dev/null 2>&1 || true
 fi
 
-echo "Removed omagtd. Your to-dos are still in $data_home/omagtd/omagtd.db"
+echo "Removed omatodo. Your to-dos are still in $data_home/omatodo/omatodo.db"

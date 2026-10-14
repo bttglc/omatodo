@@ -1,4 +1,4 @@
-//! Optional user settings in `$XDG_CONFIG_HOME/omagtd/config.toml`.
+//! Optional user settings in `$XDG_CONFIG_HOME/omatodo/config.toml`.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ pub enum Icons {
     Ascii,
 }
 
-/// Which Omarchy theme omagtd shows.
+/// Which Omarchy theme omatodo shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ThemeChoice {
     /// Omarchy's current theme (`theme = "omarchy"`).
@@ -67,7 +67,7 @@ impl Default for Config {
     }
 }
 
-const HEADER: &str = "# omagtd settings. The settings popup (press , in omagtd) writes this file; editing it by hand works too.\n";
+const HEADER: &str = "# omatodo settings. The settings popup (press , in omatodo) writes this file; editing it by hand works too.\n";
 
 impl Config {
     /// The installed theme to show (`None`: Omarchy's current one); `light` is whether the system
@@ -302,7 +302,7 @@ pub fn config_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("omagtd/config.toml"))
+    Some(base.join("omatodo/config.toml"))
 }
 
 #[cfg(test)]
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn missing_config_file_is_silent_default() {
-        let (config, warning) = Config::load_from(std::path::Path::new("/nonexistent/omagtd/config.toml"));
+        let (config, warning) = Config::load_from(std::path::Path::new("/nonexistent/omatodo/config.toml"));
         assert_eq!(config, Config::default());
         assert_eq!(warning, None);
     }
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(Config::parse(&config.to_toml()), Ok(config.clone()));
         assert_eq!(Config::parse(&Config::default().to_toml()), Ok(Config::default()));
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("omagtd/config.toml");
+        let path = dir.path().join("omatodo/config.toml");
         config.save(&path).unwrap();
         assert_eq!(Config::load_from(&path), (config, None));
     }

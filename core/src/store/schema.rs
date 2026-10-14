@@ -133,7 +133,7 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = version(&tx)?;
     if current > LATEST {
-        bail!("database was created by a newer omagtd (schema {current}, this build knows {LATEST})");
+        bail!("database was created by a newer omatodo (schema {current}, this build knows {LATEST})");
     }
     for sql in MIGRATIONS.iter().skip(current as usize) {
         tx.execute_batch(sql)?;

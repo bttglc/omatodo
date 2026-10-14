@@ -356,7 +356,7 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                     Style::new().fg(theme.accent),
                 )),
                 None if name.is_empty() && app.updated() => spans.push(Span::styled(
-                    "omagtd was updated · quit (q) and reopen to use it",
+                    "omatodo was updated · quit (q) and reopen to use it",
                     Style::new().fg(theme.yellow).add_modifier(Modifier::BOLD),
                 )),
                 None => {

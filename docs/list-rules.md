@@ -1,6 +1,6 @@
 # List rules
 
-How omagtd decides what each list shows, and in what order. The code is `core/src/domain/rules.rs` (membership and order) and `core/src/domain/when.rs` (scheduling),
+How omatodo decides what each list shows, and in what order. The code is `core/src/domain/rules.rs` (membership and order) and `core/src/domain/when.rs` (scheduling),
 and neither reads the clock or the database: everything comes in through `Ctx` and `World`.
 
 ## 1. The fields that decide
@@ -56,7 +56,7 @@ until you activate it. A project's When does not hide its scheduled or Today to-
   The window applies this whenever it reloads: at start, after each change, and when the day changes.
 - To-dos left undone in Today **stay in Today** on later days; their date is not moved.
 - Repeating to-dos are templates: on each repeat day a new to-do is created from the template (by the
-  window when it reloads, and by `omagtd notify` every minute).
+  window when it reloads, and by `omatodo notify` every minute).
 
 ## 5. Projects, areas, headings and deadlines
 

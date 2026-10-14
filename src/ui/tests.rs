@@ -567,7 +567,7 @@ fn update_notice_shows_in_the_key_bar() {
     let mut app = seeded();
     assert!(!key_bar(&app).contains("updated"));
     app.set_updated();
-    assert!(key_bar(&app).contains("omagtd was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
+    assert!(key_bar(&app).contains("omatodo was updated · quit (q) and reopen to use it"), "{}", key_bar(&app));
 }
 
 #[test]
@@ -777,7 +777,7 @@ fn turning_sync_on_in_an_empty_folder() {
         app.handle(AppEvent::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)), now());
     }
     typed(&mut app, "laptop\n");
-    assert!(folder.path().join("omagtd-sync").join("key.age").exists(), "sync is on");
+    assert!(folder.path().join("omatodo-sync").join("key.age").exists(), "sync is on");
     let screen = render(&app, 121, 34);
     assert!(screen.contains("laptop"), "this device in the list: {screen}");
 }
@@ -798,14 +798,14 @@ fn a_new_passphrase_is_typed_twice() {
     let mut app = project_world();
     at_sync_row(&mut app, data.path());
     typed(&mut app, &format!("\n\n{}\ncorrect horse\ncorrect horse\nlaptop\n", folder.path().display()));
-    let locked = std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap();
+    let locked = std::fs::read(folder.path().join("omatodo-sync/key.age")).unwrap();
     typed(&mut app, "jj\n");
     assert!(key_bar(&app).contains("New passphrase"), "{}", key_bar(&app));
     typed(&mut app, "a new passphrase\n");
     assert!(key_bar(&app).contains("again"), "asked again: {}", key_bar(&app));
     typed(&mut app, "a new passphrasf\n");
     assert!(app.status().is_some_and(|s| s.contains("differ")), "{:?}", app.status());
-    assert_eq!(std::fs::read(folder.path().join("omagtd-sync/key.age")).unwrap(), locked, "nothing changed yet");
+    assert_eq!(std::fs::read(folder.path().join("omatodo-sync/key.age")).unwrap(), locked, "nothing changed yet");
     typed(&mut app, "a new passphrase\na new passphrase\n");
     assert!(app.status().is_some_and(|s| s.contains("Passphrase changed")), "{:?}", app.status());
 }
@@ -858,7 +858,7 @@ fn removing_a_device_asks_first() {
     let screen = render(&app, 121, 34);
     assert!(screen.contains("Remove phone"), "asks first: {screen}");
     typed(&mut app, "y");
-    let marks = std::fs::read_dir(folder.path().join("omagtd-sync/devices")).unwrap().flatten().filter(|d| d.path().join("removed").exists()).count();
+    let marks = std::fs::read_dir(folder.path().join("omatodo-sync/devices")).unwrap().flatten().filter(|d| d.path().join("removed").exists()).count();
     assert_eq!(marks, 1, "removed everywhere");
 }
 
@@ -933,7 +933,7 @@ fn a_failing_sync_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let (data, phone_data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (mut app, _phone) = laptop_and_phone(folder.path(), data.path(), phone_data.path());
-    let devices = folder.path().join("omagtd-sync/devices");
+    let devices = folder.path().join("omatodo-sync/devices");
     std::fs::set_permissions(&devices, std::fs::Permissions::from_mode(0o000)).unwrap();
     app.handle(AppEvent::SyncFolderChanged, now());
     app.handle(AppEvent::Tick, now() + chrono::Duration::seconds(1));

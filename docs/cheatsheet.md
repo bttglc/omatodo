@@ -1,10 +1,10 @@
-# omagtd cheatsheet
+# omatodo cheatsheet
 
-Every key in omagtd. Inside the app, `?` lists them, the ones that work where you are first.
+Every key in omatodo. Inside the app, `?` lists them, the ones that work where you are first.
 
 ## From anywhere on Omarchy
 
-- `Super+Shift+T` — Open omagtd in a floating window
+- `Super+Shift+T` — Open omatodo in a floating window
 - `Super+Alt+T` — Quick entry: type one line, Enter saves, Esc closes
 - `Super+Space` — Omarchy menu › Trigger › To-do: quick entry too
 
@@ -164,7 +164,7 @@ Every key in omagtd. Inside the app, `?` lists them, the ones that work where yo
 
 | Keys | Does |
 |---|---|
-| `y` / `Enter` | Yes, when omagtd asks (any other key is no) |
+| `y` / `Enter` | Yes, when omatodo asks (any other key is no) |
 | `,` | Settings: theme, date format, key hints, holidays, notifications… |
 | `?` | Every key, the ones for here first: type to find one, Enter does it, Esc closes |
 | `q` / `Ctrl+c` | Quit |
@@ -256,23 +256,23 @@ Markers on their own leave the title as it is. A project's title is plain text.
 
 | Command | Does |
 |---|---|
-| `omagtd add Buy milk` | Add to the Inbox |
-| `omagtd add Pay rent tomorrow` | Add, scheduled |
-| `omagtd add Standup weekdays 9:30 #work` | Add, repeating, tagged: the same line as in the app |
-| `omagtd add --notes "two bags" --when "fri 9am" Groceries` | Notes and a date |
-| `omagtd add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
-| `omagtd add --project Kitchen Brushes` | The same, without a marker |
-| `omagtd quick` | The quick-entry window |
-| `omagtd bar` | Today for a bar, as JSON lines (the Omarchy widget runs it) |
-| `omagtd export backup.json` | Everything as JSON (--markdown: a readable outline) |
-| `omagtd --db new.db import backup.json` | Into an empty database |
-| `omagtd --db ~/test.db` | Use another database |
-| `OMAGTD_NOW=2026-10-12T09:00 omagtd` | Pretend it is another time |
+| `omatodo add Buy milk` | Add to the Inbox |
+| `omatodo add Pay rent tomorrow` | Add, scheduled |
+| `omatodo add Standup weekdays 9:30 #work` | Add, repeating, tagged: the same line as in the app |
+| `omatodo add --notes "two bags" --when "fri 9am" Groceries` | Notes and a date |
+| `omatodo add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
+| `omatodo add --project Kitchen Brushes` | The same, without a marker |
+| `omatodo quick` | The quick-entry window |
+| `omatodo bar` | Today for a bar, as JSON lines (the Omarchy widget runs it) |
+| `omatodo export backup.json` | Everything as JSON (--markdown: a readable outline) |
+| `omatodo --db new.db import backup.json` | Into an empty database |
+| `omatodo --db ~/test.db` | Use another database |
+| `OMATODO_NOW=2026-10-12T09:00 omatodo` | Pretend it is another time |
 
-While you type a new to-do or edit one, what omagtd recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
+While you type a new to-do or edit one, what omatodo recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
 
 A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time ahead of the rest of its day.
 
 A deadline (`!`) takes the same dates, except anytime, someday and inbox; leave it empty or type `none` to remove it.
 
-Pick how you write numeric dates in `~/.config/omagtd/config.toml`: `date_format = "DD-MM-YYYY"` (or `"MM-DD-YYYY"`; the default is `"YYYY-MM-DD"`). Restart omagtd after changing it.
+Pick how you write numeric dates in `~/.config/omatodo/config.toml`: `date_format = "DD-MM-YYYY"` (or `"MM-DD-YYYY"`; the default is `"YYYY-MM-DD"`). Restart omatodo after changing it.

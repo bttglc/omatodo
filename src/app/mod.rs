@@ -245,7 +245,7 @@ pub struct App {
     pending_paste: Option<String>,
     /// Esc was pressed once on a typed line; the next Esc discards it.
     discard_armed: bool,
-    /// omagtd was installed again while this one runs.
+    /// omatodo was installed again while this one runs.
     updated: bool,
     /// Sync, when it is set up on this device.
     sync: Option<crate::sync::engine::Engine>,
@@ -462,7 +462,7 @@ impl App {
             self.undo_version = version;
             if had_steps {
                 let label = if undo { "undo" } else { "redo" };
-                self.status = Some(format!("Can't {label}: omagtd was changed in another window"));
+                self.status = Some(format!("Can't {label}: omatodo was changed in another window"));
                 return Ok(());
             }
         }
@@ -815,7 +815,7 @@ impl App {
         self.typed_line().is_some()
     }
 
-    /// omagtd was updated on disk: the key bar says to reopen it.
+    /// omatodo was updated on disk: the key bar says to reopen it.
     pub fn set_updated(&mut self) {
         self.updated = true;
     }

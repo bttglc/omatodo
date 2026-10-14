@@ -6,4 +6,4 @@ export JAVA_HOME=${JAVA_HOME_21:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jd
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 export ANDROID_SDK_ROOT=$ANDROID_HOME
 export PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$JAVA_HOME/bin:$PATH
-export OMAGTD_RUST_TOOLCHAIN=${OMAGTD_RUST_TOOLCHAIN:-1.99.0}
+export OMATODO_RUST_TOOLCHAIN=${OMATODO_RUST_TOOLCHAIN:-1.99.0}

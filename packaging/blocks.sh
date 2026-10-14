@@ -1,15 +1,15 @@
 # Marked config blocks, so install is idempotent and uninstall removes exactly what it added.
 # shellcheck shell=bash
 
-BLOCK_BEGIN='-- >>> omagtd >>>'
-BLOCK_END='-- <<< omagtd <<<'
+BLOCK_BEGIN='-- >>> omatodo >>>'
+BLOCK_END='-- <<< omatodo <<<'
 
-# Prints FILE without the omagtd block.
+# Prints FILE without the omatodo block.
 without_block() {
   awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '$0 == b {skip = 1; next} $0 == e {skip = 0; next} !skip' "$1"
 }
 
-# Replaces (or appends) the omagtd block in FILE with CONTENT.
+# Replaces (or appends) the omatodo block in FILE with CONTENT.
 put_block() {
   local file=$1 content=$2 tmp
   touch "$file"
@@ -20,7 +20,7 @@ put_block() {
   rm -f "$tmp"
 }
 
-# Removes the omagtd block from FILE if present.
+# Removes the omatodo block from FILE if present.
 drop_block() {
   local file=$1 tmp
   [[ -f $file ]] || return 0
@@ -33,11 +33,11 @@ drop_block() {
 # JSONC files (the Omarchy menu): the block goes right after the file's first `{`. Omarchy only
 # strips comments that fill a whole line, so every marker is a line of its own; when text followed
 # the `{` on its line, the "joined" begin marker says so, and removing the block joins it back.
-JSONC_BEGIN='// >>> omagtd >>>'
-JSONC_BEGIN_JOINED='// >>> omagtd >>> (joined)'
-JSONC_END='// <<< omagtd <<<'
+JSONC_BEGIN='// >>> omatodo >>>'
+JSONC_BEGIN_JOINED='// >>> omatodo >>> (joined)'
+JSONC_END='// <<< omatodo <<<'
 
-# Prints FILE without the omagtd JSONC block, exactly as it was before the block went in.
+# Prints FILE without the omatodo JSONC block, exactly as it was before the block went in.
 without_jsonc_block() {
   awk -v b="$JSONC_BEGIN" -v bj="$JSONC_BEGIN_JOINED" -v e="$JSONC_END" '
     { line[NR] = $0 }
@@ -56,7 +56,7 @@ without_jsonc_block() {
     }' "$1"
 }
 
-# Replaces (or adds) the omagtd block in the JSONC FILE with CONTENT (entries ending in commas).
+# Replaces (or adds) the omatodo block in the JSONC FILE with CONTENT (entries ending in commas).
 put_jsonc_block() {
   local file=$1 content=$2 tmp
   tmp=$(mktemp)
@@ -81,7 +81,7 @@ put_jsonc_block() {
   rm -f "$tmp" "$tmp.new"
 }
 
-# Removes the omagtd block from the JSONC FILE if present.
+# Removes the omatodo block from the JSONC FILE if present.
 drop_jsonc_block() {
   local file=$1 tmp
   [[ -f $file ]] || return 0

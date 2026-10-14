@@ -1,8 +1,8 @@
 //! Convergence simulation: several devices make random edits with skewed clocks and crashes, while a
 //! simulated sync tool copies files between their own copies of the folder late, out of order and
 //! partly. Once everything is delivered, every device must hold the same list, and the list must be
-//! valid. A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns one; `OMAGTD_SIM_SEEDS=<n>` runs
-//! more, e.g. 200 before a release; `OMAGTD_SIM_DEBUG=1` explains the first item that differs: its
+//! valid. A failure prints its seed (`OMATODO_SIM_SEED=<n>` reruns one; `OMATODO_SIM_SEEDS=<n>` runs
+//! more, e.g. 200 before a release; `OMATODO_SIM_DEBUG=1` explains the first item that differs: its
 //! changes in every file, its stamps on every device, and the checkpoints). Ids are
 //! random, so a failing seed may need a few runs to fail again.
 
@@ -264,12 +264,12 @@ fn sync(rng: &mut Rng, device: &mut Device, step: i64) {
 }
 
 thread_local! {
-    /// With OMAGTD_SIM_DEBUG: every change file each device wrote, kept before trimming deletes it.
+    /// With OMATODO_SIM_DEBUG: every change file each device wrote, kept before trimming deletes it.
     static WRITTEN: std::cell::RefCell<BTreeMap<(String, u64), Vec<super::format::Change>>> = Default::default();
 }
 
 fn log_written(device: &Device) {
-    if std::env::var("OMAGTD_SIM_DEBUG").is_err() {
+    if std::env::var("OMATODO_SIM_DEBUG").is_err() {
         return;
     }
     let me = &device.engine.device;
@@ -284,7 +284,7 @@ fn log_written(device: &Device) {
     }
 }
 
-/// With OMAGTD_SIM_DEBUG: everything known about one item that differs, and what it refers to.
+/// With OMATODO_SIM_DEBUG: everything known about one item that differs, and what it refers to.
 fn explain(devices: &[Device], uid: &str) {
     let mut referred: Vec<String> = Vec::new();
     WRITTEN.with(|w| {
@@ -367,7 +367,7 @@ fn check_invariants(store: &Store, seed: u64, who: &str) {
 }
 
 fn new_device(rng: &mut Rng, dir: &Path, secret: &str, i: usize, step_ms: i64) -> Device {
-    let root = dir.join(format!("dev{i}")).join("omagtd-sync");
+    let root = dir.join(format!("dev{i}")).join("omatodo-sync");
     write_atomic(&root.join("history"), b"H1").unwrap();
     let store = Store::in_memory().unwrap();
     store.set_sync_state("capture", "1").unwrap();
@@ -426,7 +426,7 @@ fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
         }
         deliver(&mut rng, &devices, 100);
     }
-    if late && std::env::var("OMAGTD_SIM_DEBUG").is_ok() {
+    if late && std::env::var("OMATODO_SIM_DEBUG").is_ok() {
         eprintln!("EXPLAIN late device: {}", devices[devices.len() - 1].engine.device);
     }
     let first = values(&devices[0].store);
@@ -434,7 +434,7 @@ fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
         check_invariants(&device.store, seed, &device.engine.device);
         let mine = values(&device.store);
         if mine != first
-            && std::env::var("OMAGTD_SIM_DEBUG").is_ok()
+            && std::env::var("OMATODO_SIM_DEBUG").is_ok()
             && let Some(key) = first.keys().chain(mine.keys()).find(|k| first.get(*k) != mine.get(*k))
         {
             explain(&devices, key);
@@ -453,10 +453,10 @@ fn run(seed: u64, devices_n: usize, steps: i64, step_ms: i64, late: bool) {
 }
 
 fn seeds(default: u64) -> Vec<u64> {
-    if let Some(seed) = std::env::var("OMAGTD_SIM_SEED").ok().and_then(|s| s.parse().ok()) {
+    if let Some(seed) = std::env::var("OMATODO_SIM_SEED").ok().and_then(|s| s.parse().ok()) {
         return vec![seed];
     }
-    let n = std::env::var("OMAGTD_SIM_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(default);
+    let n = std::env::var("OMATODO_SIM_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(default);
     (1..=n).collect()
 }
 

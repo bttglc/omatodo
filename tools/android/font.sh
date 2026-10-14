@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the phone's font: Omarchy's JetBrains Mono Nerd Font (Mono), Regular and Bold, cut down to
-# Latin, punctuation, box drawing and the glyphs omagtd draws (`src/ui/icons.rs`, `Look.kt`).
+# Latin, punctuation, box drawing and the glyphs omatodo draws (`src/ui/icons.rs`, `Look.kt`).
 # Downloads the Nerd Fonts release once; needs uv (for fonttools). Other scripts and emoji are left
 # to the phone's own fonts.
 set -euo pipefail
@@ -22,7 +22,7 @@ unicodes+=",U+F096,U+F046,U+F147,U+F10C,U+F042,U+F058"
 unicodes+=",U+F1B2,U+F0F6,U+F024,U+F0F3,U+F01E,U+F0AE,U+F053"
 
 mkdir -p "$out" "$root/android/fonts"
-for style in Regular:omagtd_mono Bold:omagtd_mono_bold; do
+for style in Regular:omatodo_mono Bold:omatodo_mono_bold; do
   uvx --from fonttools pyftsubset "$work/JetBrainsMonoNerdFontMono-${style%%:*}.ttf" \
     --unicodes="$unicodes" --layout-features='*' --output-file="$out/${style##*:}.ttf"
 done

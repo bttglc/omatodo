@@ -1,4 +1,4 @@
-//! One round of sync, the same for the window, quick entry, `omagtd add`, the timer and `omagtd
+//! One round of sync, the same for the window, quick entry, `omatodo add`, the timer and `omatodo
 //! sync`: (1) this device's new changes are stamped and stored in the database as the next numbered
 //! batch, (2) written to the folder, (3) marked written — a crash repeats from the last finished
 //! step, rewriting the same file; then every other device's files are applied in number order,
@@ -74,7 +74,7 @@ pub enum Pause {
     MassChange { device: String, removed: usize },
     /// The folder isn't there (unmounted, renamed): changes wait in the database.
     FolderMissing,
-    /// A device writes a newer format: update omagtd here.
+    /// A device writes a newer format: update omatodo here.
     NewerFormat { device: String },
     /// This device can't just catch up: ask (get up to date / merge).
     Returning(ReturnReason),
@@ -611,7 +611,7 @@ fn entity_kind(entity: &str) -> Option<Kind> {
 }
 
 /// The outbox as changes, one item at a time: what exists now is sent (a create with every field,
-/// or the fields that changed); what is gone, as a delete. omagtd's automatic changes are stamped
+/// or the fields that changed); what is gone, as a delete. omatodo's automatic changes are stamped
 /// from what caused them, so a person's edit elsewhere always wins.
 fn compose(conn: &Connection, rows: &[OutboxRow], hlc: &mut Hlc, now_ms: i64) -> Result<Vec<Change>> {
     let mut order: Vec<(String, String)> = Vec::new();
@@ -649,7 +649,7 @@ fn compose(conn: &Connection, rows: &[OutboxRow], hlc: &mut Hlc, now_ms: i64) ->
             changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Create, fields: now, base_notes: None });
             continue;
         }
-        // Fields a person changed go out now; fields only omagtd changed go out as consequences.
+        // Fields a person changed go out now; fields only omatodo changed go out as consequences.
         for automatic in [false, true] {
             let mut fields = Map::new();
             for row in &group {
@@ -743,7 +743,7 @@ mod tests {
 
     fn folder() -> Folder {
         let dir = tempfile::tempdir().unwrap();
-        let layout = Layout::new(dir.path().join("omagtd-sync"));
+        let layout = Layout::new(dir.path().join("omatodo-sync"));
         write_atomic(&layout.history(), b"H1").unwrap();
         Folder { _dir: dir, layout, secret: FolderKey::generate().to_secret() }
     }
@@ -1092,7 +1092,7 @@ mod tests {
         add(&a, "Call mom");
         ea.sync_once(&a, T).unwrap();
         ea.publish_theme(&a, &theme("nord", "#88c0d0")).unwrap();
-        write_atomic(&f.layout.device_dir("A").join("from-a-newer-omagtd.age"), b"?").unwrap();
+        write_atomic(&f.layout.device_dir("A").join("from-a-newer-omatodo.age"), b"?").unwrap();
         let report = eb.sync_once(&b, T + 1000).unwrap();
         assert_eq!((report.paused, report.unreadable.len()), (None, 0));
         assert_eq!(titles(&b), ["Call mom"]);
@@ -1142,7 +1142,7 @@ mod tests {
         std::fs::rename(&f.layout.root, &moved).unwrap();
         add(&a, "Call mom");
         assert_eq!(ea.sync_once(&a, T).unwrap().paused, Some(Pause::FolderMissing));
-        assert!(!f.layout.root.exists(), "a missing folder is never made again by omagtd");
+        assert!(!f.layout.root.exists(), "a missing folder is never made again by omatodo");
         std::fs::rename(&moved, &f.layout.root).unwrap();
         ea.sync_once(&a, T + 1000).unwrap();
         eb.sync_once(&b, T + 2000).unwrap();

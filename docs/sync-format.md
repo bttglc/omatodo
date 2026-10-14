@@ -1,13 +1,13 @@
-# omagtd sync folder format (version 1)
+# omatodo sync folder format (version 1)
 
-omagtd syncs through a folder that another program (Syncthing, Nextcloud, Dropbox…) keeps the same on
+omatodo syncs through a folder that another program (Syncthing, Nextcloud, Dropbox…) keeps the same on
 every device. This document describes everything in it, so other programs (or a person with the
 passphrase) can read and write it. Code: `core/src/sync/format.rs`, `core/src/sync/crypto.rs`.
 
 ## Layout
 
 ```
-omagtd-sync/
+omatodo-sync/
   README.txt                    a short note on what this folder is
   key.age                       the folder key, encrypted with the passphrase
   history.age                   the id of the shared history, encrypted (the one trusted)
@@ -80,7 +80,7 @@ UTF-8 text: a header line, then one change per line, each a JSON object.
 - `base_notes`: on a notes change, the notes it started from.
 - Never synced: `reminded_on` (each device shows its own reminders), settings.
 
-A file whose header `version` is higher than the reader's is not applied ("update omagtd").
+A file whose header `version` is higher than the reader's is not applied ("update omatodo").
 A file whose `history` differs from the folder's history (`history.age`) is ignored.
 
 ## Ids
@@ -142,7 +142,7 @@ device without a gap.
 JSON, written by a computer when the colors it shows change:
 `{"version":1,"current":"tokyo-night","palettes":{"tokyo-night":{"background":"#1a1b26","accent":"#7aa2f7",…},…}}`.
 `palettes` holds every installed Omarchy theme's `colors.toml` colors exactly as written (only
-`#rrggbb` values); `current` names the one omagtd shows there. A phone follows the most recently
+`#rrggbb` values); `current` names the one omatodo shows there. A phone follows the most recently
 active computer's `current` palette, or one the person picks; nothing else uses these files.
 
 ## Trimming

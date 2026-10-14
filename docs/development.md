@@ -1,4 +1,4 @@
-# Developing omagtd
+# Developing omatodo
 
 How to build, test and ship a change, and how the project's documents are kept current.
 
@@ -9,7 +9,7 @@ How to build, test and ship a change, and how the project's documents are kept c
   color; use bold when something must stand out without color.
 - **Nothing shipped by default** (no bundled data); network only when the user asks.
 - **Show, don't make people remember**; elegant over crowded; light, quick, robust.
-- **omagtd stands on its own.** Code, comments, documents and commit messages describe omagtd in
+- **omatodo stands on its own.** Code, comments, documents and commit messages describe omatodo in
   its own terms and name no other to-do app.
 
 ## Build and check
@@ -23,11 +23,11 @@ Both must be clean before every commit. Before merging anything that touches syn
 convergence simulation thoroughly (about seven minutes):
 
 ```bash
-OMAGTD_SIM_SEEDS=200 cargo test random_histories
-OMAGTD_SIM_SEEDS=60 cargo test converges_with_trimming
+OMATODO_SIM_SEEDS=200 cargo test random_histories
+OMATODO_SIM_SEEDS=60 cargo test converges_with_trimming
 ```
 
-A failure prints its seed (`OMAGTD_SIM_SEED=<n>` reruns it, `OMAGTD_SIM_DEBUG=1` explains the first
+A failure prints its seed (`OMATODO_SIM_SEED=<n>` reruns it, `OMATODO_SIM_DEBUG=1` explains the first
 item that differs). Run the trimming one on Omarchy too: the VM meets histories the Mac doesn't.
 Rust 2024 edition; dependencies are in `Cargo.toml`; add one only when it earns its weight (the
 project stays light).
@@ -48,13 +48,13 @@ The real target is Omarchy, tested in a "Try Omarchy" virtual machine reachable 
 ssh -p 2222 bttglc@127.0.0.1
 ```
 
-The repository is shared into the VM at `~/omagtd`. In the VM:
+The repository is shared into the VM at `~/omatodo`. In the VM:
 
 ```bash
-cd ~/omagtd
+cd ~/omatodo
 source tools/e2e/env.sh                      # the graphical session's environment
 eval "$(mise env -s bash)"                   # cargo (installed with mise)
-export CARGO_TARGET_DIR=$HOME/.cache/omagtd-target
+export CARGO_TARGET_DIR=$HOME/.cache/omatodo-target
 cargo test && ./install.sh                   # tests, then install (binary, bindings, bar, menu)
 ```
 
@@ -62,11 +62,11 @@ Always set `CARGO_TARGET_DIR` there: the shared folder's `target/` holds the Mac
 
 **Driving the real binary** (`tools/e2e/`):
 
-- `drive.py STEPS [ENV] [ARGS]` types keys into omagtd in a pseudo-terminal and checks the screen
+- `drive.py STEPS [ENV] [ARGS]` types keys into omatodo in a pseudo-terminal and checks the screen
   after each step (see the script's header). Use a throwaway database and config:
   `'{"XDG_CONFIG_HOME": "/tmp/e2e-cfg"}' '["--db", "/tmp/e2e.db"]'`. A fresh config opens on the
   holiday question: send `n` first.
-- `redraws.py [ARGS]` measures what omagtd writes per key and while idle; idle must be 0 bytes.
+- `redraws.py [ARGS]` measures what omatodo writes per key and while idle; idle must be 0 bytes.
 
 Screenshots don't work in the VM: check visual changes by eye on its screen. Review screens at
 121×34 (a usual window), quick entry (98×5) and 80×24.
@@ -91,12 +91,12 @@ tools/android/setup.sh
 - **Build:** `cd android && ./gradlew assembleDebug`. Gradle first builds the core for arm64 with
   `tools/android/build-rust.sh` (into `target/android`) and writes its Kotlin bindings.
 - **Font:** the app carries Omarchy's font, JetBrains Mono Nerd Font Mono (Regular and Bold), cut
-  down to Latin, punctuation, box drawing and the glyphs omagtd draws. `tools/android/font.sh` makes
+  down to Latin, punctuation, box drawing and the glyphs omatodo draws. `tools/android/font.sh` makes
   it again from the Nerd Fonts release (needs `uv`); add a glyph's codepoint there when the app
   starts drawing a new one. Its license is `android/fonts/OFL.txt`.
 - **Emulator:** `tools/android/emulator.sh` (add `--window` to see it) starts Android 16 without
   Google services, as on GrapheneOS.
-- **Tests:** `cargo test -p omagtd-ffi` checks the phone's API without a phone; `cd android &&
+- **Tests:** `cargo test -p omatodo-ffi` checks the phone's API without a phone; `cd android &&
   ./gradlew testDebugUnitTest` checks the app's code without a phone (every text size comes from
   `Look.kt`); `./gradlew connectedDebugAndroidTest` runs the app's tests on the emulator (the folder
   tests drive the system folder picker; the run uninstalls the app at the end).
@@ -104,16 +104,16 @@ tools/android/setup.sh
   font_scale 2.0`), on a small phone (`adb shell wm density 480`, about 360dp wide) and on its side;
   set them back with `font_scale 1.0` and `wm density reset`.
 - **Phone and computer together:** `tools/e2e/phone_sync.py` plays the sync tool between the
-  terminal omagtd on this Mac and the phone in the emulator (late, out of order, the phone stopped
+  terminal omatodo on this Mac and the phone in the emulator (late, out of order, the phone stopped
   during a round) and checks both end with the same list, that a reminder set on the computer
   rings on the phone, and that the computer's palettes reach it exactly.
 - **Reminders:** `RemindersTest` waits for a real alarm (about a minute); the notification
   permission is granted to the tests, so the system's own prompt is checked by hand on a fresh
   install.
-- **Robustness:** on a fresh app (`adb shell pm clear io.github.bttglc.omagtd`), run
+- **Robustness:** on a fresh app (`adb shell pm clear io.github.bttglc.omatodo`), run
   `RobustnessTest#rotationAndRecreationKeepEverything` (it keeps three to-dos), then
-  `adb shell monkey -p io.github.bttglc.omagtd --throttle 50 -v 5000`, then
-  `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omagtd.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omagtd.test/androidx.test.runner.AndroidJUnitRunner`.
+  `adb shell monkey -p io.github.bttglc.omatodo --throttle 50 -v 5000`, then
+  `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omatodo.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omatodo.test/androidx.test.runner.AndroidJUnitRunner`.
 
 ## Keeping documents current
 

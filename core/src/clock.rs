@@ -1,8 +1,8 @@
-//! Wall clock with an optional `OMAGTD_NOW` override for trying out day changes.
+//! Wall clock with an optional `OMATODO_NOW` override for trying out day changes.
 
 use chrono::{DateTime, Duration, Local, NaiveDateTime};
 
-pub const OVERRIDE_VAR: &str = "OMAGTD_NOW";
+pub const OVERRIDE_VAR: &str = "OMATODO_NOW";
 
 /// Real time shifted by a fixed amount (zero unless overridden).
 #[derive(Debug, Clone, Copy)]
@@ -47,7 +47,7 @@ mod tests {
     fn clock_override_parses() {
         let parsed = parse_override("2026-10-12T09:00").unwrap();
         assert_eq!(parsed, NaiveDate::from_ymd_opt(2026, 10, 12).unwrap().and_hms_opt(9, 0, 0).unwrap());
-        assert!(parse_override("2026-10-12").unwrap_err().contains("OMAGTD_NOW"));
+        assert!(parse_override("2026-10-12").unwrap_err().contains("OMATODO_NOW"));
         assert!(parse_override("soon").is_err());
     }
 

@@ -169,7 +169,7 @@ impl App {
                 problems.push("Sync paused: press r to answer its question".to_string())
             }
             Some(Pause::FolderMissing) => problems.push("Folder not found: changes wait here".to_string()),
-            Some(Pause::NewerFormat { device }) => problems.push(format!("{} runs a newer omagtd: update omagtd here", name(device))),
+            Some(Pause::NewerFormat { device }) => problems.push(format!("{} runs a newer omatodo: update omatodo here", name(device))),
         }
         if !report.unreadable.is_empty() {
             let n = report.unreadable.len();

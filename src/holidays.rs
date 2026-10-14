@@ -1,6 +1,6 @@
 //! National holidays, fetched on request from Nager.Date (free, no key) with the system `curl`,
 //! then kept in the database. Nothing is fetched until a country is chosen, and nothing ships
-//! with omagtd.
+//! with omatodo.
 
 use std::process::Command;
 

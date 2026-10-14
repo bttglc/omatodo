@@ -1,4 +1,4 @@
-# omagtd architecture
+# omatodo architecture
 
 How the code fits together: what runs, where state lives, how a key press becomes a change, and
 the rules every change must keep. Read this before changing code; update it in the same commit as
@@ -6,18 +6,18 @@ any change that moves a boundary described here.
 
 ## 1. One binary, several processes
 
-omagtd is a single Rust binary (`src/main.rs` parses the command line). The same SQLite database
-(`~/.local/share/omagtd/omagtd.db`, WAL mode) is shared by every process that runs at the same time:
+omatodo is a single Rust binary (`src/main.rs` parses the command line). The same SQLite database
+(`~/.local/share/omatodo/omatodo.db`, WAL mode) is shared by every process that runs at the same time:
 
 | Command | What it is | Writes? |
 |---|---|---|
-| `omagtd` | the window: sidebar, list, prompts, pop-ups | yes |
-| `omagtd quick` | the quick-entry window (Super+Alt+T, menu Trigger › To-do) | yes |
-| `omagtd add …` | one to-do from the shell | yes |
-| `omagtd notify` | syncs, then due reminders and the daily deadline notice; run every minute by the systemd timer `omagtd-notify.timer` | yes |
-| `omagtd sync` | one sync round, and how it went | yes |
-| `omagtd bar [--once]` | Today as JSON lines for the Omarchy bar widget (or Waybar) | no |
-| `omagtd export` / `import` | everything as JSON or Markdown / into an empty database | import only |
+| `omatodo` | the window: sidebar, list, prompts, pop-ups | yes |
+| `omatodo quick` | the quick-entry window (Super+Alt+T, menu Trigger › To-do) | yes |
+| `omatodo add …` | one to-do from the shell | yes |
+| `omatodo notify` | syncs, then due reminders and the daily deadline notice; run every minute by the systemd timer `omatodo-notify.timer` | yes |
+| `omatodo sync` | one sync round, and how it went | yes |
+| `omatodo bar [--once]` | Today as JSON lines for the Omarchy bar widget (or Waybar) | no |
+| `omatodo export` / `import` | everything as JSON or Markdown / into an empty database | import only |
 
 Because several processes write, nothing may assume it is the only writer: the window reloads when
 SQLite's `data_version` changes, and undo history is dropped when another process wrote (§4).
@@ -27,11 +27,11 @@ entry before they exit (waiting at most 20 s), the timer every minute (§11).
 ## 2. Layers
 
 The repository is a Cargo workspace. The root package is the terminal app; `core/` holds what every
-omagtd shares (the terminal app re-exports its modules, so `crate::domain` and the rest read the
+omatodo shares (the terminal app re-exports its modules, so `crate::domain` and the rest read the
 same); `ffi/` gives the phone its API; `android/` is the phone app (§12).
 
 ```
-core/src/          omagtd-core: no terminal, no phone
+core/src/          omatodo-core: no terminal, no phone
   domain/          pure rules: no clock, no database, no I/O (lists, order, When, the title parser)
   store/           SQLite: schema migrations and every query
   sync/            sync through a shared folder (§11)
@@ -54,7 +54,7 @@ src/               the terminal app
   capture.rs       quick entry's window (adding itself is the core's)
   watch.rs         watching the sync folder
   bar.rs notify.rs holidays.rs links.rs update.rs
-ffi/src/           omagtd-ffi: the phone's calls (UniFFI)
+ffi/src/           omatodo-ffi: the phone's calls (UniFFI)
 android/app/       the phone app (Kotlin, Compose)
 ```
 
@@ -77,7 +77,7 @@ Threads feed one channel of `AppEvent`s:
 The loop blocks on the channel, hands every queued event to `App::handle(event, now)`, and draws only
 when one of them returned `true`. An idle window writes nothing to the terminal (checked by
 `tools/e2e/redraws.py`). Once a minute it also checks whether its own binary was replaced
-(`update.rs`), to say "omagtd was updated".
+(`update.rs`), to say "omatodo was updated".
 
 ## 4. State and changes (`app/`)
 
@@ -99,14 +99,14 @@ back on the current state (`Snapshot::with`) and restores that. If another proce
 what is still safe to undo is kept. Fetched data (holidays) and "reminder already sent" survive undo.
 
 **Time** is always passed in (`now`), never read inside `app` or `domain`; `clock.rs` honours
-`OMAGTD_NOW` for trying out day changes.
+`OMATODO_NOW` for trying out day changes.
 
 ## 5. Rules (`domain/`)
 
 - `rules.rs`: which list a task is in and in what order; written down in `docs/list-rules.md`.
 - `title.rs`: **the one parser** for a typed line (`+project`, `%area`, `#tag`, then a schedule
   in any order). The new-row line, an edited to-do's title (`capture::edit`), quick entry,
-  `omagtd add` and the When prompt all use it.
+  `omatodo add` and the When prompt all use it.
 - `parse.rs` (dates and times), `repeat.rs` (repeat rules and next dates), `when.rs` (When actions,
   promotion into Today), `sections.rs` (Upcoming, Logbook, area and project headers), `sidebar.rs` (places).
 - `world.rs`: everything loaded at once, with lookups for projects, areas, headings and tags.
@@ -135,21 +135,21 @@ from the state alone (`UiState` holds scroll positions only).
 ## 8. Theme (`theme/`)
 
 Colors come from the active Omarchy theme's `colors.toml` (ANSI fallbacks elsewhere). **The palette
-is used exactly as the theme defines it**: omagtd never lightens, darkens or substitutes a theme
+is used exactly as the theme defines it**: omatodo never lightens, darkens or substitutes a theme
 color, and never paints the background. Emphasis that must not rely on color uses bold.
 
 Which theme is shown is `Config.theme` (`ThemeChoice`): Omarchy's current one, one installed theme,
 or `System`, the `light_theme` / `dark_theme` pair chosen by the system's `color-scheme`
 (`Config::shown_theme`). The palettes put in the sync folder name the theme shown now. On the
-phone, `Omagtd::palettes()` gives a light and a dark palette (the same one unless the pair is
+phone, `Omatodo::palettes()` gives a light and a dark palette (the same one unless the pair is
 chosen) and the app picks by the phone's dark mode.
 
 ## 9. Omarchy integration (`install.sh`, `packaging/`)
 
 `install.sh` builds and installs the binary, the desktop entry and icons, Hyprland key bindings
 (managed blocks written by `packaging/blocks.sh`, tested in `tests/install_blocks.rs`), the
-notification timer, the bar widget (an Omarchy shell plugin, `packaging/omarchy/omagtd.today/`,
-fed by `omagtd bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
+notification timer, the bar widget (an Omarchy shell plugin, `packaging/omarchy/omatodo.today/`,
+fed by `omatodo bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
 
 ## 10. Rules every change keeps
 
@@ -193,7 +193,7 @@ on it is each app's to add (the terminal's keys in `src/ui/`, the phone's taps i
 project's "press n" or "tap +", a typo taken with Tab or with a tap on one of the preview's
 `choices`.
 
-- **`ffi/`** (`omagtd-ffi`, a library with Kotlin bindings generated by UniFFI): `Omagtd` owns the
+- **`ffi/`** (`omatodo-ffi`, a library with Kotlin bindings generated by UniFFI): `Omatodo` owns the
   phone's database behind a lock; every call takes the phone's `Moment` (Unix ms and its UTC
   offset). `rows.rs` shapes `view::View` and the sidebar into rows; `foreign.rs` holds what the
   phone implements: `FolderStorage` (the picked folder) and `KeySafe`, adapted to the core's
@@ -223,7 +223,7 @@ project's "press n" or "tap +", a typo taken with Tab or with a tap on one of th
   one storage while the folder is picked later. `Palette.kt` maps a computer's Omarchy palette to
   Material's roles exactly.
 - **The look:** the phone draws as the terminal does. `Look.kt` holds Omarchy's font (JetBrains
-  Mono Nerd Font Mono, cut down to what omagtd draws, in `res/font/`), the terminal's glyphs and
+  Mono Nerd Font Mono, cut down to what omatodo draws, in `res/font/`), the terminal's glyphs and
   their colors (`src/ui/icons.rs`, `theme::list_color`), and the shared pieces: the title line,
   section headers with their rule, the pop-up frame every dialog and menu uses. It also holds every
   size (`Sizes`: three sizes of type, glyphs sized to the words beside them, spacing on 4dp steps,

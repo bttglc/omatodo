@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No INTERNET permission: omagtd on the phone never reaches the network. -->
+<!-- No INTERNET permission: omatodo on the phone never reaches the network. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Reminders: an exact alarm at the next one's time, a notification, and alarms set again
@@ -14,7 +14,7 @@
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="omagtd"
+        android:label="omatodo"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
@@ -33,7 +33,7 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
-        <!-- Done on a project's reminder opens the project to complete it: only omagtd's own
+        <!-- Done on a project's reminder opens the project to complete it: only omatodo's own
              notification reaches this (not exported), so no other app can complete anything. -->
         <activity-alias
             android:name=".CloseProject"

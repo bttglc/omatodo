@@ -66,7 +66,7 @@ pub fn open(store: &Store, db_path: &Path) -> Result<Result<Option<Engine>, Paus
     Ok(Ok(here.open()?))
 }
 
-/// One sync round for a short-lived command (`omagtd add`, quick entry, the timer, `omagtd sync`):
+/// One sync round for a short-lived command (`omatodo add`, quick entry, the timer, `omatodo sync`):
 /// `None` when sync isn't set up. `theme`: the colors this computer shows, put in the folder for
 /// the phone when they changed.
 pub fn run_once(store: &Store, db_path: &Path, now_ms: i64, theme: Option<&format::ThemeFile>) -> Result<Option<Report>> {

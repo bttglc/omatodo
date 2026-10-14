@@ -32,7 +32,7 @@ pub struct Store {
 struct SyncFlags {
     /// Other devices' changes are being applied: they are not recorded again.
     applying: AtomicBool,
-    /// omagtd is making automatic changes (promotion into Today, repeat copies).
+    /// omatodo is making automatic changes (promotion into Today, repeat copies).
     derived: AtomicBool,
 }
 
@@ -292,7 +292,7 @@ impl Store {
     }
 
     /// A transaction that changes the database: it takes the write lock first (IMMEDIATE), so
-    /// another process (the reminder timer, `omagtd add`) writing at the same moment makes it wait
+    /// another process (the reminder timer, `omatodo add`) writing at the same moment makes it wait
     /// rather than fail.
     pub fn write_tx(&self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
         rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)
@@ -398,7 +398,7 @@ impl Store {
         Ok(self.conn.query_row("SELECT total_changes()", [], |row| row.get(0))?)
     }
 
-    /// Changes whenever another connection (the quick-entry window, `omagtd add`, the reminder
+    /// Changes whenever another connection (the quick-entry window, `omatodo add`, the reminder
     /// timer) commits a change; this connection's own writes leave it alone.
     pub fn data_version(&self) -> Result<i64> {
         Ok(self.conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
@@ -559,7 +559,7 @@ impl Store {
                 let mut columns = Vec::new();
                 let mut values = Vec::new();
                 for (name, value) in object.iter().filter(|(name, _)| known.contains(name)) {
-                    anyhow::ensure!(value_fits(table, name, value), "this export's {table}.{name} holds {value}, which omagtd can't keep there");
+                    anyhow::ensure!(value_fits(table, name, value), "this export's {table}.{name} holds {value}, which omatodo can't keep there");
                     let sql = match value {
                         Value::Null => Sql::Null,
                         Value::Bool(b) => Sql::Integer(i64::from(*b)),

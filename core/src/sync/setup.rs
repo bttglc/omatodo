@@ -19,7 +19,7 @@ use super::storage::{FileKeySafe, FsStorage, KeySafe, Storage};
 use super::ids;
 use crate::store::Store;
 
-const README: &str = "This folder holds omagtd's sync: every device's changes, encrypted with age.\n\
+const README: &str = "This folder holds omatodo's sync: every device's changes, encrypted with age.\n\
 \n\
 Don't edit or move files here; let your sync tool carry the folder between devices.\n\
 With the passphrase you can read everything with the age tool:\n\
@@ -27,7 +27,7 @@ With the passphrase you can read everything with the age tool:\n\
     age -d key.age > key.txt\n\
     age -d -i key.txt devices/<device>/changes-000001.age\n\
 \n\
-The format is documented in omagtd's docs/sync-format.md.\n";
+The format is documented in omatodo's docs/sync-format.md.\n";
 
 /// The fewest characters a new passphrase has: `key.age` sits in a folder a sync service keeps, so
 /// the passphrase alone stands between it and anyone who guesses.
@@ -39,8 +39,8 @@ pub fn passphrase_problem(passphrase: &str) -> Option<String> {
         .then(|| format!("A passphrase needs at least {MIN_PASSPHRASE} characters (a few words are easy to remember)"))
 }
 
-/// The folder omagtd keeps inside the synced folder.
-pub const DIR: &str = "omagtd-sync";
+/// The folder omatodo keeps inside the synced folder.
+pub const DIR: &str = "omatodo-sync";
 /// This device's copy of the folder key, in the data folder.
 pub const KEY_FILE: &str = "sync.key";
 
@@ -96,7 +96,7 @@ impl<'a> Here<'a> {
         Here { storage, key_safe, ..self }
     }
 
-    /// `omagtd-sync` inside the folder the person picked.
+    /// `omatodo-sync` inside the folder the person picked.
     fn layout_in(&self, folder: &Path) -> Layout {
         Layout::with_storage(folder.join(DIR), self.storage.clone())
     }
@@ -108,7 +108,7 @@ impl<'a> Here<'a> {
         }
         let layout = self.layout_in(folder);
         if layout.read(&layout.key()).is_ok() {
-            bail!("This folder already has omagtd sync: join it instead");
+            bail!("This folder already has omatodo sync: join it instead");
         }
         let key = FolderKey::generate();
         layout.write(&layout.key(), &key.lock(passphrase)?)?;
@@ -246,7 +246,7 @@ impl<'a> Here<'a> {
     /// Back in after another device changed the folder's key: the new passphrase opens it, and
     /// this device's list merges in (newest change wins, nothing lost).
     pub fn rejoin(&self, engine: Engine, passphrase: &str, now_ms: i64) -> Result<Engine> {
-        let locked = engine.layout.read(&engine.layout.key()).context("There is no omagtd sync in that folder")?;
+        let locked = engine.layout.read(&engine.layout.key()).context("There is no omatodo sync in that folder")?;
         let key = FolderKey::unlock(&locked, passphrase)?;
         let history = shared_history(&engine.layout, &key)?;
         let mut engine = self.become_device(engine.layout, key, &history, &engine.name)?;
@@ -307,14 +307,14 @@ impl<'a> Here<'a> {
         Ok(())
     }
 
-    /// A copy of the database before it is replaced: `backups/omagtd-before-sync-YYYY-MM-DD.db`.
+    /// A copy of the database before it is replaced: `backups/omatodo-before-sync-YYYY-MM-DD.db`.
     fn backup(&self, now_ms: i64) -> Result<()> {
         let dir = self.data_dir.join("backups");
         fs::create_dir_all(&dir)?;
         let when = chrono::DateTime::from_timestamp_millis(now_ms).unwrap_or_default();
-        let mut path = dir.join(format!("omagtd-before-sync-{}.db", when.format("%Y-%m-%d")));
+        let mut path = dir.join(format!("omatodo-before-sync-{}.db", when.format("%Y-%m-%d")));
         if path.exists() {
-            path = dir.join(format!("omagtd-before-sync-{}.db", when.format("%Y-%m-%d-%H%M%S")));
+            path = dir.join(format!("omatodo-before-sync-{}.db", when.format("%Y-%m-%d-%H%M%S")));
         }
         self.store.vacuum_into(&path)
     }
@@ -323,7 +323,7 @@ impl<'a> Here<'a> {
 impl Here<'_> {
     fn unlock(&self, folder: &Path, passphrase: &str) -> Result<(Layout, FolderKey, String)> {
         let layout = self.layout_in(folder);
-        let locked = layout.read(&layout.key()).context("There is no omagtd sync in that folder")?;
+        let locked = layout.read(&layout.key()).context("There is no omatodo sync in that folder")?;
         let key = FolderKey::unlock(&locked, passphrase)?;
         let history = shared_history(&layout, &key)?;
         Ok((layout, key, history))

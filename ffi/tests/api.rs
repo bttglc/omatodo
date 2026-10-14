@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use omagtd_core::sync::storage::{MemStorage, Storage};
-use omagtd_ffi::*;
+use omatodo_core::sync::storage::{MemStorage, Storage};
+use omatodo_ffi::*;
 
 /// The folder a phone picked, kept in memory.
 struct Folder(MemStorage);
@@ -66,15 +66,15 @@ fn at(minutes: i64) -> Moment {
 }
 
 struct Phone {
-    app: Arc<Omagtd>,
+    app: Arc<Omatodo>,
     _dir: tempfile::TempDir,
 }
 
 fn phone(folder: &Arc<Folder>) -> Phone {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("omagtd.db").to_string_lossy().into_owned();
+    let db = dir.path().join("omatodo.db").to_string_lossy().into_owned();
     let data = dir.path().to_string_lossy().into_owned();
-    let app = Omagtd::open(db, data, "phone-fingerprint".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
+    let app = Omatodo::open(db, data, "phone-fingerprint".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
     Phone { app, _dir: dir }
 }
 
@@ -82,7 +82,7 @@ fn fresh() -> Phone {
     phone(&Arc::new(Folder(MemStorage::default())))
 }
 
-fn titles(app: &Omagtd, place: &str) -> Vec<String> {
+fn titles(app: &Omatodo, place: &str) -> Vec<String> {
     app.view(place.into(), at(0)).unwrap().rows.into_iter().filter(|r| r.kind == RowKind::Task).map(|r| r.title).collect()
 }
 
@@ -104,13 +104,13 @@ fn today_rows_match_the_terminal_view() {
         p.app.add(line.into(), "today".into(), None, at(0)).unwrap();
     }
     // The terminal's own list builder over the same database, at the same moment.
-    let store = omagtd_core::store::Store::open(&p._dir.path().join("omagtd.db")).unwrap();
-    let world = omagtd_core::view::load_world(&store).unwrap();
+    let store = omatodo_core::store::Store::open(&p._dir.path().join("omatodo.db")).unwrap();
+    let world = omatodo_core::view::load_world(&store).unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap();
-    let ctx = omagtd_core::domain::rules::Ctx { today, now: MS / 1000, log_cutoff: i64::MIN };
+    let ctx = omatodo_core::domain::rules::Ctx { today, now: MS / 1000, log_cutoff: i64::MIN };
     let offset = chrono::FixedOffset::east_opt(7200).unwrap();
-    let view = omagtd_core::view::View::build(
-        omagtd_core::domain::sidebar::Place::List(omagtd_core::domain::task::ListId::Today),
+    let view = omatodo_core::view::View::build(
+        omatodo_core::domain::sidebar::Place::List(omatodo_core::domain::task::ListId::Today),
         &world,
         &ctx,
         offset,
@@ -122,7 +122,7 @@ fn today_rows_match_the_terminal_view() {
         .rows
         .iter()
         .filter_map(|r| match r {
-            omagtd_core::view::Row::Task(t, _) => Some(t.title.clone()),
+            omatodo_core::view::Row::Task(t, _) => Some(t.title.clone()),
             _ => None,
         })
         .collect();
@@ -226,15 +226,15 @@ fn a_big_list_is_quick() {
 fn a_lost_key_still_opens_the_list() {
     let folder = Arc::new(Folder(MemStorage::default()));
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("omagtd.db").to_string_lossy().into_owned();
+    let db = dir.path().join("omatodo.db").to_string_lossy().into_owned();
     let data = dir.path().to_string_lossy().into_owned();
     {
-        let app = Omagtd::open(db.clone(), data.clone(), "phone".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
+        let app = Omatodo::open(db.clone(), data.clone(), "phone".into(), folder.clone(), Arc::new(Safe::default())).unwrap();
         app.sync_start("correct horse battery".into(), "Pixel".into(), at(0)).unwrap();
         app.add("Call mom".into(), "inbox".into(), None, at(1)).unwrap();
     }
     // The key store lost the key (a reset, a damaged file): the list must still open.
-    let app = Omagtd::open(db, data, "phone".into(), folder, Arc::new(Safe::default())).expect("opens without its key");
+    let app = Omatodo::open(db, data, "phone".into(), folder, Arc::new(Safe::default())).expect("opens without its key");
     assert_eq!(titles(&app, "inbox"), ["Call mom"]);
     assert_eq!(app.sync_setup(), SyncSetup::KeyLost);
     assert_eq!(app.sync_round(at(2)).unwrap().problem, None, "no round runs without the key");
@@ -242,7 +242,7 @@ fn a_lost_key_still_opens_the_list() {
 
 // ----- step 2: organizing -----
 
-fn added(app: &Omagtd, line: &str, place: &str) -> i64 {
+fn added(app: &Omatodo, line: &str, place: &str) -> i64 {
     match app.add(line.into(), place.into(), Some(true), at(0)).unwrap() {
         AddResult::Added { id, .. } => id,
         other => panic!("{other:?}"),
@@ -299,14 +299,14 @@ fn every_action_undoes() {
     let p = fresh();
     let id = added(&p.app, "Call mom", "today");
     let before = p.app.detail(id, at(0)).unwrap();
-    type Act = Box<dyn Fn(&Omagtd)>;
+    type Act = Box<dyn Fn(&Omatodo)>;
     let actions: Vec<(&str, Act)> = vec![
-        ("title", Box::new(move |a: &Omagtd| a.set_title(id, "Call dad".into(), at(0)).unwrap())),
-        ("notes", Box::new(move |a: &Omagtd| a.set_notes(id, "about Sunday".into(), at(0)).unwrap())),
-        ("when", Box::new(move |a: &Omagtd| a.set_when(vec![id], "someday".into(), at(0)).unwrap())),
-        ("tags", Box::new(move |a: &Omagtd| a.set_tags(vec![id], vec!["calls".into()], at(0)).unwrap())),
-        ("deadline", Box::new(move |a: &Omagtd| a.set_deadline(vec![id], Some("fri".into()), at(0)).unwrap())),
-        ("trash", Box::new(move |a: &Omagtd| a.trash(vec![id], at(0)).unwrap())),
+        ("title", Box::new(move |a: &Omatodo| a.set_title(id, "Call dad".into(), at(0)).unwrap())),
+        ("notes", Box::new(move |a: &Omatodo| a.set_notes(id, "about Sunday".into(), at(0)).unwrap())),
+        ("when", Box::new(move |a: &Omatodo| a.set_when(vec![id], "someday".into(), at(0)).unwrap())),
+        ("tags", Box::new(move |a: &Omatodo| a.set_tags(vec![id], vec!["calls".into()], at(0)).unwrap())),
+        ("deadline", Box::new(move |a: &Omatodo| a.set_deadline(vec![id], Some("fri".into()), at(0)).unwrap())),
+        ("trash", Box::new(move |a: &Omatodo| a.trash(vec![id], at(0)).unwrap())),
     ];
     for (name, act) in actions {
         act(&p.app);
@@ -687,7 +687,7 @@ fn a_date_in_the_other_order_points_to_the_phones_settings() {
     let p = fresh();
     let id = added(&p.app, "Taxes", "inbox");
     let reason = match p.app.set_deadline(vec![id], Some("3/11/2026".into()), at(0)) {
-        Err(OmagtdError::Failed { reason }) => reason,
+        Err(OmatodoError::Failed { reason }) => reason,
         other => panic!("{other:?}"),
     };
     assert!(reason.contains("Settings › Dates typed as") && !reason.contains("config.toml"), "{reason}");
@@ -732,7 +732,7 @@ fn a_new_passphrase_needs_ten_characters() {
 }
 
 /// The repeating to-do's own row (in Upcoming, under Repeating).
-fn repeating_row(app: &Omagtd, title: &str) -> i64 {
+fn repeating_row(app: &Omatodo, title: &str) -> i64 {
     let rows = app.view("upcoming".into(), at(0)).unwrap().rows;
     let start = rows.iter().position(|r| r.kind == RowKind::Header && r.title == "Repeating").expect("a Repeating section");
     rows[start..].iter().find(|r| r.title == title).expect("its repeating row").id
@@ -801,7 +801,7 @@ fn a_new_key_on_one_phone_asks_the_other_for_the_new_passphrase() {
     assert!(titles(&a.app, "inbox").contains(&"From the tablet".to_string()));
 }
 
-fn row(app: &Omagtd, place: &str, title: &str) -> RowView {
+fn row(app: &Omatodo, place: &str, title: &str) -> RowView {
     app.view(place.into(), at(0)).unwrap().rows.into_iter().find(|r| r.title == title).unwrap_or_else(|| panic!("no {title} in {place}"))
 }
 

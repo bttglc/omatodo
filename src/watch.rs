@@ -16,7 +16,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub fn spawn(root: &Path, on_change: impl Fn() + Send + 'static) -> Option<RecommendedWatcher> {
     let (tx, rx) = mpsc::channel::<()>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        // Only changes count: reads (omagtd's own among them) would wake it again and again.
+        // Only changes count: reads (omatodo's own among them) would wake it again and again.
         if res.is_ok_and(|event| !matches!(event.kind, EventKind::Access(_))) {
             let _ = tx.send(());
         }

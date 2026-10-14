@@ -1,19 +1,19 @@
 [package]
-name = "omagtd-ffi"
+name = "omatodo-ffi"
 version = "0.1.0"
 edition = "2024"
-description = "omagtd's core for the phone app (Kotlin bindings through UniFFI)"
+description = "omatodo's core for the phone app (Kotlin bindings through UniFFI)"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "omagtd_ffi"
+name = "omatodo_ffi"
 
 [[bin]]
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 
 [dependencies]
-omagtd-core = { path = "../core" }
+omatodo-core = { path = "../core" }
 anyhow = "1.0.104"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uniffi = { version = "0.32", features = ["cli"] }

@@ -1,4 +1,4 @@
-//! Colors from the active Omarchy theme (`colors.toml`), with ANSI fallbacks so omagtd also
+//! Colors from the active Omarchy theme (`colors.toml`), with ANSI fallbacks so omatodo also
 //! looks right in any terminal. The background is never painted.
 
 pub mod scheme;
@@ -159,7 +159,7 @@ fn theme_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Every installed theme's colors as written, and the theme omagtd shows now (`choice`, else
+/// Every installed theme's colors as written, and the theme omatodo shows now (`choice`, else
 /// Omarchy's current one), for other devices (the phone) to use exactly.
 pub fn palettes(choice: Option<&str>) -> crate::sync::format::ThemeFile {
     palettes_in(choice, &theme_roots(), &theme_dir_candidates())
@@ -236,7 +236,7 @@ pub fn omarchy_current_name() -> Option<String> {
     theme_dir_candidates().into_iter().find(|d| d.is_dir()).and_then(|dir| current_name(&dir))
 }
 
-/// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omagtd.
+/// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omatodo.
 pub fn installed_themes() -> Vec<(String, PathBuf)> {
     installed_themes_in(&theme_roots())
 }
@@ -318,7 +318,7 @@ mod tests {
         let tokyo = &file.palettes["tokyo-night"];
         assert_eq!(tokyo["accent"], "#7aa2f7", "as written in colors.toml");
         assert_eq!(tokyo["background"].len(), 7);
-        assert_eq!(palettes_in(Some("catppuccin-latte"), &roots, &[current.join("theme")]).current.as_deref(), Some("catppuccin-latte"), "omagtd's own choice wins");
+        assert_eq!(palettes_in(Some("catppuccin-latte"), &roots, &[current.join("theme")]).current.as_deref(), Some("catppuccin-latte"), "omatodo's own choice wins");
     }
 
     #[test]

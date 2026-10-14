@@ -1,6 +1,6 @@
 //! The files in the sync folder, as bytes before encryption: change files (a header line, then one
 //! JSON line per change), checkpoints and device files (one JSON document each). Versioned: a file
-//! from a newer omagtd is reported, never guessed at. Documented in `docs/sync-format.md`.
+//! from a newer omatodo is reported, never guessed at. Documented in `docs/sync-format.md`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -142,7 +142,7 @@ pub const PRESENT: &str = "present";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatError {
-    /// Written by a newer omagtd: this one must not apply it.
+    /// Written by a newer omatodo: this one must not apply it.
     NewerVersion(u32),
     Invalid(String),
 }
@@ -150,7 +150,7 @@ pub enum FormatError {
 impl fmt::Display for FormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FormatError::NewerVersion(v) => write!(f, "written by a newer omagtd (format {v})"),
+            FormatError::NewerVersion(v) => write!(f, "written by a newer omatodo (format {v})"),
             FormatError::Invalid(why) => write!(f, "not a valid sync file: {why}"),
         }
     }

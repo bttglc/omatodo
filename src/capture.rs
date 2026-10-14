@@ -1,6 +1,6 @@
-//! Quick entry: the floating `omagtd quick` window. Adding itself is the core's (`capture`).
+//! Quick entry: the floating `omatodo quick` window. Adding itself is the core's (`capture`).
 
-pub use omagtd_core::capture::*;
+pub use omatodo_core::capture::*;
 
 use anyhow::Result;
 use chrono::{DateTime, Local};

@@ -135,17 +135,17 @@ fn settings_round_trip() {
 #[test]
 fn refuses_newer_schema() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     drop(Store::open(&path).unwrap());
     rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
     let err = Store::open(&path).err().expect("must refuse").to_string();
-    assert!(err.contains("newer omagtd"), "{err}");
+    assert!(err.contains("newer omatodo"), "{err}");
 }
 
 #[test]
 fn file_store_persists_between_opens() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let id = new(&Store::open(&path).unwrap(), "persist me");
     assert_eq!(get(&Store::open(&path).unwrap(), id).title, "persist me");
 }
@@ -184,8 +184,8 @@ fn v1_database_upgrades_in_place() {
 fn two_processes_upgrading_at_once_take_turns() {
     // After an update the app and the reminder timer can both open the old database together.
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
-    // A version-3 database, as an older omagtd left it (in WAL mode, as omagtd always opens it).
+    let path = dir.path().join("omatodo.db");
+    // A version-3 database, as an older omatodo left it (in WAL mode, as omatodo always opens it).
     let old = rusqlite::Connection::open(&path).unwrap();
     old.pragma_update(None, "journal_mode", "WAL").unwrap();
     for sql in &super::schema::MIGRATIONS[..3] {
@@ -625,7 +625,7 @@ fn repeats_pause_while_their_project_is_closed() {
 #[test]
 fn concurrent_writer_waits_instead_of_failing() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let store = Store::open(&path).unwrap();
     let locker_path = path.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -646,7 +646,7 @@ fn concurrent_writer_waits_instead_of_failing() {
 #[test]
 fn evening_marks_are_cleared_on_upgrade() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     {
         // A version-5 database with a to-do marked evening.
         let old = rusqlite::Connection::open(&path).unwrap();
@@ -683,7 +683,7 @@ fn op(entity: &str, op: &str, field: Option<&str>) -> (String, String, Option<St
 #[test]
 fn migration_gives_every_row_a_uid() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     {
         let store = Store::open(&path).unwrap();
         let task = new(&store, "Call mom");
@@ -896,7 +896,7 @@ fn a_change_takes_the_write_lock_before_it_reads() {
     // Read-then-write in a deferred transaction fails at once when another process (the timer)
     // committed in between; taking the lock first makes the other side wait instead.
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("omagtd.db");
+    let path = dir.path().join("omatodo.db");
     let store = Store::open(&path).unwrap();
     let tx = store.write_tx().unwrap();
     let other = rusqlite::Connection::open(&path).unwrap();
