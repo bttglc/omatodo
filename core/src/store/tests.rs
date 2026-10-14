@@ -922,3 +922,12 @@ fn an_undo_step_keeps_only_what_the_step_changed() {
     assert!(store.all_tasks().unwrap().iter().all(|t| t.id != added));
     assert_eq!(store.snapshot().unwrap().sorted(), before.sorted(), "back exactly as it was");
 }
+
+#[test]
+fn integrity_check_says_ok_and_finds_broken_references() {
+    let store = Store::in_memory().unwrap();
+    new(&store, "Fine");
+    assert_eq!(store.integrity_check().unwrap(), "ok");
+    store.conn.execute_batch("INSERT INTO checklist_item (task_id, title, done, idx) VALUES (999, 'orphan', 0, 1);").unwrap();
+    assert!(store.integrity_check().unwrap().contains("checklist_item"), "a row pointing at nothing is reported");
+}

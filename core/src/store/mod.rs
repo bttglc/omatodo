@@ -219,6 +219,22 @@ pub enum OrderField {
 /// Gap left between consecutive manual positions.
 pub const INDEX_STEP: i64 = 10;
 
+/// Empties references to rows that no longer exist, as sync does for a deleted item: a to-do keeps
+/// its place without the project, area, heading or repeat; tags on a missing to-do or of a missing
+/// tag, and checklist items of a missing to-do, go.
+fn drop_dangling_references(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "UPDATE task SET project_id = NULL WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM task);
+         UPDATE task SET area_id = NULL WHERE area_id IS NOT NULL AND area_id NOT IN (SELECT id FROM area);
+         UPDATE task SET heading_id = NULL WHERE heading_id IS NOT NULL AND heading_id NOT IN (SELECT id FROM task);
+         UPDATE task SET repeat_template_id = NULL
+             WHERE repeat_template_id IS NOT NULL AND repeat_template_id NOT IN (SELECT id FROM task);
+         DELETE FROM task_tag WHERE task_id NOT IN (SELECT id FROM task) OR tag_id NOT IN (SELECT id FROM tag);
+         DELETE FROM checklist_item WHERE task_id NOT IN (SELECT id FROM task);",
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         let conn = Connection::open(path).with_context(|| format!("cannot open database {}", path.display()))?;
@@ -228,6 +244,35 @@ impl Store {
 
     pub fn in_memory() -> Result<Store> {
         Store::init(Connection::open_in_memory()?)
+    }
+
+    /// SQLite's own check of the file plus every reference between rows: "ok", or what is wrong.
+    pub fn integrity_check(&self) -> Result<String> {
+        let mut problems: Vec<String> = Vec::new();
+        let mut check = self.conn.prepare("PRAGMA integrity_check")?;
+        for row in check.query_map([], |r| r.get::<_, String>(0))? {
+            let row = row?;
+            if row != "ok" {
+                problems.push(row);
+            }
+        }
+        // The rows' references to each other (kept by omatodo, not declared to SQLite).
+        const REFERENCES: &[(&str, &str)] = &[
+            ("checklist_item points at a missing to-do", "SELECT count(*) FROM checklist_item WHERE task_id NOT IN (SELECT id FROM task)"),
+            ("task_tag points at a missing to-do", "SELECT count(*) FROM task_tag WHERE task_id NOT IN (SELECT id FROM task)"),
+            ("task_tag points at a missing tag", "SELECT count(*) FROM task_tag WHERE tag_id NOT IN (SELECT id FROM tag)"),
+            ("task points at a missing project", "SELECT count(*) FROM task WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM task)"),
+            ("task points at a missing area", "SELECT count(*) FROM task WHERE area_id IS NOT NULL AND area_id NOT IN (SELECT id FROM area)"),
+            ("task points at a missing heading", "SELECT count(*) FROM task WHERE heading_id IS NOT NULL AND heading_id NOT IN (SELECT id FROM task)"),
+            ("task points at a missing repeat template", "SELECT count(*) FROM task WHERE repeat_template_id IS NOT NULL AND repeat_template_id NOT IN (SELECT id FROM task)"),
+        ];
+        for (what, query) in REFERENCES {
+            let n: i64 = self.conn.query_row(query, [], |r| r.get(0))?;
+            if n > 0 {
+                problems.push(format!("{n} {what}"));
+            }
+        }
+        Ok(if problems.is_empty() { "ok".to_string() } else { problems.join("; ") })
     }
 
     fn init(mut conn: Connection) -> Result<Store> {
@@ -443,6 +488,9 @@ impl Store {
                 insert.execute(rusqlite::params_from_iter(row.iter()))?;
             }
         }
+        // A row made after the step (a repeat's copy, another device's change) may point at a row
+        // the step brings back to before it existed.
+        drop_dangling_references(&tx)?;
         for (id, day) in sent {
             tx.execute("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day])?;
         }
@@ -463,7 +511,7 @@ impl Store {
                     insert.execute(rusqlite::params_from_iter(row.iter()))?;
                 }
             }
-            record_differences(&tx, before, snapshot)?;
+            record_differences(&tx, before, &self.snapshot()?)?;
         }
         tx.commit()?;
         Ok(())
@@ -580,6 +628,8 @@ impl Store {
                 )?;
             }
         }
+        // A hand-edited or damaged export may point at rows it doesn't have.
+        drop_dangling_references(&tx)?;
         tx.commit()?;
         Ok(())
     }
