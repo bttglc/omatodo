@@ -1463,7 +1463,17 @@ impl App {
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
         match action_for(key) {
             Some(action) => self.perform(action, now),
-            None => Ok(()),
+            // A typed letter that does nothing: say where the keys are (keyboard only, so learning
+            // them is the point).
+            None => {
+                if let KeyCode::Char(c) = key.code
+                    && !key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::ALT)
+                {
+                    self.status = Some(format!("{c} does nothing here · ? lists the keys"));
+                }
+                Ok(())
+            }
         }
     }
 

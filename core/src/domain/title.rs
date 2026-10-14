@@ -363,7 +363,7 @@ pub fn schedule(text: &str, today: Day, order: DateOrder) -> Result<Schedule, St
     }
     read_schedule(&words, today, order, false).ok_or_else(|| match super::parse::parse_when(text, today, order) {
         Err(message) => message,
-        Ok(_) => format!("Unrecognized date: {}", text.trim()),
+        Ok(_) => format!("Unrecognized date: {} · try tomorrow, fri 9am or every monday", text.trim()),
     })
 }
 

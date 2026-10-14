@@ -1733,3 +1733,13 @@ fn undoing_a_new_repeat_leaves_no_copies_behind() {
         assert_eq!(app.store_for_sync().integrity_check().unwrap(), "ok", "after {typed:?} and undo");
     }
 }
+
+#[test]
+fn a_key_that_does_nothing_says_where_to_find_the_keys() {
+    let now = Local.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).single().unwrap();
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+    keys(&mut app, "Z", now);
+    assert_eq!(app.status(), Some("Z does nothing here · ? lists the keys"));
+    keys(&mut app, "j", now);
+    assert_eq!(app.status(), None, "the next key clears it");
+}

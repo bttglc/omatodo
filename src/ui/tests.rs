@@ -1088,3 +1088,22 @@ fn card_asks_before_creating() {
     assert!(joined(&card.lines[0]).contains("Garden"), "{:?}", card.lines);
     assert_eq!(card.pieces.iter().find(|p| !p.text.is_empty()).and_then(|p| p.color.clone()), None, "ANSI colors have no hex");
 }
+
+#[test]
+fn a_when_that_is_not_a_date_yet_says_so_and_keeps_the_examples() {
+    let mut app = seeded();
+    keys(&mut app, "wblorp");
+    let screen = render(&app, 120, 20);
+    let status = screen.lines().last().unwrap();
+    assert!(status.contains("not a date yet"), "{status}");
+    assert!(status.contains("fri 9am"), "{status}");
+}
+
+#[test]
+fn a_short_title_is_never_cut_for_its_details() {
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now()).unwrap();
+    keys(&mut app, "1nStandup weekdays 9:30 #work\n\n\x1b3");
+    let screen = render(&app, 80, 24);
+    let row = screen.lines().find(|l| l.contains("Weekdays") || l.contains("Stan")).unwrap();
+    assert!(row.contains("Standup"), "{row}");
+}
