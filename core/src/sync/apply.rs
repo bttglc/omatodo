@@ -344,6 +344,10 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     for (field, value) in &change.fields {
         let column = format::column_name(field);
         let Some(column) = columns_of(table).iter().copied().find(|c| *c == column) else { continue };
+        // Only a field's own name counts: `project_id` is not how files name `project`.
+        if format::field_name(column) != field {
+            continue;
+        }
         match (format::reference_table(field), value) {
             (Some(target), Value::String(other)) => {
                 if let Some(other_id) = id_of(conn, target, other)? {
@@ -659,6 +663,19 @@ mod tests {
         apply(&s, &[change("B", Kind::Task, Op::Create, json!({"title": "Odd", "idx": 2.5, "status": "x"}), at(30, "X"))], &mut clock).unwrap();
         assert!(crate::view::load_world(&s).is_ok());
         assert_eq!(title(&s, "B"), Some(json!("Odd")), "the fields that fit are kept");
+    }
+
+    #[test]
+    fn a_reference_named_by_its_column_is_left_out() {
+        // A reference is another item's uid under its field name; a raw local id would point at
+        // whatever has that id here, or at nothing.
+        let (s, mut clock) = store();
+        apply(&s, &[task("A", "Call mom", 10)], &mut clock).unwrap();
+        for column in ["project_id", "area_id", "heading_id", "repeat_template_id"] {
+            apply(&s, &[set("A", column, json!(999), 20, "X")], &mut clock).unwrap();
+        }
+        apply(&s, &[change("C", Kind::Checklist, Op::Create, json!({"title": "x", "task_id": 999}), at(30, "X"))], &mut clock).unwrap();
+        assert_eq!(s.integrity_check().unwrap(), "ok");
     }
 
     #[test]

@@ -80,7 +80,7 @@ pub fn parse_when(input: &str, today: Day, order: DateOrder) -> Result<When, Str
         if order == DateOrder::YearMonthDay && day_or_month_first {
             format!("{} needs date_format = \"DD-MM-YYYY\" or \"MM-DD-YYYY\" in config.toml", input.trim())
         } else {
-            format!("Unrecognized date: {}", input.trim())
+            format!("Unrecognized date: {} · try tomorrow, fri, oct 20 or in 3 days", input.trim())
         }
     })
 }
@@ -239,6 +239,7 @@ mod tests {
         for input in ["blurp", "2026-13-01", "", "feb 30", "in x days"] {
             let err = parse_when(input, today(), DateOrder::default()).unwrap_err();
             assert!(err.starts_with("Unrecognized date"), "{input:?} -> {err}");
+            assert!(err.contains("try tomorrow"), "an error says what would work: {err}");
         }
     }
 

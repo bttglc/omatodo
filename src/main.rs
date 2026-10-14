@@ -143,14 +143,20 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
     })
 }
 
-fn default_db_path() -> Result<PathBuf> {
+/// Where the database lives unless `--db` says otherwise.
+fn default_db_location() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .context("neither XDG_DATA_HOME nor HOME is set")?;
-    let dir = base.join("omatodo");
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    Ok(dir.join("omatodo.db"))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+    Some(base.join("omatodo").join("omatodo.db"))
+}
+
+fn default_db_path() -> Result<PathBuf> {
+    let path = default_db_location().context("neither XDG_DATA_HOME nor HOME is set")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    Ok(path)
 }
 
 fn main() -> ExitCode {
@@ -161,6 +167,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let database = database_of(&command);
     let result = match command {
         Command::Help => {
             print!("{USAGE}");
@@ -193,10 +200,31 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("omatodo: {e:#}");
+            match database.and_then(|path| omatodo::store::explain(&e, &path)) {
+                Some(plain) => eprintln!("omatodo: {plain}"),
+                None => eprintln!("omatodo: {e:#}"),
+            }
             ExitCode::from(1)
         }
     }
+}
+
+/// The database a command works on, to explain an error about it (no folder is made here).
+fn database_of(command: &Command) -> Option<PathBuf> {
+    let db = match command {
+        Command::Run { db }
+        | Command::Notify { db }
+        | Command::Sync { db }
+        | Command::Quick { db }
+        | Command::QuickServe { db }
+        | Command::QuickOpen { db }
+        | Command::Add { db, .. }
+        | Command::Export { db, .. }
+        | Command::Import { db, .. }
+        | Command::Bar { db, .. } => db.clone(),
+        Command::Help | Command::Version => return None,
+    };
+    db.or_else(default_db_location)
 }
 
 /// The full-screen views need a terminal on both ends; without one ratatui would panic.

@@ -293,12 +293,28 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
         spans.push(Span::styled(time, Style::new().fg(theme.yellow)));
     }
 
-    let meta = meta_spans(app, task, key);
-    let meta_width: usize = meta.iter().map(|s| text::width(&s.content)).sum();
     let notes = if shows_notes(task) { icons::notes(icon_set) } else { "" };
-    let reserved = used
-        + if notes.is_empty() { 0 } else { text::width(notes) + 1 }
-        + if meta.is_empty() { 0 } else { meta_width + 2 };
+    let before_meta = used + if notes.is_empty() { 0 } else { text::width(notes) + 1 };
+    // The title keeps its room (up to a third of the row); when that's short, whole details give
+    // way, the least telling first, never a word cut in two.
+    let title_room = text::width(&task.title).min(width / 3);
+    let mut parts = meta_parts(app, task, key);
+    let parts_width = |parts: &[(DetailKind, Span<'static>)]| -> usize {
+        parts.iter().map(|(_, s)| text::width(&s.content)).sum::<usize>() + parts.len().saturating_sub(1) * 2
+    };
+    while !parts.is_empty() && before_meta + title_room + parts_width(&parts) + 2 > width {
+        let least = (0..parts.len()).min_by_key(|&i| detail_weight(parts[i].0)).unwrap_or(0);
+        parts.remove(least);
+    }
+    let meta_width = parts_width(&parts);
+    let mut meta: Vec<Span<'static>> = Vec::new();
+    for (_, span) in parts {
+        if !meta.is_empty() {
+            meta.push(Span::raw("  "));
+        }
+        meta.push(span);
+    }
+    let reserved = before_meta + if meta.is_empty() { 0 } else { meta_width + 2 };
     let title = text::fit(&task.title, width.saturating_sub(reserved));
     let mut title_style = Style::new().fg(if done { theme.dim } else { theme.fg });
     if is_project && !done {
@@ -322,12 +338,25 @@ fn task_line(app: &App, theme: &Theme, icon_set: Icons, task: &Task, key: &Secti
     Line::from(spans)
 }
 
+/// Which details stay longest when a row is short (higher stays).
+fn detail_weight(kind: DetailKind) -> u8 {
+    match kind {
+        DetailKind::Where => 0,
+        DetailKind::Tags => 1,
+        DetailKind::Checklist => 2,
+        DetailKind::Repeat => 3,
+        DetailKind::Reminder => 4,
+        DetailKind::Deadline => 5,
+        DetailKind::Due => 6,
+    }
+}
+
 /// Right-aligned details, each in its own color: the core's parts with their glyphs.
-fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
+fn meta_parts(app: &App, task: &Task, key: &SectionKey) -> Vec<(DetailKind, Span<'static>)> {
     let theme = app.theme();
     let icon_set = app.config().icons;
     let parts = details(task, app.place(), key, app.world(), app.ctx(), app.offset());
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<(DetailKind, Span<'static>)> = Vec::new();
     for part in parts {
         let glyph = match part.kind {
             DetailKind::Checklist => Some(icons::checklist(icon_set)),
@@ -346,10 +375,7 @@ fn meta_spans(app: &App, task: &Task, key: &SectionKey) -> Vec<Span<'static>> {
             DetailKind::Due => Style::new().fg(theme.red),
             _ => Style::new().fg(theme.dim),
         };
-        if !spans.is_empty() {
-            spans.push(Span::raw("  "));
-        }
-        spans.push(Span::styled(text, style));
+        spans.push((part.kind, Span::styled(text, style)));
     }
     spans
 }

@@ -92,7 +92,9 @@ marked rows, a status message and the current `Mode`:
 `Search` (F, "Find"), `Checklist`, `Confirm`, `Keys` (?), `Settings`, `HolidayPrompt`, `Countries`, `Links`.
 
 **A key press** in Normal mode: `keymap::action_for(key)` → `Action` → `App::perform(action, now)` →
-a `Store` call → `reload` rebuilds the cached `World` → the screen is redrawn. Other modes route keys
+a `Store` call → `reload` rebuilds the cached `World` → the screen is redrawn. `reload` reads the
+database (and runs repeats and reminders) only when this window or another wrote, or the minute
+turned; a key that only moves or types rebuilds the view alone. Other modes route keys
 to their editor or picker first. The `?` list runs the same `perform`, so a key and its row in `?`
 can never behave differently.
 
@@ -101,6 +103,8 @@ can never behave differently.
 (`Snapshot::delta_to`, 50 levels), so undo's memory doesn't grow with the list. Undo puts those rows
 back on the current state (`Snapshot::with`) and restores that. If another process wrote since (`data_version` moved), older steps are dropped: only
 what is still safe to undo is kept. Fetched data (holidays) and "reminder already sent" survive undo.
+A restore (and an import) then empties references to rows that no longer exist, as sync does for a
+deleted item: a repeat's copy made after the step stays, as a plain to-do.
 
 **Time** is always passed in (`now`), never read inside `app` or `domain`; `clock.rs` honours
 `OMATODO_NOW` for trying out day changes.
@@ -259,6 +263,8 @@ project's "press n" or "tap +", a typo taken with Tab or with a tap on one of th
 | `core/src/store/tests.rs` | persistence, undo snapshots, migrations |
 | `tests/cli.rs`, `tests/install_blocks.rs` | the command line; installer blocks |
 | `core/src/sync/sim_tests.rs` | convergence simulation: devices with random edits, skewed clocks, crashes, files delivered late and out of order |
+| `src/app/monkey.rs` | the window under random keys, pastes and clock jumps, drawn at random sizes; the database must stay sound (`Store::integrity_check`) |
+| `src/fuzz.rs` | random typed lines, damaged sync files, random sync changes, damaged imports and config files: nothing panics, every list still draws |
 | `tools/e2e/` | the real binary in a pseudo-terminal; the phone and the computer together (see `docs/development.md`) |
 | `ffi/tests/api.rs` | the phone's API without a phone (two phones over one folder in memory) |
 | `android/app/src/test/` | the app's code without a phone: every text size comes from the look |

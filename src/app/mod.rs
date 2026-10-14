@@ -292,6 +292,8 @@ pub struct App {
     /// `data_version` and minute (unix minutes) at the last reload, for ticks.
     seen_version: i64,
     seen_minute: i64,
+    /// This window's own writes as of the last reload (`Store::total_changes`); `None` before the first.
+    seen_changes: Option<i64>,
 }
 
 impl App {
@@ -350,6 +352,7 @@ impl App {
             link_choices: Vec::new(),
             seen_version: 0,
             seen_minute: 0,
+            seen_changes: None,
         };
         app.undo_version = app.store.data_version()?;
         app.reload(now)?;
@@ -975,19 +978,27 @@ impl App {
     fn reload(&mut self, now: DateTime<Local>) -> Result<()> {
         let previous = self.select_id.take().or_else(|| self.selected_task().map(|t| t.id));
         let today = now.date_naive();
-        self.store.run_repeats(today, now.timestamp())?;
-        self.store.promote_due(today, now.timestamp())?;
-        if let Some(notify) = &self.notifier {
-            crate::notify::deliver(&self.store, &self.config, now.naive_local(), |title, body| notify(title, body))?;
+        // The database part only when something was written (here or in another window) or the
+        // minute turned: a key that only moves or types reads nothing and never takes the write lock.
+        let minute = now.timestamp().div_euclid(60);
+        let unchanged = self.seen_changes == Some(self.store.total_changes()?)
+            && !should_reload(self.seen_version, self.store.data_version()?, self.seen_minute, minute);
+        if !unchanged {
+            self.store.run_repeats(today, now.timestamp())?;
+            self.store.promote_due(today, now.timestamp())?;
+            if let Some(notify) = &self.notifier {
+                crate::notify::deliver(&self.store, &self.config, now.naive_local(), |title, body| notify(title, body))?;
+            }
+            self.reload_world()?;
         }
-        self.reload_world()?;
 
         let midnight = today
             .and_hms_opt(0, 0, 0)
             .and_then(|m| m.and_local_timezone(Local).earliest())
             .map_or(now.timestamp(), |m| m.timestamp());
         self.seen_version = self.store.data_version()?;
-        self.seen_minute = now.timestamp().div_euclid(60);
+        self.seen_minute = minute;
+        self.seen_changes = Some(self.store.total_changes()?);
         self.ctx = crate::view::ctx_at(&self.store, today, now.timestamp(), midnight, self.config.logbook)?;
         self.offset = *now.offset();
         self.sidebar = sidebar_entries(&self.world, &self.ctx);
@@ -1463,7 +1474,17 @@ impl App {
     fn on_normal_key(&mut self, key: KeyEvent, now: DateTime<Local>) -> Result<()> {
         match action_for(key) {
             Some(action) => self.perform(action, now),
-            None => Ok(()),
+            // A typed letter that does nothing: say where the keys are (keyboard only, so learning
+            // them is the point).
+            None => {
+                if let KeyCode::Char(c) = key.code
+                    && !key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::ALT)
+                {
+                    self.status = Some(format!("{c} does nothing here · ? lists the keys"));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -2169,3 +2190,5 @@ fn describe_change(from: &[Task], to: &[Task]) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod monkey;

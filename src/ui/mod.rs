@@ -209,13 +209,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             let shown = text::tail(editor.before_cursor(), width / 2);
             cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
+            let examples = if when { "tomorrow · fri 9am · every monday · someday · anytime" } else { "fri · oct 20 · in 3 days · none removes" };
             if editor.text().trim().is_empty() {
                 // Nothing typed yet: what can be typed, and what the to-do has now.
-                let (examples, now) = if when {
-                    ("tomorrow · fri 9am · every monday · someday · anytime", current_when(app, *id))
-                } else {
-                    ("fri · oct 20 · in 3 days · none removes", current_deadline(app, *id))
-                };
+                let now = if when { current_when(app, *id) } else { current_deadline(app, *id) };
                 spans.push(dim(format!("   {examples}")));
                 if let Some(now) = now {
                     spans.push(dim(format!(" · now {now}")));
@@ -233,7 +230,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                         format!("   → {}", crate::capture::describe(&schedule, app.ctx().today)),
                         Style::new().fg(theme.green),
                     )),
-                    Err(_) => spans.push(Span::styled("   ?", Style::new().fg(theme.dim))),
+                    // Still typing, or a word omatodo doesn't know: say so, and what would work
+                    // (after Enter, the error below says it instead).
+                    Err(_) if app.status().is_none() => spans.push(dim(format!("   not a date yet · {examples}"))),
+                    Err(_) => {}
                 }
             }
         }

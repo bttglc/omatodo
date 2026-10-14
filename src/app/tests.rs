@@ -1716,3 +1716,30 @@ fn a_projects_title_stays_text() {
     keys(&mut app, "\n", now);
     assert_eq!(find_kind(&app, "Kitchen tomorrow", Kind::Project).start_date, None);
 }
+
+#[test]
+fn undoing_a_new_repeat_leaves_no_copies_behind() {
+    let now = Local.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).single().unwrap();
+    for typed in ["1nWater plants every 3 days\n", "1nGym\n", "1nGym every day\n"] {
+        let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+        keys(&mut app, typed, now);
+        if typed == "1nGym\n" {
+            // An existing to-do whose title becomes a repeat.
+            keys(&mut app, "i", now);
+            keys(&mut app, " every day\n", now);
+        }
+        app.handle(AppEvent::Tick, now + chrono::Duration::days(1));
+        keys(&mut app, "u", now + chrono::Duration::days(1));
+        assert_eq!(app.store_for_sync().integrity_check().unwrap(), "ok", "after {typed:?} and undo");
+    }
+}
+
+#[test]
+fn a_key_that_does_nothing_says_where_to_find_the_keys() {
+    let now = Local.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).single().unwrap();
+    let mut app = App::new(Store::in_memory().unwrap(), Config::default(), Theme::ansi(), now).unwrap();
+    keys(&mut app, "Z", now);
+    assert_eq!(app.status(), Some("Z does nothing here · ? lists the keys"));
+    keys(&mut app, "j", now);
+    assert_eq!(app.status(), None, "the next key clears it");
+}
