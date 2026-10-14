@@ -2,6 +2,8 @@
 
 A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omatodo recolors live.
 
+GTD® is a trademark of the David Allen Company; omatodo is not affiliated with it.
+
 ## Install on Omarchy
 
 ```bash
@@ -12,25 +14,35 @@ sudo pacman -S --needed rust      # or: mise use -g rust
 This builds omatodo, installs it to `~/.local/bin`, adds it to the app launcher, and sets up:
 
 - **SUPER + SHIFT + T** — omatodo in a floating window
-- **SUPER + ALT + T** — quick entry: one line, Enter saves, Esc closes
+- **SUPER + ALT + T** — quick entry over the screen: one line, Enter saves, Esc closes
 - a systemd user timer (`omatodo-notify`) that checks every minute and shows due reminders (and a daily
   notice of deadlines due) as desktop notifications, and keeps a daily backup
-- **Today on the Omarchy bar**, just before the clock (see below)
+- **the omatodo plugin** for the Omarchy shell: Today on the bar, just before the clock, and quick entry
+  over the screen (see below)
 - **Trigger › To-do** in the Omarchy menu (SUPER + SPACE): quick entry from anywhere
 
 Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`; the menu entry is a
 marked block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`. `./install.sh --no-bind` skips the
-bindings and the menu entry, `--no-bar` skips the bar; `./uninstall.sh` removes everything except your
-to-dos.
+bindings and the menu entry, `--no-bar` skips the plugin (quick entry then opens in a small terminal
+window); `./uninstall.sh` removes everything except your to-dos.
+
+### Quick entry
+
+SUPER + ALT + T, Trigger › To-do in the Omarchy menu and a right-click on Today all run
+`omatodo quick --open`: a card in the middle of the screen, in the Omarchy menu's style, where you type
+one line just as in omatodo. Projects, areas, tags and the schedule light up as you type, the line under
+it says what omatodo understood, Tab completes a name, and a name that doesn't exist yet is asked about
+once. Enter saves and closes, Esc closes, Ctrl+V pastes. Without the Omarchy shell (or with the plugin
+off) the same quick entry opens in a small terminal window instead.
 
 ### On the Omarchy bar
 
 The Today star and how many to-dos are open today (only the star when none are). Hover for Today's list,
 timed ones first with their time; click to open omatodo, right-click to add a to-do. It updates the moment
-anything changes, from omatodo, quick entry or the shell. It is an Omarchy shell plugin (`omatodo.today`):
-move it on the bar like any widget, or turn it off with `omarchy plugin disable omatodo.today` (a re-run
-of `install.sh` leaves it where you put it, and off if you turned it off; the shell keeps the widget
-it loaded, so a changed widget shows after you log in again).
+anything changes, from omatodo, quick entry or the shell. It is part of the Omarchy shell plugin `omatodo`:
+move it on the bar like any widget, or turn the plugin off with `omarchy plugin disable omatodo` (a re-run
+of `install.sh` leaves it where you put it, and off if you turned it off; the shell keeps the plugin
+it loaded, so a changed one shows after you log in again).
 
 On Omarchy with Waybar (before Omarchy 4), add a custom module to `~/.config/waybar/config.jsonc` and
 put `"custom/omatodo"` in one of the `modules-*` lists:
@@ -41,7 +53,7 @@ put `"custom/omatodo"` in one of the `modules-*` lists:
   "return-type": "json",
   "escape": true,
   "on-click": "omarchy-launch-or-focus-tui omatodo",
-  "on-click-right": "omarchy-launch-tui --app-id=org.omarchy.omatodo-quick omatodo quick"
+  "on-click-right": "omatodo quick --open"
 }
 ```
 
@@ -148,7 +160,8 @@ omatodo add Standup weekdays 9:30 #work    # repeating, with a reminder and a ta
 omatodo add --notes "two bags" --when "fri 9am" Groceries
 omatodo add Buy paint +Kitchen             # → into a project (%Area for an area)
 omatodo add --project Kitchen Buy brushes  # the same, no marker needed
-omatodo quick                              # the quick-entry window
+omatodo quick --open                       # quick entry: over the screen on Omarchy, else a window
+omatodo quick                              # quick entry in this terminal
 omatodo bar                                # Today as JSON lines for a bar (--once: just one)
 omatodo notify                             # send due notifications (the systemd timer runs this)
 omatodo sync                               # sync now and say how it went (see Sync)

@@ -71,8 +71,12 @@ Always set `CARGO_TARGET_DIR` there: the shared folder's `target/` holds the Mac
 Screenshots don't work in the VM: check visual changes by eye on its screen. Review screens at
 121×34 (a usual window), quick entry (98×5) and 80×24.
 
-**Omarchy notes:** the bar widget is an Omarchy shell plugin; the shell keeps a plugin's compiled
-QML until the next login, so a changed widget shows only after logging in again. Shell log:
+**Omarchy notes:** the bar widget and quick entry are the Omarchy shell plugin `omatodo`; the shell
+keeps a plugin's compiled QML until the next login, so a changed plugin shows only after logging in
+again. Open quick entry with `omatodo quick --open` and read what it shows with
+`omarchy-shell shell call omatodo cardJson ""`. Keys sent with Hyprland's
+`hyprctl dispatch 'hl.dsp.send_key_state({mods="", key="b", state="down"})'` (then `"up"`) reach it, but
+check first that the screen isn't locked: keys then go to the lock screen. Shell log:
 `journalctl --user -t omarchy-shell`. The Omarchy menu reads
 `~/.config/omarchy/extensions/omarchy-menu.jsonc`, where only whole-line `//` comments are allowed.
 

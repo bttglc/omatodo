@@ -5,7 +5,7 @@ Every key in omatodo. Inside the app, `?` lists them, the ones that work where y
 ## From anywhere on Omarchy
 
 - `Super+Shift+T` — Open omatodo in a floating window
-- `Super+Alt+T` — Quick entry: type one line, Enter saves, Esc closes
+- `Super+Alt+T` — Quick entry over the screen: type one line, Tab completes, Enter saves, Esc closes
 - `Super+Space` — Omarchy menu › Trigger › To-do: quick entry too
 
 ## Lists
@@ -262,7 +262,8 @@ Markers on their own leave the title as it is. A project's title is plain text.
 | `omatodo add --notes "two bags" --when "fri 9am" Groceries` | Notes and a date |
 | `omatodo add Buy paint +Kitchen` | Add, into a project (%Area for an area) |
 | `omatodo add --project Kitchen Brushes` | The same, without a marker |
-| `omatodo quick` | The quick-entry window |
+| `omatodo quick --open` | Quick entry: over the screen on Omarchy, else a small window |
+| `omatodo quick` | Quick entry in this terminal |
 | `omatodo bar` | Today for a bar, as JSON lines (the Omarchy widget runs it) |
 | `omatodo export backup.json` | Everything as JSON (--markdown: a readable outline) |
 | `omatodo --db new.db import backup.json` | Into an empty database |

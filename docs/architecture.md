@@ -12,7 +12,9 @@ omatodo is a single Rust binary (`src/main.rs` parses the command line). The sam
 | Command | What it is | Writes? |
 |---|---|---|
 | `omatodo` | the window: sidebar, list, prompts, pop-ups | yes |
-| `omatodo quick` | the quick-entry window (Super+Alt+T, menu Trigger › To-do) | yes |
+| `omatodo quick --open` | opens quick entry (Super+Alt+T, menu Trigger › To-do, the bar's right click): asks the Omarchy shell to `summon omatodo`, else runs `omatodo quick` in a small terminal window | no |
+| `omatodo quick` | quick entry in a terminal | yes |
+| `omatodo quick --serve` | quick entry for the Omarchy overlay: one JSON line per key in, the whole card out | yes |
 | `omatodo add …` | one to-do from the shell | yes |
 | `omatodo notify` | syncs, then due reminders and the daily deadline notice; run every minute by the systemd timer `omatodo-notify.timer` | yes |
 | `omatodo sync` | one sync round, and how it went | yes |
@@ -51,7 +53,9 @@ src/               the terminal app
   theme/           Omarchy colors, watching for theme changes, the palettes put in the sync folder
   config.rs        config.toml (lossless save)
   keymap.rs        every key, once (KEYS), and key → Action
-  capture.rs       quick entry's window (adding itself is the core's)
+  app/complete.rs  Tab completion of +project %area #tag names (the window and quick entry)
+  capture.rs       quick entry: what is typed, the keys (adding itself is the core's)
+  serve.rs         `quick --serve`: quick entry over JSON lines, for the overlay
   watch.rs         watching the sync folder
   bar.rs notify.rs holidays.rs links.rs update.rs
 ffi/src/           omatodo-ffi: the phone's calls (UniFFI)
@@ -148,8 +152,17 @@ chosen) and the app picks by the phone's dark mode.
 
 `install.sh` builds and installs the binary, the desktop entry and icons, Hyprland key bindings
 (managed blocks written by `packaging/blocks.sh`, tested in `tests/install_blocks.rs`), the
-notification timer, the bar widget (an Omarchy shell plugin, `packaging/omarchy/omatodo.today/`,
-fed by `omatodo bar`) and the Omarchy menu entry. `uninstall.sh` removes them.
+notification timer, the Omarchy shell plugin `omatodo` (`packaging/omarchy/omatodo/`) and the Omarchy
+menu entry. `uninstall.sh` removes them.
+
+The plugin has two parts. The bar widget (`BarWidget.qml`) shows Today from `omatodo bar`. The quick-entry
+overlay (`QuickEntry.qml`) draws a card and nothing else: it starts `omatodo quick --serve` when summoned,
+sends it every key as a JSON line, and draws the card it answers with (`ui::Card`: the text, its colored
+pieces, the cursor in UTF-16 units, the lines under it, the keys, and `done` when it is over). The card
+is built by `ui::card` from the same parts the terminal's `draw_quick` uses, and the keys go through the
+same `capture::Quick`, so the window and the overlay can't drift apart. After a saved to-do the process
+syncs on its way out; the overlay has already closed. `cardJson()` returns the card on screen, for
+checks through `omarchy-shell shell call omatodo cardJson`.
 
 ## 10. Rules every change keeps
 
