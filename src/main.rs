@@ -21,11 +21,12 @@ use omatodo::ui::{self, UiState};
 const USAGE: &str = "\
 omatodo — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omatodo [--db PATH] [quick | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omatodo [--db PATH] [quick [--serve] | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
+  quick --serve  Quick entry for the Omarchy overlay: keys in, the card out, as JSON lines
   add TITLE…     Add a to-do, read like a title typed in omatodo: +project %area #tag anywhere,
                  a schedule at the end (\"Standup weekdays 9:30 by fri\"), or pass --when;
                  --project / --area file it without a marker
@@ -56,6 +57,7 @@ enum Command {
     Notify { db: Option<PathBuf> },
     Sync { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
+    QuickServe { db: Option<PathBuf> },
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
     Import { db: Option<PathBuf>, file: PathBuf },
@@ -75,7 +77,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
             "notify" => notify = true,
             "sync" => return Ok(Command::Sync { db }),
-            "quick" => quick = true,
+            "quick" => {
+                quick = true;
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--serve" => return Ok(Command::QuickServe { db }),
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        other => return Err(format!("quick takes --serve (got {other})")),
+                    }
+                }
+            }
             "export" => {
                 let (mut markdown, mut file) = (false, None);
                 for arg in args.by_ref() {
@@ -163,6 +174,7 @@ fn main() -> ExitCode {
         Command::Import { db, file } => import(db, &file),
         Command::Bar { db, once } => bar(db, once),
         Command::Quick { db } => quick(db),
+        Command::QuickServe { db } => quick_serve(db),
         Command::Add { db, title, notes, when, project, area } => {
             let entry = omatodo::capture::Entry {
                 title: &title,
@@ -391,6 +403,30 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// Quick entry for the Omarchy overlay: the same `Quick` as the window, over stdin and stdout.
+fn quick_serve(db: Option<PathBuf>) -> Result<()> {
+    use omatodo::serve::{serve, Done, Session, DEFAULT_WIDTH};
+
+    let clock = Clock::from_env().map_err(anyhow::Error::msg)?;
+    let path = db_path(db)?;
+    let store = Store::open(&path)?;
+    let config = Config::load().0;
+    let (theme, _) = Theme::load_choice(config.shown_theme(system_light(&config)).as_deref());
+    let places = omatodo::capture::places(&store)?;
+    let quick = omatodo::capture::Quick { order: config.date_order, places, ..omatodo::capture::Quick::default() };
+    let mut session = Session { quick, store: &store, theme, width: DEFAULT_WIDTH };
+    let clipboard = || {
+        let out = std::process::Command::new("wl-paste").arg("--no-newline").output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let done = serve(&mut session, std::io::stdin().lock(), std::io::stdout().lock(), &|| clock.now(), &clipboard)?;
+    // The overlay has closed by now; the new to-do goes to the other devices on the way out.
+    if done == Some(Done::Saved) {
+        send_before_exit(&store, &path, clock.now());
+    }
+    Ok(())
 }
 
 /// Sends due reminders once and exits.
@@ -678,6 +714,15 @@ fn spawn_ticker(tx: mpsc::Sender<AppEvent>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quick_takes_its_options_and_the_db_after_it() {
+        let parse = |args: &[&str]| super::parse_args(args.iter().map(|a| a.to_string()));
+        assert!(matches!(parse(&["quick", "--db", "x.db"]), Ok(super::Command::Quick { db: Some(_) })));
+        assert!(matches!(parse(&["quick", "--serve"]), Ok(super::Command::QuickServe { db: None })));
+        assert!(matches!(parse(&["--db", "x.db", "quick", "--serve"]), Ok(super::Command::QuickServe { db: Some(_) })));
+        assert!(parse(&["quick", "--frob"]).is_err());
+    }
+
     #[test]
     fn notes_for_the_editor_are_private_and_never_reuse_a_name() {
         let dir = tempfile::tempdir().unwrap();

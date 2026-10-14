@@ -6,6 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, Local};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
+use crate::app::complete::Completion;
 use crate::app::editor::{EditOutcome, LineEditor};
 use crate::domain::day::Day;
 use crate::domain::parse::DateOrder;
@@ -29,6 +30,8 @@ pub struct Quick {
     pub places: Places,
     /// Enter was pressed on a line that creates something; the next Enter creates it.
     pub asking: bool,
+    /// Tab completion of the name before the cursor.
+    pub completion: Completion,
 }
 
 impl Quick {
@@ -78,6 +81,11 @@ impl Quick {
         if key.code == KeyCode::Esc {
             return Ok(QuickOutcome::Quit);
         }
+        if key.code == KeyCode::Tab {
+            self.completion.complete(&mut self.editor, &self.places, now.date_naive(), self.order);
+            return Ok(QuickOutcome::Continue);
+        }
+        self.completion.reset();
         match self.editor.handle(key) {
             EditOutcome::Submit(text) if text.trim().is_empty() => Ok(QuickOutcome::Quit),
             EditOutcome::Submit(text) => {
@@ -186,5 +194,22 @@ mod tests {
         let mut empty = Quick::default();
         assert_eq!(empty.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store, now()).unwrap(), QuickOutcome::Quit);
         assert_eq!(empty.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store, now()).unwrap(), QuickOutcome::Quit);
+    }
+
+    #[test]
+    fn tab_completes_and_cycles_names() {
+        let store = Store::in_memory().unwrap();
+        let places = Places { projects: vec![(1, "Kitchen".into(), None), (2, "Kids".into(), None)], ..Places::default() };
+        let mut quick = Quick { places, ..Quick::default() };
+        let press = |quick: &mut Quick, code: KeyCode| quick.handle(KeyEvent::new(code, KeyModifiers::NONE), &store, now()).unwrap();
+        for c in "Paint +Ki".chars() {
+            press(&mut quick, KeyCode::Char(c));
+        }
+        assert_eq!(press(&mut quick, KeyCode::Tab), QuickOutcome::Continue);
+        let first = quick.editor.text().to_string();
+        assert!(first == "Paint +Kitchen" || first == "Paint +Kids", "{first}");
+        press(&mut quick, KeyCode::Tab);
+        assert_ne!(quick.editor.text(), first, "a second Tab shows the next name");
+        assert!(["Paint +Kitchen", "Paint +Kids"].contains(&quick.editor.text()));
     }
 }

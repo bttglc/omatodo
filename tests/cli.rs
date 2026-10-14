@@ -343,3 +343,27 @@ fn a_hung_sync_folder_never_stops_a_reminder_or_an_add() {
     let store = omatodo::store::Store::open(&db).unwrap();
     assert!(store.all_tasks().unwrap().iter().any(|t| t.title == "Call mom" && t.reminded_on.is_some()), "the reminder was given");
 }
+
+#[test]
+fn quick_serve_adds_and_exits() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omatodo.db");
+    let mut child = omatodo_fresh(dir.path())
+        .args(["--db", db.to_str().unwrap(), "quick", "--serve"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"{\"paste\":\"Water plants\"}\n{\"key\":\"Enter\"}\n").unwrap();
+    let lines: Vec<String> = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap).collect();
+    assert!(lines.last().unwrap().contains("\"done\":\"saved\""), "{lines:?}");
+    assert!(child.wait().unwrap().success());
+    let export = omatodo(&["--db", db.to_str().unwrap(), "export"]);
+    assert!(String::from_utf8_lossy(&export.stdout).contains("Water plants"));
+
+    let out = omatodo_fresh(dir.path()).args(["--db", db.to_str().unwrap(), "quick", "--serve"]).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1, "one card, then the end of the input ends it");
+}

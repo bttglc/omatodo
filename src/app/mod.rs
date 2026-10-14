@@ -1,6 +1,7 @@
 //! Application state: which place is shown, the cursor, the input mode, and how key presses
 //! become store changes. The clock is passed in so behavior across midnight is testable.
 
+pub mod complete;
 pub mod editor;
 pub mod picker;
 pub mod settings;
@@ -237,8 +238,8 @@ pub struct App {
     /// `Store::data_version` the undo/redo steps belong to: once another window has written, a step
     /// could undo that window's change to the same row.
     undo_version: i64,
-    /// Tab completion in progress: where the marker starts, the choices, which one is shown.
-    tab_cycle: Option<(usize, Vec<String>, usize)>,
+    /// Tab completion in progress.
+    completion: complete::Completion,
     /// Enter was pressed on a new to-do that creates something; the next Enter creates it.
     asking: bool,
     /// Pasted text waiting for the answer to "Create …?".
@@ -320,7 +321,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             undo_version: 0,
-            tab_cycle: None,
+            completion: complete::Completion::default(),
             asking: false,
             pending_paste: None,
             discard_armed: false,
@@ -1194,7 +1195,7 @@ impl App {
                     self.mode = Mode::EditTitle(editor, target);
                     return Ok(());
                 }
-                self.tab_cycle = None;
+                self.completion.reset();
                 match editor.handle(key) {
                     EditOutcome::Continue => {
                         self.mode = Mode::EditTitle(editor, target);
@@ -1419,32 +1420,8 @@ impl App {
 
     /// Tab after `+ki`: replace the marker with the first matching name; Tab again cycles.
     fn complete_marker(&mut self, editor: &mut LineEditor) {
-        let before = editor.before_cursor();
-        if let Some((start, choices, shown)) = self.tab_cycle.take()
-            && before.get(start..) == Some(choices[shown].as_str())
-        {
-            let next = (shown + 1) % choices.len();
-            editor.replace_before_cursor(start, &choices[next]);
-            self.tab_cycle = Some((start, choices, next));
-            return;
-        }
-        let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
-        let choices = title::completions(&before[start..], &Places::from_world(&self.world));
-        if let Some(first) = choices.first() {
-            editor.replace_before_cursor(start, first);
-            self.tab_cycle = Some((start, choices, 0));
-            return;
-        }
-        // Nothing to complete here: take a did-you-mean name instead.
-        let parsed = self.parse_title(editor.text());
-        if let Some((new, (name, range))) = parsed.new_names.iter().find_map(|n| n.suggestion.clone().map(|s| (n, s))) {
-            let sigil = match new.kind {
-                title::SpanKind::Area => '%',
-                title::SpanKind::Tag => '#',
-                _ => '+',
-            };
-            editor.replace_range(range, &format!("{sigil}{name}"));
-        }
+        let places = Places::from_world(&self.world);
+        self.completion.complete(editor, &places, self.ctx.today, self.config.date_order);
     }
 
     /// Pasted text goes into whatever is being typed; it is never read as keys.

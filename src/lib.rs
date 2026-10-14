@@ -6,6 +6,7 @@ pub mod holidays;
 pub mod keymap;
 pub mod links;
 pub mod notify;
+pub mod serve;
 pub mod theme;
 pub mod ui;
 pub mod update;
