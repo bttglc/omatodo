@@ -89,7 +89,8 @@ when one of them returned `true`. An idle window writes nothing to the terminal 
 marked rows, a status message and the current `Mode`:
 
 `Normal`, `EditTitle`, `EditNotes`, `When`, `Deadline`, `Repeat`, `Filter`, `Prompt`, `Move`, `TagPick`,
-`Search` (F, "Find"), `Checklist`, `Confirm`, `Keys` (?), `Settings`, `HolidayPrompt`, `Countries`, `Links`.
+`Search` (F, "Find"), `Checklist`, `Confirm`, `Keys` (?), `Settings`, `HolidayPrompt`, `Countries`,
+`Links`.
 
 **A key press** in Normal mode: `keymap::action_for(key)` → `Action` → `App::perform(action, now)` →
 a `Store` call → `reload` rebuilds the cached `World` → the screen is redrawn. `reload` reads the
@@ -101,10 +102,11 @@ can never behave differently.
 **Undo/redo** (`App::recording`): before each action the whole user data is snapshotted
 (`Store::snapshot`); if the action changed anything, only what it changed is kept as the step
 (`Snapshot::delta_to`, 50 levels), so undo's memory doesn't grow with the list. Undo puts those rows
-back on the current state (`Snapshot::with`) and restores that. If another process wrote since (`data_version` moved), older steps are dropped: only
-what is still safe to undo is kept. Fetched data (holidays) and "reminder already sent" survive undo.
-A restore (and an import) then empties references to rows that no longer exist, as sync does for a
-deleted item: a repeat's copy made after the step stays, as a plain to-do.
+back on the current state (`Snapshot::with`) and restores that. If another process wrote since
+(`data_version` moved), older steps are dropped: only what is still safe to undo is kept. Fetched data
+(holidays) and "reminder already sent" survive undo. A restore (and an import) then empties references
+to rows that no longer exist, as sync does for a deleted item: a repeat's copy made after the step
+stays, as a plain to-do.
 
 **Time** is always passed in (`now`), never read inside `app` or `domain`; `clock.rs` honours
 `OMATODO_NOW` for trying out day changes.
@@ -116,7 +118,8 @@ deleted item: a repeat's copy made after the step stays, as a plain to-do.
   in any order). The new-row line, an edited to-do's title (`capture::edit`), quick entry,
   `omatodo add` and the When prompt all use it.
 - `parse.rs` (dates and times), `repeat.rs` (repeat rules and next dates), `when.rs` (When actions,
-  promotion into Today), `sections.rs` (Upcoming, Logbook, area and project headers), `sidebar.rs` (places).
+  promotion into Today), `sections.rs` (Upcoming, Logbook, area and project headers), `sidebar.rs`
+  (places).
 - `world.rs`: everything loaded at once, with lookups for projects, areas, headings and tags.
 
 ## 6. Storage (`store/`)
@@ -159,14 +162,14 @@ chosen) and the app picks by the phone's dark mode.
 notification timer, the Omarchy shell plugin `omatodo` (`packaging/omarchy/omatodo/`) and the Omarchy
 menu entry. `uninstall.sh` removes them.
 
-The plugin has two parts. The bar widget (`BarWidget.qml`) shows Today from `omatodo bar`. The quick-entry
-overlay (`QuickEntry.qml`) draws a card and nothing else: it starts `omatodo quick --serve` when summoned,
-sends it every key as a JSON line, and draws the card it answers with (`ui::Card`: the text, its colored
-pieces, the cursor in UTF-16 units, the lines under it, the keys, and `done` when it is over). The card
-is built by `ui::card` from the same parts the terminal's `draw_quick` uses, and the keys go through the
-same `capture::Quick`, so the window and the overlay can't drift apart. After a saved to-do the process
-syncs on its way out; the overlay has already closed. `cardJson()` returns the card on screen, for
-checks through `omarchy-shell shell call omatodo cardJson`.
+The plugin has two parts. The bar widget (`BarWidget.qml`) shows Today from `omatodo bar`. The
+quick-entry overlay (`QuickEntry.qml`) draws a card and nothing else: it starts `omatodo quick --serve`
+when summoned, sends it every key as a JSON line, and draws the card it answers with (`ui::Card`: the
+text, its colored pieces, the cursor in UTF-16 units, the lines under it, the keys, and `done` when it
+is over). The card is built by `ui::card` from the same parts the terminal's `draw_quick` uses, and the
+keys go through the same `capture::Quick`, so the window and the overlay can't drift apart. After a
+saved to-do the process syncs on its way out; the overlay has already closed. `cardJson()` returns the
+card on screen, for checks through `omarchy-shell shell call omatodo cardJson`.
 
 ## 10. Rules every change keeps
 
@@ -216,29 +219,27 @@ project's "press n" or "tap +", a typo taken with Tab or with a tap on one of th
   phone implements: `FolderStorage` (the picked folder) and `KeySafe`, adapted to the core's
   `sync::storage` traits.
 - **`android/`:** `CoreWorker` is the one thread that calls the core (screens observe its state);
-  `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists,
-  areas, projects with their progress; a dragged + makes a project, a dragged project lands by
-  `place_project`) and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the +
-  button and where a drag would drop (each row says where a to-do dropped below it goes,
-  `RowView.drop_below`, so the rule is the core's); `TypedRow.kt` the new to-do typed in place;
-  `OpenTodo.kt` a to-do opened in place (title and notes saved when it closes), `Checklist.kt` its
-  checklist; `Choosers.kt`
-  When, Deadline, Tags and Move for one to-do or a selection; `Swipes.kt` the swipes, the
-  long-press drag (`move_row` places it with the same rule as a dropped +) and the selection bar;
-  `Search.kt` search (the core's Find ranking, `search`) and the pull that opens it;
-  `MainActivity` takes shared text, the New to-do shortcut and the widget's tap; `TodayWidget.kt`
-  the Today widget (drawn again after every refresh, sync round and alarm);
-  `Share.kt` export and backups through the share sheet (a `FileProvider` over `files/share/`
-  only); `Damage.kt` the screen for a damaged database (kept, shareable, set
-  aside to start over; background work skips while it can't be opened); `Settings.kt` the phone's own settings (stored as `phone_*` settings, never synced; the FFI feeds
-  them to the same rules the computer's settings feed); `SyncScreen.kt` setup and Settings › Sync;
-  `SyncWork` a background round every 15 minutes (WorkManager); `Reminders.kt` an exact alarm at
-  the core's `next_alarm`, a sync round and `ring` when it goes off (notifications with Done and
-  Open), and the alarm set again after a reboot or an update. `DocumentFolder` reaches the picked
-  folder through Android's document API (only the phone's own storage: whole files, renames);
-  `KeystoreSafe` seals the folder key with a key store key; `SwitchableFolder` lets the core keep
-  one storage while the folder is picked later. `Palette.kt` maps a computer's Omarchy palette to
-  Material's roles exactly.
+  `App.kt` routes between home, a list and settings (Back returns); `Home.kt` draws home (lists, areas,
+  projects with their progress; a dragged + makes a project, a dragged project lands by `place_project`)
+  and Settings › Theme; `ListScreen.kt` a list; `PlusButton.kt` the + button and where a drag would drop
+  (each row says where a to-do dropped below it goes, `RowView.drop_below`, so the rule is the core's);
+  `TypedRow.kt` the new to-do typed in place; `OpenTodo.kt` a to-do opened in place (title and notes
+  saved when it closes), `Checklist.kt` its checklist; `Choosers.kt` When, Deadline, Tags and Move for
+  one to-do or a selection; `Swipes.kt` the swipes, the long-press drag (`move_row` places it with the
+  same rule as a dropped +) and the selection bar; `Search.kt` search (the core's Find ranking,
+  `search`) and the pull that opens it; `MainActivity` takes shared text, the New to-do shortcut and the
+  widget's tap; `TodayWidget.kt` the Today widget (drawn again after every refresh, sync round and
+  alarm); `Share.kt` export and backups through the share sheet (a `FileProvider` over `files/share/`
+  only); `Damage.kt` the screen for a damaged database (kept, shareable, set aside to start over;
+  background work skips while it can't be opened); `Settings.kt` the phone's own settings (stored as
+  `phone_*` settings, never synced; the FFI feeds them to the same rules the computer's settings feed);
+  `SyncScreen.kt` setup and Settings › Sync; `SyncWork` a background round every 15 minutes
+  (WorkManager); `Reminders.kt` an exact alarm at the core's `next_alarm`, a sync round and `ring` when
+  it goes off (notifications with Done and Open), and the alarm set again after a reboot or an update.
+  `DocumentFolder` reaches the picked folder through Android's document API (only the phone's own
+  storage: whole files, renames); `KeystoreSafe` seals the folder key with a key store key;
+  `SwitchableFolder` lets the core keep one storage while the folder is picked later. `Palette.kt` maps
+  a computer's Omarchy palette to Material's roles exactly.
 - **The look:** the phone draws as the terminal does. `Look.kt` holds Omarchy's font (JetBrains
   Mono Nerd Font Mono, cut down to what omatodo draws, in `res/font/`), the terminal's glyphs and
   their colors (`src/ui/icons.rs`, `theme::list_color`), and the shared pieces: the title line,
