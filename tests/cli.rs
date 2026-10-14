@@ -431,3 +431,28 @@ fn open_with_another_database_uses_the_window() {
     let launched = std::fs::read_to_string(dir.path().join("omarchy-launch-tui.log")).unwrap();
     assert_eq!(launched.trim(), format!("--app-id=org.omarchy.omatodo-quick {} --db /tmp/other.db quick", env!("CARGO_BIN_EXE_omatodo")));
 }
+
+#[test]
+fn a_damaged_database_says_where_the_backups_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omatodo.db");
+    std::fs::write(&db, b"SQLite format 3\0 and then nothing that makes sense, for a while longer").unwrap();
+    let out = omatodo(&["--db", db.to_str().unwrap(), "add", "x"]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("can't be read") && said.contains(&dir.path().join("backups").display().to_string()), "{said}");
+    assert!(!said.contains("Error code"), "{said}");
+}
+
+#[test]
+fn a_read_only_database_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("omatodo.db");
+    assert!(omatodo(&["--db", db.to_str().unwrap(), "add", "first"]).status.success());
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = omatodo(&["--db", db.to_str().unwrap(), "add", "second"]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("can't write to") && said.contains("omatodo.db"), "{said}");
+}

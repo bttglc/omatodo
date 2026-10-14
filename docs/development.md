@@ -29,6 +29,19 @@ OMATODO_SIM_SEEDS=60 cargo test converges_with_trimming
 
 A failure prints its seed (`OMATODO_SIM_SEED=<n>` reruns it, `OMATODO_SIM_DEBUG=1` explains the first
 item that differs). Run the trimming one on Omarchy too: the VM meets histories the Mac doesn't.
+
+Two more random tests run a few seeds with every `cargo test`; before a release, run many in a
+release build (a few minutes each):
+
+```bash
+OMATODO_MONKEY_SEEDS=300 cargo test --release monkey   # the window under random keys, at random sizes
+OMATODO_FUZZ_SEEDS=300 cargo test --release fuzz::     # random typed lines, sync files and changes, imports, config
+```
+
+The monkey's failures name a seed (`OMATODO_MONKEY_SEED=<n>` reruns one; `OMATODO_MONKEY_DEBUG=1` checks
+the database after every step and prints the last keys); `OMATODO_FUZZ_DEBUG=1` checks after every batch
+of sync changes. Both also check the database with `Store::integrity_check` (SQLite's own check and
+every reference between rows).
 Rust 2024 edition; dependencies are in `Cargo.toml`; add one only when it earns its weight (the
 project stays light).
 

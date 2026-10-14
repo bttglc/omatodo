@@ -219,6 +219,28 @@ pub enum OrderField {
 /// Gap left between consecutive manual positions.
 pub const INDEX_STEP: i64 = 10;
 
+/// What a person can do about a database error, in plain words: a file that can't be read (the
+/// daily backups are next to it) or one that can't be written. `None` for anything else.
+pub fn explain(error: &anyhow::Error, path: &Path) -> Option<String> {
+    let code = error.chain().find_map(|cause| match cause.downcast_ref::<rusqlite::Error>() {
+        Some(rusqlite::Error::SqliteFailure(failure, _)) => Some(failure.code),
+        _ => None,
+    })?;
+    let backups = path.parent().unwrap_or(Path::new(".")).join("backups");
+    match code {
+        rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt => Some(format!(
+            "{} can't be read: it is damaged or isn't omatodo's. The daily backups are in {}; with omatodo closed, copy the newest over it.",
+            path.display(),
+            backups.display()
+        )),
+        rusqlite::ErrorCode::ReadOnly | rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::PermissionDenied => Some(format!(
+            "omatodo can't write to {}: check that the file and its folder are yours and not read-only.",
+            path.display()
+        )),
+        _ => None,
+    }
+}
+
 /// Empties references to rows that no longer exist, as sync does for a deleted item: a to-do keeps
 /// its place without the project, area, heading or repeat; tags on a missing to-do or of a missing
 /// tag, and checklist items of a missing to-do, go.
