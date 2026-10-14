@@ -1107,3 +1107,13 @@ fn a_short_title_is_never_cut_for_its_details() {
     let row = screen.lines().find(|l| l.contains("Weekdays") || l.contains("Stan")).unwrap();
     assert!(row.contains("Standup"), "{row}");
 }
+
+#[test]
+fn a_rejected_date_shows_the_error_whole_instead_of_the_hint() {
+    let mut app = seeded();
+    keys(&mut app, "wblorp\n");
+    let screen = render(&app, 110, 20);
+    let status = screen.lines().last().unwrap();
+    assert!(status.contains("Unrecognized date: blorp · try tomorrow, fri, oct 20 or in 3 days") || status.contains("Unrecognized date: blorp · try tomorrow, fri 9am or every monday"), "{status}");
+    assert!(!status.contains("not a date yet"), "{status}");
+}

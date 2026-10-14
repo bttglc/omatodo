@@ -230,8 +230,10 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
                         format!("   → {}", crate::capture::describe(&schedule, app.ctx().today)),
                         Style::new().fg(theme.green),
                     )),
-                    // Still typing, or a word omatodo doesn't know: say so, and what would work.
-                    Err(_) => spans.push(dim(format!("   not a date yet · {examples}"))),
+                    // Still typing, or a word omatodo doesn't know: say so, and what would work
+                    // (after Enter, the error below says it instead).
+                    Err(_) if app.status().is_none() => spans.push(dim(format!("   not a date yet · {examples}"))),
+                    Err(_) => {}
                 }
             }
         }
