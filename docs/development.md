@@ -61,7 +61,7 @@ The real target is Omarchy, tested in a "Try Omarchy" virtual machine reachable 
 ssh -p 2222 bttglc@127.0.0.1
 ```
 
-The repository is shared into the VM at `~/omatodo`. In the VM:
+The repository is shared into the VM (below as `~/omatodo`; use your share's folder). In the VM:
 
 ```bash
 cd ~/omatodo
@@ -127,10 +127,15 @@ tools/android/setup.sh
 - **Reminders:** `RemindersTest` waits for a real alarm (about a minute); the notification
   permission is granted to the tests, so the system's own prompt is checked by hand on a fresh
   install.
-- **Robustness:** on a fresh app (`adb shell pm clear io.github.bttglc.omatodo`), run
-  `RobustnessTest#rotationAndRecreationKeepEverything` (it keeps three to-dos), then
-  `adb shell monkey -p io.github.bttglc.omatodo --throttle 50 -v 5000`, then
-  `adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omatodo.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omatodo.test/androidx.test.runner.AndroidJUnitRunner`.
+- **Robustness:** on a fresh app, keep three to-dos through a rotation, let the monkey loose, then
+  check they are still there:
+
+  ```bash
+  adb shell pm clear io.github.bttglc.omatodo
+  ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.bttglc.omatodo.RobustnessTest#rotationAndRecreationKeepEverything
+  adb shell monkey -p io.github.bttglc.omatodo --throttle 50 -v 5000
+  adb shell am instrument -w -e monkey 1 -e class io.github.bttglc.omatodo.RobustnessTest#stillThereAfterMonkey io.github.bttglc.omatodo.test/androidx.test.runner.AndroidJUnitRunner
+  ```
 
 ## Keeping documents current
 
@@ -138,7 +143,8 @@ Documentation is part of the change, in the same commit or branch:
 
 | Document | Update when |
 |---|---|
-| `README.md` | anything a user sees: keys, commands, settings, install, the phone app |
+| `README.md` | anything a user sees on the computer: keys, commands, settings, install, sync |
+| `docs/phone.md` | anything a user sees on the phone |
 | `docs/cheatsheet.md` | any key or typed syntax changes |
 | `docs/architecture.md` | a module, process, boundary or invariant changes |
 | `docs/list-rules.md` | which list shows what, or the order, changes |

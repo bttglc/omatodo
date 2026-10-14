@@ -248,9 +248,10 @@ Every key in omatodo. Inside the app, `?` lists them, the ones that work where y
 | `Score +1 for this` | Stays as typed: a marker starting with a digit is just text |
 | `Call Tom` | Stays: short forms like tom, fri, +3 or 3d count only next to a clear word (Call Tom fri 9am) |
 
-Editing a to-do's title (`i`) reads the line the same way: `Buy paint +Kitchen #errands tomorrow` moves it to Kitchen,
-adds the errands tag to the ones it has, and schedules it for tomorrow. Whatever the line leaves out stays as it was.
-Markers on their own leave the title as it is. A project's title is plain text.
+Editing a to-do's title (`i`) reads the line the same way: `Buy paint +Kitchen #errands tomorrow` moves
+it to Kitchen, adds the errands tag to the ones it has, and schedules it for tomorrow. Whatever the line
+leaves out stays as it was. Markers on their own leave the title as it is. A project's title is plain
+text.
 
 ## From the shell
 
@@ -270,10 +271,15 @@ Markers on their own leave the title as it is. A project's title is plain text.
 | `omatodo --db ~/test.db` | Use another database |
 | `OMATODO_NOW=2026-10-12T09:00 omatodo` | Pretend it is another time |
 
-While you type a new to-do or edit one, what omatodo recognized is colored (projects and areas, tags, the schedule) and the line under it says what it understood; until it recognizes something, it shows what you can write.
+While you type a new to-do or edit one, what omatodo recognized is colored (projects and areas, tags,
+the schedule) and the line under it says what it understood; until it recognizes something, it shows
+what you can write.
 
-A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time ahead of the rest of its day.
+A to-do with a day and a time reads like an appointment: the time comes first, and it sorts by time
+ahead of the rest of its day.
 
-A deadline (`!`) takes the same dates, except anytime, someday and inbox; leave it empty or type `none` to remove it.
+A deadline (`!`) takes the same dates, except anytime, someday and inbox; leave it empty or type `none`
+to remove it.
 
-Pick how you write numeric dates in `~/.config/omatodo/config.toml`: `date_format = "DD-MM-YYYY"` (or `"MM-DD-YYYY"`; the default is `"YYYY-MM-DD"`). Restart omatodo after changing it.
+Pick how you write numeric dates in `~/.config/omatodo/config.toml`: `date_format = "DD-MM-YYYY"` (or
+`"MM-DD-YYYY"`; the default is `"YYYY-MM-DD"`). Restart omatodo after changing it.

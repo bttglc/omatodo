@@ -1,7 +1,8 @@
 # List rules
 
-How omatodo decides what each list shows, and in what order. The code is `core/src/domain/rules.rs` (membership and order) and `core/src/domain/when.rs` (scheduling),
-and neither reads the clock or the database: everything comes in through `Ctx` and `World`.
+How omatodo decides what each list shows, and in what order. The code is `core/src/domain/rules.rs`
+(membership and order) and `core/src/domain/when.rs` (scheduling), and neither reads the clock or the
+database: everything comes in through `Ctx` and `World`.
 
 ## 1. The fields that decide
 

@@ -20,12 +20,12 @@ omatodo-sync/
     removed/<device-id>.age     devices this device removed (encrypted, see below)
 ```
 
-A file is written under a temporary name (`.tmp-…`) and renamed when complete; readers ignore names
-they don't know. A temporary file more than an hour old in a device's own folder is a write that was
-cut off; that device removes it during its next round. A phone can't replace a file in one step: it removes the old one first, so a
-rewritten file (`device.age`, `checkpoint.age`, `theme.age`) can be missing for a moment, never
-partial; readers take that as not there yet. Only the device a folder belongs to writes in it (a remover also deletes the removed
-device's folder).
+A file is written under a temporary name (`.tmp-…`) and renamed when complete; readers ignore names they
+don't know. A temporary file more than an hour old in a device's own folder is a write that was cut off;
+that device removes it during its next round. A phone can't replace a file in one step: it removes the
+old one first, so a rewritten file (`device.age`, `checkpoint.age`, `theme.age`) can be missing for a
+moment, never partial; readers take that as not there yet. Only the device a folder belongs to writes in
+it (a remover also deletes the removed device's folder).
 
 Only what opens with the folder key is acted on: someone who can write in the synced folder but
 has no passphrase can't remove a device or start another list. A removal mark is JSON,
@@ -141,9 +141,9 @@ device without a gap.
 
 JSON, written by a computer when the colors it shows change:
 `{"version":1,"current":"tokyo-night","palettes":{"tokyo-night":{"background":"#1a1b26","accent":"#7aa2f7",…},…}}`.
-`palettes` holds every installed Omarchy theme's `colors.toml` colors exactly as written (only
-`#rrggbb` values); `current` names the one omatodo shows there. A phone follows the most recently
-active computer's `current` palette, or one the person picks; nothing else uses these files.
+`palettes` holds every installed Omarchy theme's `colors.toml` colors exactly as written (only `#rrggbb`
+values); `current` names the one omatodo shows there. A phone follows the most recently active
+computer's `current` palette, or one the person picks; nothing else uses these files.
 
 ## Trimming
 

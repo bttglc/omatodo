@@ -1,6 +1,13 @@
 # omatodo
 
-A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with `omarchy-theme-set` and omatodo recolors live.
+A keyboard-only GTD to-do list for the terminal that **wears your Omarchy theme**. Switch themes with
+`omarchy-theme-set` and omatodo recolors live.
+
+- **One line says it all:** `Standup +Work #calls weekdays 9:30 by fri` files, tags, schedules and
+  repeats a to-do, and omatodo shows what it understood while you type.
+- **Part of Omarchy:** Today on the bar, quick entry over the screen, reminders as notifications.
+- **Yours:** a local file, no account, no server; sync through a folder you already sync, encrypted,
+  with an Android app for the phone.
 
 GTD® is a trademark of the David Allen Company; omatodo is not affiliated with it.
 
@@ -21,9 +28,9 @@ This builds omatodo, installs it to `~/.local/bin`, adds it to the app launcher,
   over the screen (see below)
 - **Trigger › To-do** in the Omarchy menu (SUPER + SPACE): quick entry from anywhere
 
-Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`; the menu entry is a
-marked block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`. `./install.sh --no-bind` skips the
-bindings and the menu entry, `--no-bar` skips the plugin (quick entry then opens in a small terminal
+Hyprland changes are marked blocks in `~/.config/hypr/bindings.lua` and `hyprland.lua`; the menu entry
+is a marked block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`. `./install.sh --no-bind` skips
+the bindings and the menu entry, `--no-bar` skips the plugin (quick entry then opens in a small terminal
 window); `./uninstall.sh` removes everything except your to-dos.
 
 ### Quick entry
@@ -38,11 +45,11 @@ off) the same quick entry opens in a small terminal window instead.
 ### On the Omarchy bar
 
 The Today star and how many to-dos are open today (only the star when none are). Hover for Today's list,
-timed ones first with their time; click to open omatodo, right-click to add a to-do. It updates the moment
-anything changes, from omatodo, quick entry or the shell. It is part of the Omarchy shell plugin `omatodo`:
-move it on the bar like any widget, or turn the plugin off with `omarchy plugin disable omatodo` (a re-run
-of `install.sh` leaves it where you put it, and off if you turned it off; the shell keeps the plugin
-it loaded, so a changed one shows after you log in again).
+timed ones first with their time; click to open omatodo, right-click to add a to-do. It updates the
+moment anything changes, from omatodo, quick entry or the shell. It is part of the Omarchy shell plugin
+`omatodo`: move it on the bar like any widget, or turn the plugin off with `omarchy plugin disable
+omatodo` (a re-run of `install.sh` leaves it where you put it, and off if you turned it off; the shell
+keeps the plugin it loaded, so a changed one shows after you log in again).
 
 On Omarchy with Waybar (before Omarchy 4), add a custom module to `~/.config/waybar/config.jsonc` and
 put `"custom/omatodo"` in one of the `modules-*` lists:
@@ -73,9 +80,9 @@ Every list follows simple rules:
 | **Logbook** | Completed and canceled items |
 | **Trash** | Deleted items until you empty it |
 
-**Areas** hold projects and loose to-dos; **projects** hold to-dos under optional **headings**. To-dos in a
-Someday project stay inside it until you activate the project. Completed items stay checked in their list
-until they're logged (at midnight by default).
+**Areas** hold projects and loose to-dos; **projects** hold to-dos under optional **headings**. To-dos
+in a Someday project stay inside it until you activate the project. Completed items stay checked in
+their list until they're logged (at midnight by default).
 
 ## Keys
 
@@ -113,9 +120,11 @@ type a few letters (`dead`) and `Enter` does it.
 
 Every list you pick from (`F`, `m`, `#`, `?`…) matches the letters you type in order, even apart:
 `bnkfee` finds "Call the bank about fees", `jose` finds "José"; case and accents don't matter. Best
-matches come first and the matched letters light up. Updated omatodo while a window was open? That window says so: quit it and reopen.
+matches come first and the matched letters light up.
+
 Pasted text never runs as keys: it goes into whatever you are typing, and pasted in a list it adds one
-to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste).
+to-do per line (list markers like `- ` or `1. ` are dropped; one `u` undoes the paste). Updated omatodo
+while a window was open? That window says so: quit it and reopen.
 
 ## Typing a to-do
 
@@ -168,6 +177,9 @@ omatodo sync                               # sync now and say how it went (see S
 omatodo export backup.json                 # everything, as JSON (--markdown for a readable outline)
 omatodo --db new.db import backup.json     # into an empty database
 ```
+
+`OMATODO_NOW=2026-10-12T09:00 omatodo` pretends it's another time, handy for watching Upcoming roll into
+Today.
 
 ## Settings
 
@@ -233,90 +245,19 @@ remember), name the device. On the next device, pick the same folder and type th
 - Old changes are trimmed once every device has them, so the folder stays small. A copied database
   doesn't sync until you set it up again as a new device.
 
-Data lives in `~/.local/share/omatodo/omatodo.db` (SQLite); `--db PATH` uses another file. A backup is
-written once a day to `backups/` next to it (the newest seven are kept); to restore, quit omatodo and
-copy one over `omatodo.db`.
-`OMATODO_NOW=2026-10-12T09:00 omatodo` pretends it's another time, handy for watching Upcoming roll into Today.
+## Your data
+
+Everything lives in one SQLite file, `~/.local/share/omatodo/omatodo.db` (`--db PATH` uses another).
+Once a day a backup goes to `backups/` next to it, and the newest seven are kept; to restore one, quit
+omatodo and copy it over `omatodo.db`. If the file is ever damaged, omatodo says so and where those
+backups are, and changes nothing. `omatodo export` writes everything as JSON (or Markdown with
+`--markdown`), and `omatodo --db new.db import file.json` reads it back into an empty database.
 
 ## On your phone
 
-omatodo for Android shows the same lists and syncs with your computers through the same folder. It is
-made for GrapheneOS and runs on any Android 10 or newer, without Google services. It looks like omatodo
-in your terminal: Omarchy's font, the same glyphs, and your theme's colors.
-
-- **Home:** every list with its count, then each area with its projects (a pie shows how far along
-  a project is). Tap one to open it; Back (or the arrow at the top) returns. The ⋮ menu holds Sync and
-  Theme.
-- **Projects, areas and headings:** on home, drag + under an area to make a project there (anywhere
-  else: a project without an area), or ⋮ › New project / New area. Long-press a project on home to
-  move it (within its area or into another). In a project, drag + to the far left for a heading
-  where you drop it (or ⋮ › New heading, at the end); tap a heading to rename or delete it. A project's or area's ⋮ menu renames
-  it, completes or cancels a project (asking first when to-dos are still open) and deletes.
-- **Adding:** tap + for a new to-do at the end of the list, or drag + to where it should go:
-  between two rows, under a heading, onto a day in Upcoming, or onto the Inbox target that shows at
-  the bottom left. It is a row you type in place, read as the computer reads a line: the line under
-  it says what it will do, and a new project, area or tag is asked about first. After `+`, `%` or
-  `#`, the matching names show under it: tap one to put it in (and a likely typo's name the same
-  way). Done adds it and opens the next row; ✕ or Back closes it.
-- **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
-  checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
-  else, or Back, to close it; what you typed is kept. Its title reads like a new to-do's line:
-  `+project`, `%area`, `#tag` and a schedule (`fri 9am`) work there too, with the line under it
-  saying what will happen. Done applies it and asks first about a new project, area or tag. If you
-  close the to-do without answering, those words stay in the title as plain text.
-- **Repeats:** type one in When ("every monday") or with Repeat in the opened to-do ("every 2 weeks",
-  "3 days after"), its meaning shown as you type; tap the repeat line to change it or stop repeating.
-- **Checklists:** in an opened to-do, tap an item's box to tick it, edit its words in place, swipe
-  it away (or ✕), drag its ≡ to reorder; the field at the end adds the next one.
-- **Swipes:** swipe a to-do right for When (Today, Tomorrow, a day, Someday, Clear, or type
-  anything the computer's When takes, such as "fri 9am", its meaning shown as you type). Swipe left
-  to select it, tap more to add them, and act on all from the bar: When, Move, Tags, Complete,
-  Trash. Without swiping: When in the opened to-do, Select in the list's ⋮ menu.
-- **Search:** pull any list (or home) down, or ⋮ › Search: lists, to-dos, projects, areas, tags
-  and headings, best first with the matched letters lit, as the computer's Find. "Search further"
-  also reads notes and checklists. A to-do found opens in its list; a tag narrows the open list to
-  it (tap the tag to show everything again).
-- **Ordering:** long-press a to-do and drag it to reorder; in Upcoming, drop it under another day
-  to move it there.
-- **Completing:** tap a to-do's box; it stays a moment, then leaves for the Logbook. Undo is
-  right there.
-- **Logbook and Trash:** tap a logged to-do's box to reopen it. In the Trash, open a to-do (or
-  select several) and Put back; ⋮ › Empty Trash deletes them for good, on every device, after
-  saying how many.
-- **Settings** (⋮ › Settings, on this phone only): when completed to-dos leave their list (a moment
-  after, or at the end of the day as the computer does by default), how typed dates read, reminders,
-  the deadline notice and its time.
-- **From anywhere:** share text from another app to omatodo and it waits as a new to-do typed in
-  the Inbox (read as a line, never added unseen); long-press omatodo's icon for New to-do; the Today
-  widget shows what's open today in your theme's colors (the light or dark one, with the pair), as
-  the terminal's ASCII mode draws it (`*`, `[ ]`), and a tap opens Today.
-- **Export and backups:** ⋮ › Export shares Markdown, JSON (which `omatodo import` reads on a
-  computer) or a backup (the whole database) through the share sheet, with the app you pick.
-- **Getting it:** build the APK (`docs/development.md`) and install it. It asks for no internet
-  access, so it can't reach the network at all.
-- **Syncing:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork,
-  from F-Droid, does this). In omatodo choose *Sync with your computer*, pick that folder (omatodo
-  reaches only that folder), type the passphrase and name the phone. Home's ⋮ › Sync lists your
-  devices, changes the passphrase, gives the folder a new key or stops syncing.
-- **Reminders:** a to-do's time rings as a notification at that time, even with omatodo closed, after
-  a restart (one missed while the phone was off rings when it starts) and across a clock change or a
-  new time zone (9:00 stays 9:00 where the phone is), and once a day the
-  deadlines due, as on the computer. Done on the notification completes the to-do (a project's
-  opens it in omatodo, which asks first while it has open to-dos); Open shows omatodo. omatodo asks to show notifications the first time one is waiting, saying why.
-- **When it syncs:** when you open it, a second after an edit, every 30 seconds while it is open,
-  every 15 minutes in the background and when a reminder is due; the sync app moves the files on
-  its own schedule.
-- **Colors:** the theme your computer shows (computers put their colors in the folder), a palette
-  chosen in ⋮ › Theme, or **Light and dark with the phone**: one palette while the phone is light
-  and another while it is dark, switching with it (a scheduled dark mode too). Until the first
-  sync, the phone's own light or dark look.
-- **Size:** omatodo follows the phone's Font size and Display size settings; at the largest font,
-  long titles wrap and an opened to-do's buttons stack one per line. On a tablet or a phone on its
-  side, lines stop at a comfortable width.
-- **If its file is damaged:** omatodo says so instead of opening, keeps the file, and offers to share
-  it or to start with an empty list (set sync up again and the list comes back).
-- **Private:** the folder key is sealed by the phone's key store, and nothing goes into Android
-  backups (a copy on another phone is set up again).
+omatodo for Android (made for GrapheneOS, no Google services, no internet permission) shows the same
+lists, looks like omatodo in your terminal, and syncs with your computers through the same folder.
+Everything it does: [docs/phone.md](docs/phone.md).
 
 ## Development
 
@@ -328,6 +269,8 @@ cargo clippy --all-targets -- -D warnings
 - Start here: `docs/README.md` (every document and what it is for)
 - How the code fits together: `docs/architecture.md`; how to build, test on Omarchy and ship:
   `docs/development.md`
+- The phone app: `docs/phone.md`
 - How each list decides what it shows: `docs/list-rules.md`
 - The sync folder's files, for other programs: `docs/sync-format.md`
-- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omatodo.txt`; `python3 tools/pixel_icon.py` redraws the SVG, the PNGs and the phone's launcher icon
+- App icon: pixel art on Omarchy's 15×15 grid in `packaging/omatodo.txt`; `python3 tools/pixel_icon.py`
+  redraws the SVG, the PNGs and the phone's launcher icon
