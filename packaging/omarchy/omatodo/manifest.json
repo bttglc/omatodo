@@ -1,15 +1,18 @@
 {
   "schemaVersion": 1,
-  "id": "omatodo.today",
+  "id": "omatodo",
   "name": "omatodo",
   "version": "1.0.0",
   "author": "omatodo",
-  "description": "Today's to-dos on the bar",
+  "description": "Today's to-dos on the bar, and quick entry over the screen",
   "kinds": [
-    "bar-widget"
+    "bar-widget",
+    "overlay"
   ],
+  "keepLoaded": true,
   "entryPoints": {
-    "barWidget": "BarWidget.qml"
+    "barWidget": "BarWidget.qml",
+    "overlay": "QuickEntry.qml"
   },
   "barWidget": {
     "displayName": "omatodo Today",

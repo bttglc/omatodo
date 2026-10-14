@@ -367,3 +367,56 @@ fn quick_serve_adds_and_exits() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1, "one card, then the end of the input ends it");
 }
+
+/// A folder of fake programs for `quick --open`: each logs its arguments to `<name>.log`.
+fn fake_programs(dir: &std::path::Path, programs: &[(&str, &str)]) {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, answer) in programs {
+        let log = dir.join(format!("{name}.log"));
+        let script = format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{answer}'\n", log.display());
+        let path = dir.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn open_quick(dir: &std::path::Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_omatodo")).args(["quick", "--open"]).env("PATH", dir).output().unwrap()
+}
+
+#[test]
+fn open_summons_the_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_programs(dir.path(), &[("omarchy-shell", "ok"), ("omarchy-launch-tui", "")]);
+    let out = open_quick(dir.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_to_string(dir.path().join("omarchy-shell.log")).unwrap().trim(), "shell summon omatodo");
+    assert!(!dir.path().join("omarchy-launch-tui.log").exists());
+}
+
+#[test]
+fn open_falls_back_when_the_plugin_is_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_programs(dir.path(), &[("omarchy-shell", "unknown"), ("omarchy-launch-tui", "")]);
+    let out = open_quick(dir.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let launched = std::fs::read_to_string(dir.path().join("omarchy-launch-tui.log")).unwrap();
+    assert_eq!(launched.trim(), format!("--app-id=org.omarchy.omatodo-quick {} quick", env!("CARGO_BIN_EXE_omatodo")));
+}
+
+#[test]
+fn open_falls_back_without_a_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_programs(dir.path(), &[("omarchy-launch-tui", "")]);
+    let out = open_quick(dir.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(dir.path().join("omarchy-launch-tui.log").exists());
+}
+
+#[test]
+fn open_without_omarchy_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = open_quick(dir.path());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("omatodo quick"), "{}", String::from_utf8_lossy(&out.stderr));
+}

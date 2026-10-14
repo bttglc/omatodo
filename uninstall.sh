@@ -11,11 +11,11 @@ data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 omarchy_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy"
 
-# Today on the bar first, so the bar doesn't keep restarting a removed binary.
-plugin_dir="$omarchy_dir/plugins/omatodo.today"
+# The plugin (Today on the bar) first, so the bar doesn't keep restarting a removed binary.
+plugin_dir="$omarchy_dir/plugins/omatodo"
 if [[ -d $plugin_dir ]]; then
   if command -v omarchy-plugin-disable >/dev/null; then
-    omarchy-plugin-disable omatodo.today >/dev/null 2>&1 || true
+    omarchy-plugin-disable omatodo >/dev/null 2>&1 || true
   fi
   rm -rf "$plugin_dir"
   if command -v omarchy-shell >/dev/null; then
@@ -23,7 +23,7 @@ if [[ -d $plugin_dir ]]; then
   fi
 fi
 # Outside the graphical session the shell can't be asked, so take the widget off the bar directly.
-drop_bar_widget "$omarchy_dir/shell.json" omatodo.today
+drop_bar_widget "$omarchy_dir/shell.json" omatodo
 pkill -f "^$bin_dir/omatodo bar\$" 2>/dev/null || true
 drop_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc"
 

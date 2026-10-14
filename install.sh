@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build omatodo and wire it into Omarchy: app launcher entry, SUPER+SHIFT+T, floating window,
-# Today on the bar and Trigger › To-do in the Omarchy menu.
+# the omatodo plugin (Today on the bar, quick entry over the screen) and Trigger › To-do in the Omarchy menu.
 # Safe to run again (updates in place). Undo with ./uninstall.sh.
 set -euo pipefail
 
@@ -9,7 +9,8 @@ usage() {
 Usage: ./install.sh [--no-bind] [--no-bar] [--no-build]
 
   --no-bind   Don't add the SUPER+SHIFT+T binding, the floating-window rule or the menu entry
-  --no-bar    Don't put Today on the Omarchy bar
+  --no-bar    Don't install the Omarchy plugin (Today on the bar, quick entry over the screen);
+              quick entry then opens in a small terminal window
   --no-build  Install the existing build (target/release/omatodo, or under $CARGO_TARGET_DIR)
 EOF
 }
@@ -102,7 +103,7 @@ fi
 if (( bind )) && [[ -f $hypr_dir/hyprland.lua ]]; then
   put_block "$hypr_dir/bindings.lua" \
     "o.bind(\"SUPER + SHIFT + T\", \"omatodo\", { tui = \"$binary\", focus = true })
-o.bind(\"SUPER + ALT + T\", \"omatodo quick entry\", { launch = \"omarchy-launch-tui --app-id=org.omarchy.omatodo-quick $binary quick\" })"
+o.bind(\"SUPER + ALT + T\", \"omatodo quick entry\", { launch = \"$binary quick --open\" })"
   put_block "$hypr_dir/hyprland.lua" \
     'o.window("^org\\.omarchy\\.omatodo$", { tag = "+floating-window" })
 o.window("^org\\.omarchy\\.omatodo-quick$", { float = true })
@@ -121,28 +122,31 @@ fi
 enable_today_widget() {
   local try
   for try in 1 2 3 4 5 6; do
-    omarchy-plugin-enable omatodo.today --before omarchy.clock >/dev/null 2>&1 && return 0
+    omarchy-plugin-enable omatodo --before omarchy.clock >/dev/null 2>&1 && return 0
     sleep 0.5
   done
-  omarchy-plugin-enable omatodo.today >/dev/null 2>&1
+  omarchy-plugin-enable omatodo >/dev/null 2>&1
 }
 
-# Omarchy 4's shell takes bar widgets as plugins; turned on (and placed) only on the first install,
-# so a re-run keeps it wherever you moved it, or off if you turned it off.
+# Omarchy 4's shell takes bar widgets and overlays as plugins; one plugin holds Today on the bar and
+# quick entry. Turned on (and placed) only on the first install, so a re-run keeps it wherever you
+# moved it, or off if you turned it off.
 if (( bar )) && command -v omarchy-plugin-enable >/dev/null; then
-  plugin_dir="$omarchy_dir/plugins/omatodo.today"
+  plugin_dir="$omarchy_dir/plugins/omatodo"
   first=0
   [[ -d $plugin_dir ]] || first=1
   install -d "$plugin_dir"
-  install -m 644 "$root/packaging/omarchy/omatodo.today/manifest.json" "$plugin_dir/manifest.json"
-  sed "s|@OMATODO@|$binary|g" "$root/packaging/omarchy/omatodo.today/BarWidget.qml" >"$plugin_dir/BarWidget.qml"
+  install -m 644 "$root/packaging/omarchy/omatodo/manifest.json" "$plugin_dir/manifest.json"
+  for qml in BarWidget.qml QuickEntry.qml; do
+    sed "s|@OMATODO@|$binary|g" "$root/packaging/omarchy/omatodo/$qml" >"$plugin_dir/$qml"
+  done
   omarchy-shell -q shell rescanPlugins
   if (( ! first )); then
-    echo "Updated Today on the Omarchy bar (a changed widget shows after you log in again)"
+    echo "Updated the omatodo plugin (a changed one shows after you log in again)"
   elif enable_today_widget; then
-    echo "Put Today on the Omarchy bar (turn it off with: omarchy plugin disable omatodo.today)"
+    echo "Put Today on the Omarchy bar and quick entry over the screen (turn both off with: omarchy plugin disable omatodo)"
   else
-    echo "Installed Today for the Omarchy bar; turn it on with: omarchy plugin enable omatodo.today"
+    echo "Installed the omatodo plugin; turn it on with: omarchy plugin enable omatodo"
   fi
 elif (( bar )) && [[ $(uname -s) == Linux ]]; then
   echo "No Omarchy shell plugins here; for Waybar, see \"On the Omarchy bar\" in README.md"
@@ -151,7 +155,7 @@ fi
 if (( bind )) && command -v omarchy-menu >/dev/null && [[ -d $omarchy_dir ]]; then
   install -d "$omarchy_dir/extensions"
   put_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc" \
-    "  \"trigger.todo\": {\"icon\":\"󰄲\",\"label\":\"To-do\",\"description\":\"Add one to omatodo\",\"action\":\"omarchy-launch-tui --app-id=org.omarchy.omatodo-quick $binary quick\"},"
+    "  \"trigger.todo\": {\"icon\":\"󰄲\",\"label\":\"To-do\",\"description\":\"Add one to omatodo\",\"action\":\"$binary quick --open\"},"
   echo "Added Trigger › To-do to the Omarchy menu"
 fi
 

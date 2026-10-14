@@ -3,7 +3,7 @@ import Quickshell.Io
 import qs.Ui
 
 // Today from omatodo: `omatodo bar` prints a JSON line whenever Today changes, and this shows it.
-// Left click opens omatodo, right click opens quick entry. install.sh fills in @OMATODO@.
+// Left click opens omatodo, right click opens quick entry (the overlay next to this file). install.sh fills in @OMATODO@.
 BarWidget {
   id: root
 
@@ -48,7 +48,7 @@ BarWidget {
     hasVisualContent: root.label !== ""
     onPressed: function(b) {
       if (!root.bar) return
-      if (b === Qt.RightButton) root.bar.run("omarchy-launch-tui --app-id=org.omarchy.omatodo-quick " + root.binary + " quick")
+      if (b === Qt.RightButton) root.bar.run(root.binary + " quick --open")
       else root.bar.run("omarchy-launch-or-focus-tui " + root.binary)
     }
   }

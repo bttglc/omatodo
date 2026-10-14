@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const ENTRY: &str = r#"  "trigger.todo": {"label":"To-do","action":"omatodo quick"},"#;
+const ENTRY: &str = r#"  "trigger.todo": {"label":"To-do","action":"omatodo quick --open"},"#;
 
 fn blocks(script: &str, file: &Path) {
     let root = env!("CARGO_MANIFEST_DIR");
@@ -84,27 +84,27 @@ fn bar_widget_drops_from_every_section() {
     "position": "top",
     "layout": {
       "left": [{ "id": "omarchy.menu" }],
-      "center": [{ "id": "omatodo.today" }, { "id": "omarchy.clock", "format": "HH:mm" }],
-      "right": [{ "id": "omarchy.audio" }, { "id": "omatodo.today" }]
+      "center": [{ "id": "omatodo" }, { "id": "omarchy.clock", "format": "HH:mm" }],
+      "right": [{ "id": "omarchy.audio" }, { "id": "omatodo" }]
     }
   },
   "plugins": []
 }
 "#;
     std::fs::write(&file, shell).unwrap();
-    blocks(r#"drop_bar_widget "$FILE" omatodo.today"#, &file);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &file);
     let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let mut expected: serde_json::Value = serde_json::from_str(shell).unwrap();
     expected["bar"]["layout"]["center"] = serde_json::json!([{ "id": "omarchy.clock", "format": "HH:mm" }]);
     expected["bar"]["layout"]["right"] = serde_json::json!([{ "id": "omarchy.audio" }]);
-    assert_eq!(after, expected, "only omatodo.today goes");
+    assert_eq!(after, expected, "only omatodo goes");
 
     let untouched = std::fs::read_to_string(&file).unwrap();
-    blocks(r#"drop_bar_widget "$FILE" omatodo.today"#, &file);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &file);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), untouched, "nothing to drop: the file is not rewritten");
 
     let missing = dir.path().join("none.json");
-    blocks(r#"drop_bar_widget "$FILE" omatodo.today"#, &missing);
+    blocks(r#"drop_bar_widget "$FILE" omatodo"#, &missing);
     assert!(!missing.exists(), "a missing file stays missing");
 }
 

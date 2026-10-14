@@ -21,11 +21,12 @@ use omatodo::ui::{self, UiState};
 const USAGE: &str = "\
 omatodo — a keyboard-only GTD to-do list for the terminal, themed by Omarchy
 
-Usage: omatodo [--db PATH] [quick [--serve] | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
+Usage: omatodo [--db PATH] [quick [--serve | --open] | notify | sync | bar [--once] | export … | import FILE | add [--notes TEXT] [--when WHEN] [--project NAME] [--area NAME] TITLE…]
 
 Commands:
   (none)         Open the to-do list
   quick          One-line quick entry window (bound to SUPER+ALT+T by install.sh)
+  quick --open   Quick entry over the screen (the Omarchy shell), else in a small terminal window
   quick --serve  Quick entry for the Omarchy overlay: keys in, the card out, as JSON lines
   add TITLE…     Add a to-do, read like a title typed in omatodo: +project %area #tag anywhere,
                  a schedule at the end (\"Standup weekdays 9:30 by fri\"), or pass --when;
@@ -58,6 +59,7 @@ enum Command {
     Sync { db: Option<PathBuf> },
     Quick { db: Option<PathBuf> },
     QuickServe { db: Option<PathBuf> },
+    QuickOpen,
     Add { db: Option<PathBuf>, title: String, notes: String, when: Option<String>, project: Option<String>, area: Option<String> },
     Export { db: Option<PathBuf>, markdown: bool, file: Option<PathBuf> },
     Import { db: Option<PathBuf>, file: PathBuf },
@@ -82,8 +84,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--serve" => return Ok(Command::QuickServe { db }),
+                        "--open" => return Ok(Command::QuickOpen),
                         "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
-                        other => return Err(format!("quick takes --serve (got {other})")),
+                        other => return Err(format!("quick takes --serve or --open (got {other})")),
                     }
                 }
             }
@@ -175,6 +178,7 @@ fn main() -> ExitCode {
         Command::Bar { db, once } => bar(db, once),
         Command::Quick { db } => quick(db),
         Command::QuickServe { db } => quick_serve(db),
+        Command::QuickOpen => quick_open(),
         Command::Add { db, title, notes, when, project, area } => {
             let entry = omatodo::capture::Entry {
                 title: &title,
@@ -403,6 +407,24 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// Opens quick entry: the Omarchy shell's overlay when the shell answers, else the window in a
+/// terminal (no shell, the plugin off or not installed).
+fn quick_open() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let summoned = std::process::Command::new("omarchy-shell")
+        .args(["shell", "summon", "omatodo"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok");
+    if summoned {
+        return Ok(());
+    }
+    let me = std::env::current_exe().context("cannot find omatodo itself")?;
+    let error = std::process::Command::new("omarchy-launch-tui").arg("--app-id=org.omarchy.omatodo-quick").arg(&me).arg("quick").exec();
+    Err(error).context("no Omarchy here to open quick entry in; run omatodo quick in a terminal")
 }
 
 /// Quick entry for the Omarchy overlay: the same `Quick` as the window, over stdin and stdout.
