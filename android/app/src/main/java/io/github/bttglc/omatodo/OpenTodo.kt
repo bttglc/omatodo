@@ -75,24 +75,39 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
     val colors = LocalColors.current
     val id = detail.id
     var title by remember(id) { mutableStateOf(TextFieldValue(detail.title, TextRange(detail.title.length))) }
+    var titleDirty by remember(id) { mutableStateOf(false) }
     var question by remember(id) { mutableStateOf<String?>(null) }
     val preview by worker.titlePreview.collectAsState()
     val focusManager = LocalFocusManager.current
     var notes by remember(id) { mutableStateOf(detail.notes) }
+    var notesDirty by remember(id) { mutableStateOf(false) }
     var chooser by remember(id) { mutableStateOf<Chooser?>(null) }
     var addingItem by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(detail.title) {
+        if (!titleDirty && title.text != detail.title) {
+            title = TextFieldValue(detail.title, TextRange(detail.title.length))
+        }
+    }
+    LaunchedEffect(detail.notes) {
+        if (!notesDirty && notes != detail.notes) {
+            notes = detail.notes
+        }
+    }
     val typedTitle by rememberUpdatedState(title)
     val typedNotes by rememberUpdatedState(notes)
+    val isTitleDirty by rememberUpdatedState(titleDirty)
+    val isNotesDirty by rememberUpdatedState(notesDirty)
     val saved by rememberUpdatedState(detail)
     DisposableEffect(id) {
         onDispose {
             val (t, n) = typedTitle.text.trim() to typedNotes
-            val newTitle = t.isNotEmpty() && t != saved.title
-            if (newTitle || n != saved.notes) {
+            val newTitle = isTitleDirty && t.isNotEmpty() && t != saved.title
+            val newNotes = isNotesDirty && n != saved.notes
+            if (newTitle || newNotes) {
                 worker.change { core, at ->
                     // Not asked about: a new name's words stay text.
                     if (newTitle) core.edit(id, t, false, at)
-                    if (n != saved.notes) core.setNotes(id, n, at)
+                    if (newNotes) core.setNotes(id, n, at)
                 }
             }
             worker.titlePreview.value = null
@@ -103,6 +118,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
     val changed = title.text.trim() != detail.title
 
     fun typed(value: TextFieldValue) {
+        if (value.text != title.text) titleDirty = true
         title = value
         question = null
         worker.previewTitle(id, value.text, value.selection.end)
@@ -124,6 +140,7 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 is EditResult.Ask -> question = result.question
                 is EditResult.Done -> {
                     question = null
+                    titleDirty = false
                     title = TextFieldValue(result.title, TextRange(result.title.length))
                     focusManager.clearFocus()
                 }
@@ -187,7 +204,10 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
             if (notes.isEmpty()) Text("Notes", color = colors.dim)
             BasicTextField(
                 value = notes,
-                onValueChange = { notes = it },
+                onValueChange = {
+                    if (it != notes) notesDirty = true
+                    notes = it
+                },
                 textStyle = field,
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("open-notes").semantics { contentDescription = "Notes" },

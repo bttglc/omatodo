@@ -1,6 +1,8 @@
 //! Export everything as JSON (full fidelity, for moving or keeping) or Markdown (to read), and
 //! import JSON into an empty database. Fetched data (holidays) is left out: it can be fetched again.
 
+use std::collections::HashMap;
+
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -26,50 +28,59 @@ pub fn import_json(store: &Store, json: &str) -> Result<usize> {
         bail!("not an omatodo export (no \"omatodo\" field)");
     };
     let schema = export.get("schema").and_then(Value::as_i64).unwrap_or(0);
+    if format < 1 || schema < 0 {
+        bail!("not a valid omatodo export");
+    }
     if format > FORMAT || schema > store.schema_version()? {
         bail!("this export was made by a newer omatodo; update omatodo first");
     }
     let tables = export.get("tables").and_then(Value::as_object).context("not an omatodo export (no tables)")?;
-    if !store.is_empty()? {
-        bail!("import only goes into an empty database; use --db with a new file");
-    }
     store.insert_tables_json(tables)?;
     Ok(tables.get("task").and_then(Value::as_array).map_or(0, Vec::len))
 }
 
 /// A readable outline: Inbox, loose to-dos, then projects and areas with their to-dos.
 pub fn export_markdown(store: &Store, today: Day) -> Result<String> {
-    let world = World::new(store.all_tasks()?, store.all_areas()?)
-        .with_tags(store.all_tags()?, store.task_tag_links()?)
-        .with_checklists(store.all_checklist_items()?);
-    let shown = |t: &&Task| !t.trashed && !t.is_template();
+    let world = store.in_read_tx(|| {
+        Ok(World::new(store.all_tasks()?, store.all_areas()?)
+            .with_tags(store.all_tags()?, store.task_tag_links()?)
+            .with_checklists(store.all_checklist_items()?))
+    })?;
+    let mut inbox: Vec<&Task> = Vec::new();
+    let mut other: Vec<&Task> = Vec::new();
+    let mut area_todos: HashMap<i64, Vec<&Task>> = HashMap::new();
+    let mut projects_by_area: HashMap<Option<i64>, Vec<&Task>> = HashMap::new();
+    for t in &world.tasks {
+        if t.trashed || t.is_template() {
+            continue;
+        }
+        match t.kind {
+            Kind::Todo if t.project.is_none() => match t.area {
+                None if t.start == Start::Inbox => inbox.push(t),
+                None => other.push(t),
+                Some(a) => area_todos.entry(a).or_default().push(t),
+            },
+            Kind::Project => projects_by_area.entry(t.area).or_default().push(t),
+            _ => {}
+        }
+    }
+    inbox.sort_by_key(|t| (t.index, t.id));
+    other.sort_by_key(|t| (t.index, t.id));
+    for list in area_todos.values_mut() {
+        list.sort_by_key(|t| (t.index, t.id));
+    }
+    for list in projects_by_area.values_mut() {
+        list.sort_by_key(|p| (p.index, p.id));
+    }
+
     let mut out = format!("# omatodo · {}\n", day::to_text(today));
-    let loose = |pred: &dyn Fn(&Task) -> bool| -> Vec<&Task> {
-        let mut todos: Vec<&Task> = world
-            .tasks
-            .iter()
-            .filter(shown)
-            .filter(|t| t.kind == Kind::Todo && t.project.is_none() && pred(t))
-            .collect();
-        todos.sort_by_key(|t| (t.index, t.id));
-        todos
-    };
-    let inbox = loose(&|t| t.area.is_none() && t.start == Start::Inbox);
-    let other = loose(&|t| t.area.is_none() && t.start != Start::Inbox);
     for (title, todos) in [("Inbox", inbox), ("To-dos", other)] {
         if !todos.is_empty() {
             out.push_str(&format!("\n## {title}\n\n"));
             todos.iter().for_each(|t| todo_lines(&world, t, &mut out));
         }
     }
-    let projects = |area: Option<i64>| -> Vec<&Task> {
-        let mut projects: Vec<&Task> =
-            world.tasks.iter().filter(shown).filter(|t| t.kind == Kind::Project && t.area == area).collect();
-        projects.sort_by_key(|p| (p.index, p.id));
-        projects
-    };
-    let loose_projects = projects(None);
-    if !loose_projects.is_empty() {
+    if let Some(loose_projects) = projects_by_area.remove(&None) {
         out.push_str("\n## Projects\n");
         loose_projects.iter().for_each(|p| project_lines(&world, p, &mut out));
     }
@@ -77,12 +88,13 @@ pub fn export_markdown(store: &Store, today: Day) -> Result<String> {
     areas.sort_by_key(|a| (a.index, a.id));
     for area in areas {
         out.push_str(&format!("\n## {}\n", area.title));
-        let todos = loose(&|t| t.area == Some(area.id));
-        if !todos.is_empty() {
+        if let Some(todos) = area_todos.remove(&area.id) {
             out.push('\n');
             todos.iter().for_each(|t| todo_lines(&world, t, &mut out));
         }
-        projects(Some(area.id)).iter().for_each(|p| project_lines(&world, p, &mut out));
+        if let Some(projects) = projects_by_area.remove(&Some(area.id)) {
+            projects.iter().for_each(|p| project_lines(&world, p, &mut out));
+        }
     }
     Ok(out)
 }
@@ -94,11 +106,20 @@ fn project_lines(world: &World, project: &Task, out: &mut String) {
         Status::Canceled => " (canceled)",
     };
     out.push_str(&format!("\n### {}{state}\n\n", project.title));
-    let children: Vec<&Task> = world.children(project.id).into_iter().filter(|t| !t.trashed).collect();
-    children.iter().filter(|t| t.heading.is_none()).for_each(|t| todo_lines(world, t, out));
-    for heading in world.headings(project.id).into_iter().filter(|h| !h.trashed) {
+    let mut loose = Vec::new();
+    let mut by_heading: HashMap<i64, Vec<&Task>> = HashMap::new();
+    for t in world.children_iter(project.id).filter(|t| !t.trashed) {
+        match t.heading {
+            None => loose.push(t),
+            Some(h) => by_heading.entry(h).or_default().push(t),
+        }
+    }
+    loose.iter().for_each(|t| todo_lines(world, t, out));
+    for heading in world.headings_iter(project.id).filter(|h| !h.trashed) {
         out.push_str(&format!("\n#### {}\n\n", heading.title));
-        children.iter().filter(|t| t.heading == Some(heading.id)).for_each(|t| todo_lines(world, t, out));
+        if let Some(items) = by_heading.remove(&heading.id) {
+            items.iter().for_each(|t| todo_lines(world, t, out));
+        }
     }
 }
 

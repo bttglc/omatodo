@@ -2,7 +2,7 @@
 //! promotion of scheduled tasks into Today.
 
 use super::day::Day;
-use super::task::{Start, Task};
+use super::task::{Kind, Start, Status, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
@@ -35,13 +35,20 @@ pub fn placement(when: When, today: Day) -> Placement {
 
 /// A scheduled task whose day has come: it turns from Later into Anytime, and so into Today.
 pub fn due_for_promotion(task: &Task, today: Day) -> bool {
-    !task.is_template() && task.start == Start::Later && task.start_date.is_some_and(|d| d <= today)
+    task.kind != Kind::Heading
+        && !task.trashed
+        && task.status == Status::Open
+        && !task.is_template()
+        && task.start == Start::Later
+        && task.start_date.is_some_and(|d| d <= today)
 }
 
 /// Ids of tasks due for promotion, in the order they should appear at the top of Today.
 pub fn promotion_order(tasks: &[Task], today: Day) -> Vec<i64> {
     let mut due: Vec<&Task> = tasks.iter().filter(|t| due_for_promotion(t, today)).collect();
-    due.sort_by_key(|t| (t.start_date, t.index, t.created, t.uid.clone()));
+    due.sort_by(|a, b| {
+        (a.start_date, a.index, a.created, a.uid.as_str()).cmp(&(b.start_date, b.index, b.created, b.uid.as_str()))
+    });
     due.into_iter().map(|t| t.id).collect()
 }
 

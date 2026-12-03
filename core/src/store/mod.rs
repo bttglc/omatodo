@@ -66,8 +66,17 @@ pub struct Delta {
     tables: Vec<TableStep>,
 }
 
+/// A row's identity in its table: its id (a setting's key), or both ids for a tag on a to-do.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum RowKey {
+    Int(i64),
+    Text(String),
+    Pair(i64, i64),
+    Other(String),
+}
+
 /// One table's part of a step back: `(table, rows to put back, keys of rows to take out)`.
-type TableStep = (&'static str, Vec<Vec<rusqlite::types::Value>>, Vec<String>);
+type TableStep = (&'static str, Vec<Vec<rusqlite::types::Value>>, Vec<RowKey>);
 
 impl Delta {
     /// How many rows it holds or takes out.
@@ -76,10 +85,20 @@ impl Delta {
     }
 }
 
-/// A row's identity in its table: its id (a setting's key), or both ids for a tag on a to-do.
-fn row_key(table: &str, row: &[rusqlite::types::Value]) -> String {
-    let n = if table == "task_tag" { 2 } else { 1 };
-    format!("{:?}", &row[..n.min(row.len())])
+fn row_key(table: &str, row: &[rusqlite::types::Value]) -> RowKey {
+    use rusqlite::types::Value;
+    if table == "task_tag" {
+        if let [Value::Integer(a), Value::Integer(b), ..] = row {
+            return RowKey::Pair(*a, *b);
+        }
+        let n = 2.min(row.len());
+        return RowKey::Other(format!("{:?}", &row[..n]));
+    }
+    match row.first() {
+        Some(Value::Integer(id)) => RowKey::Int(*id),
+        Some(Value::Text(s)) => RowKey::Text(s.clone()),
+        _ => RowKey::Other(format!("{:?}", &row[..1.min(row.len())])),
+    }
 }
 
 impl Snapshot {
@@ -87,15 +106,15 @@ impl Snapshot {
     pub fn delta_to(&self, after: &Snapshot) -> Delta {
         let mut tables = Vec::new();
         for (table, rows) in &self.tables {
-            let later: HashMap<String, &Vec<rusqlite::types::Value>> = after
+            let later: HashMap<RowKey, &Vec<rusqlite::types::Value>> = after
                 .tables
                 .iter()
                 .find(|(t, _)| t == table)
                 .map(|(_, rows)| rows.iter().map(|r| (row_key(table, r), r)).collect())
                 .unwrap_or_default();
-            let earlier: HashSet<String> = rows.iter().map(|r| row_key(table, r)).collect();
+            let earlier: HashSet<RowKey> = rows.iter().map(|r| row_key(table, r)).collect();
             let put: Vec<_> = rows.iter().filter(|r| later.get(&row_key(table, r)) != Some(r)).cloned().collect();
-            let out: Vec<String> = later.keys().filter(|k| !earlier.contains(*k)).cloned().collect();
+            let out: Vec<RowKey> = later.keys().filter(|k| !earlier.contains(*k)).cloned().collect();
             if !put.is_empty() || !out.is_empty() {
                 tables.push((*table, put, out));
             }
@@ -108,7 +127,7 @@ impl Snapshot {
         let mut tables = self.tables.clone();
         for (table, put, out) in &delta.tables {
             let Some((_, rows)) = tables.iter_mut().find(|(t, _)| t == table) else { continue };
-            let gone: HashSet<String> = out.iter().cloned().chain(put.iter().map(|r| row_key(table, r))).collect();
+            let gone: HashSet<RowKey> = out.iter().cloned().chain(put.iter().map(|r| row_key(table, r))).collect();
             rows.retain(|r| !gone.contains(&row_key(table, r)));
             rows.extend(put.iter().cloned());
         }
@@ -174,6 +193,9 @@ pub(crate) fn value_fits(table: &str, column: &str, value: &serde_json::Value) -
     use serde_json::Value;
     let whole = |v: &Value| v.is_i64() || v.is_boolean();
     let text = |v: &Value, ok: &dyn Fn(&str) -> bool| v.as_str().is_some_and(ok);
+    if column == "uid" {
+        return value.is_null() || text(value, &|s| !s.is_empty() && !s.contains(':'));
+    }
     match shape(table, column) {
         None => false,
         Some(Shape::Whole) => whole(value),
@@ -257,10 +279,116 @@ fn drop_dangling_references(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Largest `idx` we add `INDEX_STEP` to without risking SQLite promoting the result to REAL.
+const MAX_INDEX_BASE: i64 = i64::MAX - INDEX_STEP;
+
+/// Restricts a newly created database file to the owner on Unix (`0o600`).
+#[cfg(unix)]
+fn precreate_private(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if !path.exists() {
+        let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+    }
+}
+
+#[cfg(not(unix))]
+fn precreate_private(_path: &Path) {}
+
+#[cfg(unix)]
+pub(crate) fn set_private_file(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+pub(crate) fn set_private_file(_path: &Path) {}
+
+#[cfg(unix)]
+pub(crate) fn set_private_dir(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+pub(crate) fn set_private_dir(_path: &Path) {}
+
+/// Restores an atomic flag even if the closure panics.
+struct FlagGuard<'a> {
+    flag: &'a AtomicBool,
+    before: bool,
+}
+
+impl Drop for FlagGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(self.before, Ordering::SeqCst);
+    }
+}
+
+/// Re-entrant transaction/savepoint guard that rolls back on drop unless committed.
+struct ScopeTx<'a> {
+    conn: &'a Connection,
+    savepoint: Option<String>,
+    committed: bool,
+}
+
+impl<'a> ScopeTx<'a> {
+    fn begin_write(conn: &'a Connection) -> rusqlite::Result<Self> {
+        if conn.is_autocommit() {
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+            Ok(Self { conn, savepoint: None, committed: false })
+        } else {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let name = format!("sp_{}", COUNTER.fetch_add(1, Ordering::Relaxed));
+            conn.execute_batch(&format!("SAVEPOINT {name}"))?;
+            Ok(Self { conn, savepoint: Some(name), committed: false })
+        }
+    }
+
+    fn begin_read(conn: &'a Connection) -> rusqlite::Result<Option<Self>> {
+        if conn.is_autocommit() {
+            conn.execute_batch("BEGIN DEFERRED")?;
+            Ok(Some(Self { conn, savepoint: None, committed: false }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn commit(mut self) -> rusqlite::Result<()> {
+        match &self.savepoint {
+            None => self.conn.execute_batch("COMMIT")?,
+            Some(name) => self.conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))?,
+        }
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for ScopeTx<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            match &self.savepoint {
+                None => {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                }
+                Some(name) => {
+                    let _ = self.conn.execute_batch(&format!("ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name}"));
+                }
+            }
+        }
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
+        precreate_private(path);
         let conn = Connection::open(path).with_context(|| format!("cannot open database {}", path.display()))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap_or_default();
+        if !mode.eq_ignore_ascii_case("wal") {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+        }
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let _ = conn.pragma_update(None, "temp_store", "MEMORY");
         Store::init(conn)
     }
 
@@ -299,6 +427,7 @@ impl Store {
 
     fn init(mut conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
+        let _ = conn.pragma_update(None, "secure_delete", "ON");
         schema::migrate(&mut conn)?;
         let flags = Arc::new(SyncFlags::default());
         for (name, which) in [(capture::APPLYING_FN, 0), (capture::DERIVED_FN, 1)] {
@@ -325,28 +454,26 @@ impl Store {
         if missing > 0 {
             self.fill_missing_uids()?;
         }
-        self.conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS task_uid ON task(uid);
-             CREATE UNIQUE INDEX IF NOT EXISTS area_uid ON area(uid);
-             CREATE UNIQUE INDEX IF NOT EXISTS tag_uid ON tag(uid);
-             CREATE UNIQUE INDEX IF NOT EXISTS checklist_item_uid ON checklist_item(uid);",
+        let uid_indexes: i64 = self.conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('task_uid', 'area_uid', 'tag_uid', 'checklist_item_uid')",
+            [],
+            |row| row.get(0),
         )?;
-        self.conn.execute_batch(&capture::session_sql())?;
+        if uid_indexes < 4 {
+            self.conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS task_uid ON task(uid);
+                 CREATE UNIQUE INDEX IF NOT EXISTS area_uid ON area(uid);
+                 CREATE UNIQUE INDEX IF NOT EXISTS tag_uid ON tag(uid);
+                 CREATE UNIQUE INDEX IF NOT EXISTS checklist_item_uid ON checklist_item(uid);",
+            )?;
+        }
+        self.conn.execute_batch(capture::session_sql())?;
         Ok(())
     }
 
     fn fill_missing_uids(&self) -> Result<()> {
         let tx = self.write_tx()?;
-        for table in ["task", "area", "checklist_item"] {
-            tx.execute(&format!("UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL"), [])?;
-        }
-        let tags: Vec<(i64, String)> = tx
-            .prepare("SELECT id, title FROM tag WHERE uid IS NULL")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, title) in tags {
-            tx.execute("UPDATE tag SET uid = ?2 WHERE id = ?1", params![id, ids::tag_uid(&title)])?;
-        }
+        fill_missing_uids_on(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -356,6 +483,24 @@ impl Store {
     /// The connection, for the sync module's own queries.
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Runs `f` inside a write transaction (or a nested savepoint if already inside one).
+    pub fn in_write_tx<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let guard = ScopeTx::begin_write(&self.conn)?;
+        let out = f()?;
+        guard.commit()?;
+        Ok(out)
+    }
+
+    /// Runs `f` inside a consistent read transaction when not already in a transaction.
+    pub fn in_read_tx<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let guard = ScopeTx::begin_read(&self.conn)?;
+        let out = f()?;
+        if let Some(g) = guard {
+            g.commit()?;
+        }
+        Ok(out)
     }
 
     /// A transaction that changes the database: it takes the write lock first (IMMEDIATE), so
@@ -446,17 +591,15 @@ impl Store {
     /// Runs `f` without recording its changes (other devices' changes being applied).
     pub fn without_capture<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let before = self.flags.applying.swap(true, Ordering::SeqCst);
-        let result = f();
-        self.flags.applying.store(before, Ordering::SeqCst);
-        result
+        let _guard = FlagGuard { flag: &self.flags.applying, before };
+        f()
     }
 
     /// Runs `f`, recording its changes as automatic consequences (they never beat a person's edit).
     fn derived<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let before = self.flags.derived.swap(true, Ordering::SeqCst);
-        let result = f();
-        self.flags.derived.store(before, Ordering::SeqCst);
-        result
+        let _guard = FlagGuard { flag: &self.flags.derived, before };
+        f()
     }
 
     /// Rows changed through this connection since it opened; compare before/after an action to see
@@ -472,28 +615,19 @@ impl Store {
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
-        let mut tables = Vec::new();
-        for table in SNAPSHOT_TABLES {
-            let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
-            let columns = stmt.column_count();
-            let rows = stmt
-                .query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i)).collect())?
-                .collect::<rusqlite::Result<Vec<Vec<_>>>>()?;
-            tables.push((table, rows));
-        }
-        Ok(Snapshot { tables })
+        self.in_read_tx(|| snapshot_on(&self.conn))
     }
 
     /// Replaces all user data with a snapshot (ids are not reused afterwards). Which reminders were
     /// already sent is kept: a notification can't be taken back, so undo must not send it again.
     pub fn restore(&self, snapshot: &Snapshot) -> Result<()> {
-        // With sync on, only what really differs is sent (the rows are rewritten wholesale below).
-        let before = if self.capturing()? { Some(self.snapshot()?) } else { None };
-        self.without_capture(|| self.restore_rows(snapshot, before.as_ref()))
+        self.without_capture(|| self.restore_rows(snapshot))
     }
 
-    fn restore_rows(&self, snapshot: &Snapshot, before: Option<&Snapshot>) -> Result<()> {
+    fn restore_rows(&self, snapshot: &Snapshot) -> Result<()> {
         let tx = self.write_tx()?;
+        // Take the pre-restore snapshot inside the write transaction to avoid TOCTOU races.
+        let before = if self.capturing()? { Some(snapshot_on(&tx)?) } else { None };
         let sent: Vec<(i64, String)> = tx
             .prepare("SELECT id, reminded_on FROM task WHERE reminded_on IS NOT NULL")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -522,7 +656,7 @@ impl Store {
                 params![NOTICE_SENT_KEY, day],
             )?;
         }
-        if let Some(before) = before {
+        if let Some(before) = &before {
             // Tags are names, never deleted by sync: undoing a new tag keeps it, unused.
             if let Some((_, tags)) = before.tables.iter().find(|(t, _)| *t == "tag")
                 && let Some(first) = tags.first()
@@ -533,7 +667,7 @@ impl Store {
                     insert.execute(rusqlite::params_from_iter(row.iter()))?;
                 }
             }
-            record_differences(&tx, before, &self.snapshot()?)?;
+            record_differences(&tx, before, &snapshot_on(&tx)?)?;
         }
         tx.commit()?;
         Ok(())
@@ -580,85 +714,96 @@ impl Store {
     pub fn tables_json(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
         use rusqlite::types::ValueRef;
         use serde_json::Value;
-        let mut tables = serde_json::Map::new();
-        for table in SNAPSHOT_TABLES {
-            let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
-            let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
-            let rows = stmt
-                .query_map([], |row| {
-                    let mut object = serde_json::Map::new();
-                    for (i, name) in names.iter().enumerate() {
-                        let value = match row.get_ref(i)? {
-                            ValueRef::Null | ValueRef::Blob(_) => Value::Null,
-                            ValueRef::Integer(n) => Value::from(n),
-                            ValueRef::Real(x) => Value::from(x),
-                            ValueRef::Text(t) => Value::from(String::from_utf8_lossy(t).into_owned()),
-                        };
-                        object.insert(name.clone(), value);
-                    }
-                    Ok(Value::Object(object))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            tables.insert(table.to_string(), Value::Array(rows));
-        }
-        Ok(tables)
+        self.in_read_tx(|| {
+            let mut tables = serde_json::Map::new();
+            for table in SNAPSHOT_TABLES {
+                let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
+                let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+                let rows = stmt
+                    .query_map([], |row| {
+                        let mut object = serde_json::Map::new();
+                        for (i, name) in names.iter().enumerate() {
+                            let value = match row.get_ref(i)? {
+                                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                                ValueRef::Integer(n) => Value::from(n),
+                                ValueRef::Real(x) => Value::from(x),
+                                ValueRef::Text(t) => Value::from(String::from_utf8_lossy(t).into_owned()),
+                            };
+                            object.insert(name.clone(), value);
+                        }
+                        Ok(Value::Object(object))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                tables.insert(table.to_string(), Value::Array(rows));
+            }
+            Ok(tables)
+        })
     }
 
-    /// Whether the database holds no to-dos, areas or tags yet.
+    /// Whether the database holds no to-dos, areas, tags, links, checklist items or settings yet.
     pub fn is_empty(&self) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM task) AND NOT EXISTS(SELECT 1 FROM area) AND NOT EXISTS(SELECT 1 FROM tag)",
-            [],
-            |row| row.get(0),
-        )?)
+        is_empty_on(&self.conn)
     }
 
     /// Inserts exported rows in one transaction; columns this schema doesn't have are skipped.
+    /// Rejects non-empty databases inside the same write transaction to prevent races.
     pub fn insert_tables_json(&self, tables: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
         use rusqlite::types::Value as Sql;
         use serde_json::Value;
-        let tx = self.write_tx()?;
-        for table in SNAPSHOT_TABLES {
-            let Some(rows) = tables.get(table).and_then(Value::as_array) else { continue };
-            let known: Vec<String> = tx
-                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for row in rows {
-                let object = row.as_object().with_context(|| format!("a {table} row is not an object"))?;
-                let mut columns = Vec::new();
-                let mut values = Vec::new();
-                for (name, value) in object.iter().filter(|(name, _)| known.contains(name)) {
-                    anyhow::ensure!(value_fits(table, name, value), "this export's {table}.{name} holds {value}, which omatodo can't keep there");
-                    let sql = match value {
-                        Value::Null => Sql::Null,
-                        Value::Bool(b) => Sql::Integer(i64::from(*b)),
-                        Value::Number(n) => match n.as_i64() {
-                            Some(i) => Sql::Integer(i),
-                            None => Sql::Real(n.as_f64().unwrap_or_default()),
-                        },
-                        Value::String(s) => Sql::Text(s.clone()),
-                        _ => anyhow::bail!("unexpected value in {table}.{name}"),
-                    };
-                    columns.push(name.as_str());
-                    values.push(sql);
-                }
-                let placeholders = vec!["?"; columns.len()].join(", ");
-                tx.execute(
-                    &format!("INSERT INTO {table} ({}) VALUES ({placeholders})", columns.join(", ")),
-                    rusqlite::params_from_iter(values),
-                )?;
+        self.in_write_tx(|| {
+            if !is_empty_on(&self.conn)? {
+                anyhow::bail!("import only goes into an empty database; use --db with a new file");
             }
-        }
-        // A hand-edited or damaged export may point at rows it doesn't have.
-        drop_dangling_references(&tx)?;
-        tx.commit()?;
-        Ok(())
+            for table in SNAPSHOT_TABLES {
+                let Some(rows) = tables.get(table).and_then(Value::as_array) else { continue };
+                let known: Vec<String> = self
+                    .conn
+                    .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for row in rows {
+                    let object = row.as_object().with_context(|| format!("a {table} row is not an object"))?;
+                    let mut columns = Vec::new();
+                    let mut values = Vec::new();
+                    for (name, value) in object.iter().filter(|(name, _)| known.contains(name)) {
+                        anyhow::ensure!(
+                            value_fits(table, name, value),
+                            "this export's {table}.{name} holds {value}, which omatodo can't keep there"
+                        );
+                        let sql = match value {
+                            Value::Null => Sql::Null,
+                            Value::Bool(b) => Sql::Integer(i64::from(*b)),
+                            Value::Number(n) => match n.as_i64() {
+                                Some(i) => Sql::Integer(i),
+                                None => Sql::Real(n.as_f64().unwrap_or_default()),
+                            },
+                            Value::String(s) => Sql::Text(s.clone()),
+                            _ => anyhow::bail!("unexpected value in {table}.{name}"),
+                        };
+                        columns.push(name.as_str());
+                        values.push(sql);
+                    }
+                    anyhow::ensure!(!columns.is_empty(), "a {table} row has no recognized columns");
+                    let placeholders = vec!["?"; columns.len()].join(", ");
+                    self.conn.execute(
+                        &format!("INSERT INTO {table} ({}) VALUES ({placeholders})", columns.join(", ")),
+                        rusqlite::params_from_iter(values),
+                    )?;
+                }
+            }
+            // A hand-edited or damaged export may point at rows it doesn't have.
+            drop_dangling_references(&self.conn)?;
+            // Pre-v7 exports carry no `uid` columns (notably tags, which have no insert trigger).
+            fill_missing_uids_on(&self.conn)?;
+            Ok(())
+        })
     }
 
     /// Writes a consistent copy of the whole database to `path` (which must not exist).
     pub fn vacuum_into(&self, path: &Path) -> Result<()> {
-        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        let path_str = path.to_str().with_context(|| format!("backup path is not valid UTF-8: {}", path.display()))?;
+        self.conn.execute("VACUUM INTO ?1", [path_str])?;
+        set_private_file(path);
         Ok(())
     }
 
@@ -717,19 +862,19 @@ impl Store {
 
     /// Sets When. A reminder rings on the start date, so it goes when the date does.
     pub fn apply_placement(&self, id: i64, placement: &Placement, now: i64) -> Result<()> {
-        let tx = self.write_tx()?;
-        tx.execute(
-            "UPDATE task SET start = ?2, start_date = ?3, modified = ?4,
-                             reminder = CASE WHEN ?3 IS NULL THEN NULL ELSE reminder END
-             WHERE id = ?1",
-            params![id, placement.start.code(), placement.start_date.map(day::to_text), now],
-        )?;
-        if placement.to_today_top {
-            let top = self.today_top(&tx)?;
-            tx.execute("UPDATE task SET today_idx = ?2 WHERE id = ?1", params![id, top - 1])?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.in_write_tx(|| {
+            self.conn.execute(
+                "UPDATE task SET start = ?2, start_date = ?3, modified = ?4,
+                                 reminder = CASE WHEN ?3 IS NULL THEN NULL ELSE reminder END
+                 WHERE id = ?1",
+                params![id, placement.start.code(), placement.start_date.map(day::to_text), now],
+            )?;
+            if placement.to_today_top {
+                let top = self.today_top(&self.conn)?;
+                self.conn.execute("UPDATE task SET today_idx = ?2 WHERE id = ?1", params![id, top.saturating_sub(1)])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn set_trashed(&self, id: i64, trashed: bool, now: i64) -> Result<()> {
@@ -753,79 +898,79 @@ impl Store {
     /// Sets a project's status and gives its open to-dos and headings the same one; returns how many
     /// open to-dos changed. Reopening only reopens the project itself.
     pub fn set_status_with_children(&self, id: i64, status: Status, now: i64) -> Result<usize> {
-        let tx = self.write_tx()?;
-        let stop = (status != Status::Open).then_some(now);
-        tx.execute(
-            "UPDATE task SET status = ?2, stop_time = ?3, modified = ?4 WHERE id = ?1",
-            params![id, status.code(), stop, now],
-        )?;
-        let mut changed = 0;
-        if status != Status::Open {
-            changed = tx.execute(
-                "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
-                 WHERE project_id = ?1 AND kind = 0 AND status = 0 AND repeat_rule IS NULL",
-                params![id, status.code(), now],
+        self.in_write_tx(|| {
+            let stop = (status != Status::Open).then_some(now);
+            self.conn.execute(
+                "UPDATE task SET status = ?2, stop_time = ?3, modified = ?4 WHERE id = ?1",
+                params![id, status.code(), stop, now],
             )?;
-            tx.execute(
-                "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
-                 WHERE project_id = ?1 AND kind = 2 AND status = 0",
-                params![id, status.code(), now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(changed)
+            let mut changed = 0;
+            if status != Status::Open {
+                changed = self.conn.execute(
+                    "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
+                     WHERE project_id = ?1 AND kind = 0 AND status = 0 AND repeat_rule IS NULL",
+                    params![id, status.code(), now],
+                )?;
+                self.conn.execute(
+                    "UPDATE task SET status = ?2, stop_time = ?3, modified = ?3
+                     WHERE project_id = ?1 AND kind = 2 AND status = 0",
+                    params![id, status.code(), now],
+                )?;
+            }
+            Ok(changed)
+        })
     }
 
     /// Puts a task in exactly one container. Leaving the Inbox for a container makes it Anytime.
     pub fn move_task(&self, id: i64, destination: Destination, now: i64) -> Result<()> {
-        let tx = self.write_tx()?;
-        let leave_inbox = "UPDATE task SET start = 1 WHERE id = ?1 AND start = 0";
-        match destination {
-            Destination::Inbox => {
-                tx.execute(
-                    "UPDATE task SET project_id = NULL, area_id = NULL, heading_id = NULL,
-                            start = 0, start_date = NULL, reminder = NULL, modified = ?2 WHERE id = ?1",
-                    params![id, now],
-                )?;
+        self.in_write_tx(|| {
+            let leave_inbox = "UPDATE task SET start = 1 WHERE id = ?1 AND start = 0";
+            match destination {
+                Destination::Inbox => {
+                    self.conn.execute(
+                        "UPDATE task SET project_id = NULL, area_id = NULL, heading_id = NULL,
+                                start = 0, start_date = NULL, reminder = NULL, modified = ?2 WHERE id = ?1",
+                        params![id, now],
+                    )?;
+                }
+                Destination::Area(area) => {
+                    self.conn.execute(
+                        "UPDATE task SET project_id = NULL, heading_id = NULL, area_id = ?2, modified = ?3 WHERE id = ?1",
+                        params![id, area, now],
+                    )?;
+                    self.conn.execute(leave_inbox, [id])?;
+                }
+                Destination::Project(project) => {
+                    self.conn.execute(
+                        "UPDATE task SET project_id = ?2, heading_id = NULL, area_id = NULL, modified = ?3 WHERE id = ?1",
+                        params![id, project, now],
+                    )?;
+                    self.conn.execute(leave_inbox, [id])?;
+                }
+                Destination::Heading(heading) => {
+                    self.conn.execute(
+                        "UPDATE task SET heading_id = ?2, area_id = NULL,
+                                project_id = (SELECT project_id FROM task WHERE id = ?2), modified = ?3
+                         WHERE id = ?1",
+                        params![id, heading, now],
+                    )?;
+                    self.conn.execute(leave_inbox, [id])?;
+                }
+                Destination::NoArea => {
+                    self.conn.execute("UPDATE task SET area_id = NULL, modified = ?2 WHERE id = ?1", params![id, now])?;
+                }
             }
-            Destination::Area(area) => {
-                tx.execute(
-                    "UPDATE task SET project_id = NULL, heading_id = NULL, area_id = ?2, modified = ?3 WHERE id = ?1",
-                    params![id, area, now],
-                )?;
-                tx.execute(leave_inbox, [id])?;
-            }
-            Destination::Project(project) => {
-                tx.execute(
-                    "UPDATE task SET project_id = ?2, heading_id = NULL, area_id = NULL, modified = ?3 WHERE id = ?1",
-                    params![id, project, now],
-                )?;
-                tx.execute(leave_inbox, [id])?;
-            }
-            Destination::Heading(heading) => {
-                tx.execute(
-                    "UPDATE task SET heading_id = ?2, area_id = NULL,
-                            project_id = (SELECT project_id FROM task WHERE id = ?2), modified = ?3
-                     WHERE id = ?1",
-                    params![id, heading, now],
-                )?;
-                tx.execute(leave_inbox, [id])?;
-            }
-            Destination::NoArea => {
-                tx.execute("UPDATE task SET area_id = NULL, modified = ?2 WHERE id = ?1", params![id, now])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Deletes a heading; its to-dos stay in the project, outside any heading.
     pub fn delete_heading(&self, id: i64, now: i64) -> Result<()> {
-        let tx = self.write_tx()?;
-        tx.execute("UPDATE task SET heading_id = NULL, modified = ?2 WHERE heading_id = ?1", params![id, now])?;
-        tx.execute("DELETE FROM task WHERE id = ?1 AND kind = 2", [id])?;
-        tx.commit()?;
-        Ok(())
+        self.in_write_tx(|| {
+            self.conn.execute("UPDATE task SET heading_id = NULL, modified = ?2 WHERE heading_id = ?1", params![id, now])?;
+            self.conn.execute("DELETE FROM task WHERE id = ?1 AND kind = 2", [id])?;
+            Ok(())
+        })
     }
 
     pub fn all_tags(&self) -> Result<Vec<Tag>> {
@@ -847,14 +992,14 @@ impl Store {
 
     /// Replaces a task's tags by name; unknown names become new tags (names match case-insensitively).
     pub fn set_task_tags(&self, task: i64, names: &[String]) -> Result<()> {
-        let tx = self.write_tx()?;
-        tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [task])?;
-        for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-            let tag = ensure_tag(&tx, name)?;
-            tx.execute("INSERT OR IGNORE INTO task_tag (task_id, tag_id) VALUES (?1, ?2)", params![task, tag])?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.in_write_tx(|| {
+            self.conn.execute("DELETE FROM task_tag WHERE task_id = ?1", [task])?;
+            for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                let tag = ensure_tag(&self.conn, name)?;
+                self.conn.execute("INSERT OR IGNORE INTO task_tag (task_id, tag_id) VALUES (?1, ?2)", params![task, tag])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn all_checklist_items(&self) -> Result<Vec<ChecklistItem>> {
@@ -879,8 +1024,8 @@ impl Store {
     pub fn add_checklist_item(&self, task: i64, title: &str) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO checklist_item (task_id, title, idx)
-             VALUES (?1, ?2, (SELECT COALESCE(MAX(idx), 0) + ?3 FROM checklist_item WHERE task_id = ?1))",
-            params![task, title, INDEX_STEP],
+             VALUES (?1, ?2, (SELECT MIN(COALESCE(MAX(idx), 0), ?4) + ?3 FROM checklist_item WHERE task_id = ?1))",
+            params![task, title, INDEX_STEP, MAX_INDEX_BASE],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -920,52 +1065,61 @@ impl Store {
         self.exec("UPDATE task SET deadline_suppressed = deadline, modified = ?2 WHERE id = ?1", params![id, now])
     }
 
+    /// Reads one task by primary key, or `None` if it is gone.
+    pub fn find_task(&self, id: i64) -> Result<Option<Task>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, title, notes, status, start, start_date, idx, today_idx,
+                    stop_time, trashed, created, modified, kind, project_id, area_id, heading_id,
+                    deadline, deadline_suppressed, repeat_rule, repeat_template_id, reminder, reminded_on, uid
+             FROM task WHERE id = ?1",
+        )?;
+        Ok(stmt.query_row([id], task_from_row).optional()?)
+    }
+
     fn task(&self, id: i64) -> Result<Task> {
-        self.all_tasks()?.into_iter().find(|t| t.id == id).with_context(|| format!("no task {id}"))
+        self.find_task(id)?.with_context(|| format!("no task {id}"))
     }
 
     /// Makes a task repeat (creating or updating its hidden template) or, with `None`, stops it.
     /// The task itself stays as the current instance.
     pub fn set_repeat(&self, id: i64, rule: Option<&Rule>, today: Day, now: i64) -> Result<()> {
-        let task = self.task(id)?;
-        let template = if task.is_template() { Some(id) } else { task.repeat_template };
-        let Some(rule) = rule else {
-            if let Some(template) = template {
-                let tx = self.write_tx()?;
-                tx.execute("UPDATE task SET repeat_template_id = NULL WHERE repeat_template_id = ?1", [template])?;
-                tx.execute("DELETE FROM task WHERE id = ?1", [template])?;
-                tx.execute("DELETE FROM task_tag WHERE task_id = ?1", [template])?;
-                tx.execute("DELETE FROM checklist_item WHERE task_id = ?1", [template])?;
-                tx.commit()?;
+        self.in_write_tx(|| {
+            let task = self.task(id)?;
+            let template = if task.is_template() { Some(id) } else { task.repeat_template };
+            let Some(rule) = rule else {
+                if let Some(template) = template {
+                    self.conn.execute("UPDATE task SET repeat_template_id = NULL WHERE repeat_template_id = ?1", [template])?;
+                    self.conn.execute("DELETE FROM task WHERE id = ?1", [template])?;
+                    self.conn.execute("DELETE FROM task_tag WHERE task_id = ?1", [template])?;
+                    self.conn.execute("DELETE FROM checklist_item WHERE task_id = ?1", [template])?;
+                }
+                return Ok(());
+            };
+            let anchor = task.start_date.unwrap_or(today);
+            let rule = &repeat::anchored(rule, anchor);
+            let next = (rule.mode == RepeatMode::Schedule).then(|| repeat::next_after(rule, anchor));
+            let text = repeat::to_text(rule);
+            let next_text = next.map(day::to_text);
+            match template {
+                Some(template) => self.exec(
+                    "UPDATE task SET repeat_rule = ?2, start_date = ?3, modified = ?4 WHERE id = ?1",
+                    params![template, text, next_text, now],
+                ),
+                None => {
+                    self.conn.execute(
+                        "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
+                                           idx, reminder, repeat_rule, created, modified)
+                         SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, ?3, ?4, ?4
+                         FROM task WHERE id = ?1",
+                        params![id, next_text, text, now],
+                    )?;
+                    let template = self.conn.last_insert_rowid();
+                    copy_extras(&self.conn, id, template)?;
+                    self.conn.execute("UPDATE task SET repeat_template_id = ?2 WHERE id = ?1", params![id, template])?;
+                    Ok(())
+                }
             }
-            return Ok(());
-        };
-        let anchor = task.start_date.unwrap_or(today);
-        let rule = &repeat::anchored(rule, anchor);
-        let next = (rule.mode == RepeatMode::Schedule).then(|| repeat::next_after(rule, anchor));
-        let text = repeat::to_text(rule);
-        let next_text = next.map(day::to_text);
-        match template {
-            Some(template) => self.exec(
-                "UPDATE task SET repeat_rule = ?2, start_date = ?3, modified = ?4 WHERE id = ?1",
-                params![template, text, next_text, now],
-            ),
-            None => {
-                let tx = self.write_tx()?;
-                tx.execute(
-                    "INSERT INTO task (title, notes, kind, start, start_date, project_id, area_id, heading_id,
-                                       idx, reminder, repeat_rule, created, modified)
-                     SELECT title, notes, 0, 2, ?2, project_id, area_id, heading_id, idx, reminder, ?3, ?4, ?4
-                     FROM task WHERE id = ?1",
-                    params![id, next_text, text, now],
-                )?;
-                let template = tx.last_insert_rowid();
-                copy_extras(&tx, id, template)?;
-                tx.execute("UPDATE task SET repeat_template_id = ?2 WHERE id = ?1", params![id, template])?;
-                tx.commit()?;
-                Ok(())
-            }
-        }
+        })
     }
 
     /// Creates the due instance of every fixed-schedule template whose next date has come (one per
@@ -973,50 +1127,44 @@ impl Store {
     pub fn run_repeats(&self, today: Day, now: i64) -> Result<usize> {
         // IMMEDIATE takes the write lock before reading, so the app and the reminder timer can't
         // both decide an instance is missing and create it twice.
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match self.derived(|| self.run_repeats_locked(today, now)) {
-            Ok(created) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(created)
-            }
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
-        }
+        self.in_write_tx(|| self.derived(|| self.run_repeats_locked(today, now)))
     }
 
     fn run_repeats_locked(&self, today: Day, now: i64) -> Result<usize> {
         let mut created = 0;
-        let tasks = self.all_tasks()?;
-        // Repeats inside a trashed or closed project pause until the project is active again.
-        let paused = |t: &Task| {
-            t.project
-                .and_then(|p| tasks.iter().find(|q| q.id == p))
-                .is_some_and(|p| p.trashed || p.status != Status::Open)
-        };
-        for template in tasks.iter().filter(|t| t.is_template() && !t.trashed && !paused(t)) {
-            let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
-                continue;
-            };
-            let Some(mut occurrence) = template.start_date.filter(|d| *d <= today) else { continue };
+        let today_text = day::to_text(today);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, t.repeat_rule, t.start_date
+             FROM task t
+             LEFT JOIN task p ON p.id = t.project_id
+             WHERE t.repeat_rule IS NOT NULL
+               AND t.trashed = 0
+               AND t.start_date IS NOT NULL
+               AND t.start_date <= ?1
+               AND (p.id IS NULL OR (p.trashed = 0 AND p.status = 0))
+             ORDER BY t.id",
+        )?;
+        let templates: Vec<(i64, String, String)> = stmt
+            .query_map([&today_text], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        for (template_id, rule_text, start_text) in templates {
+            let Some(rule) = repeat::parse_rule(&rule_text).ok().flatten() else { continue };
             if rule.mode != RepeatMode::Schedule {
                 continue;
             }
-            let mut next = repeat::next_after(&rule, occurrence);
-            while next <= today {
-                occurrence = next;
-                next = repeat::next_after(&rule, next);
-            }
+            let Some(start) = day::from_text(&start_text).filter(|d| *d <= today) else { continue };
+            let occurrence = repeat::latest_on_or_before(&rule, start, today);
+            let next = repeat::next_after(&rule, occurrence);
             let exists: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM task WHERE repeat_template_id = ?1 AND start_date = ?2 AND trashed = 0)",
-                params![template.id, day::to_text(occurrence)],
+                params![template_id, day::to_text(occurrence)],
                 |row| row.get(0),
             )?;
-            if !exists && insert_instance(&self.conn, template.id, occurrence, now)?.is_some() {
+            if !exists && insert_instance(&self.conn, template_id, occurrence, now)?.is_some() {
                 created += 1;
             }
-            self.exec("UPDATE task SET start_date = ?2 WHERE id = ?1", params![template.id, day::to_text(next)])?;
+            self.exec("UPDATE task SET start_date = ?2 WHERE id = ?1", params![template_id, day::to_text(next)])?;
         }
         Ok(created)
     }
@@ -1024,30 +1172,25 @@ impl Store {
     /// After an instance of an after-completion template is done, schedules the next one (unless an
     /// open instance already exists). Returns the new instance.
     pub fn on_completed(&self, id: i64, today: Day, now: i64) -> Result<Option<i64>> {
-        let Some(template) = self.task(id)?.repeat_template else { return Ok(None) };
-        let template = self.task(template)?;
-        let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
-            return Ok(None);
-        };
-        if rule.mode != RepeatMode::AfterCompletion {
-            return Ok(None);
-        }
-        let open: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM task WHERE repeat_template_id = ?1 AND status = 0 AND trashed = 0)",
-            [template.id],
-            |row| row.get(0),
-        )?;
-        if open {
-            return Ok(None);
-        }
-        self.derived(|| self.create_instance(template.id, repeat::next_after(&rule, today), now))
-    }
-
-    fn create_instance(&self, template: i64, date: Day, now: i64) -> Result<Option<i64>> {
-        let tx = self.write_tx()?;
-        let instance = insert_instance(&tx, template, date, now)?;
-        tx.commit()?;
-        Ok(instance)
+        self.in_write_tx(|| {
+            let Some(template_id) = self.task(id)?.repeat_template else { return Ok(None) };
+            let template = self.task(template_id)?;
+            let Some(rule) = template.repeat_rule.as_deref().and_then(|r| repeat::parse_rule(r).ok().flatten()) else {
+                return Ok(None);
+            };
+            if rule.mode != RepeatMode::AfterCompletion {
+                return Ok(None);
+            }
+            let open: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM task WHERE repeat_template_id = ?1 AND status = 0 AND trashed = 0)",
+                [template.id],
+                |row| row.get(0),
+            )?;
+            if open {
+                return Ok(None);
+            }
+            self.derived(|| Ok(insert_instance(&self.conn, template.id, repeat::next_after(&rule, today), now)?))
+        })
     }
 
     /// Sets a to-do's reminder time; on a repeating to-do it also applies to the ones still to come.
@@ -1062,22 +1205,45 @@ impl Store {
     /// Open tasks starting today whose reminder time has passed and that were not reminded today.
     pub fn due_reminders(&self, now: NaiveDateTime) -> Result<Vec<Task>> {
         let today = now.date();
-        Ok(self
-            .all_tasks()?
-            .into_iter()
-            .filter(|t| {
-                t.status == Status::Open
-                    && !t.trashed
-                    && !t.is_template()
-                    && t.start_date == Some(today)
-                    && t.reminder.is_some_and(|r| r <= now.time())
-                    && t.reminded_on != Some(today)
-            })
-            .collect())
+        let today_text = day::to_text(today);
+        let time_text = now.time().format("%H:%M").to_string();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, t.title, t.notes, t.status, t.start, t.start_date, t.idx, t.today_idx,
+                    t.stop_time, t.trashed, t.created, t.modified, t.kind, t.project_id, t.area_id, t.heading_id,
+                    t.deadline, t.deadline_suppressed, t.repeat_rule, t.repeat_template_id, t.reminder, t.reminded_on, t.uid
+             FROM task t
+             LEFT JOIN task p ON p.id = t.project_id
+             WHERE t.status = 0
+               AND t.trashed = 0
+               AND t.kind != 2
+               AND t.repeat_rule IS NULL
+               AND t.start_date = ?1
+               AND t.reminder IS NOT NULL
+               AND t.reminder <= ?2
+               AND (t.reminded_on IS NULL OR t.reminded_on != ?1)
+               AND (p.id IS NULL OR (p.trashed = 0 AND p.status = 0))
+             ORDER BY t.id",
+        )?;
+        let tasks = stmt.query_map(params![today_text, time_text], task_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(tasks)
     }
 
     pub fn mark_reminded(&self, id: i64, today: Day) -> Result<()> {
-        self.exec("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day::to_text(today)])
+        self.set_reminded_on(id, Some(today))
+    }
+
+    pub fn set_reminded_on(&self, id: i64, day: Option<Day>) -> Result<()> {
+        self.exec("UPDATE task SET reminded_on = ?2 WHERE id = ?1", params![id, day.map(day::to_text)])
+    }
+
+    pub fn reminded_on(&self, id: i64) -> Result<Option<Day>> {
+        let raw: Option<String> =
+            self.conn.query_row("SELECT reminded_on FROM task WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
+        Ok(raw.as_deref().and_then(day::from_text))
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.exec("DELETE FROM setting WHERE key = ?1", [key])
     }
 
     pub fn all_areas(&self) -> Result<Vec<Area>> {
@@ -1097,8 +1263,8 @@ impl Store {
 
     pub fn insert_area(&self, title: &str) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO area (title, idx) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM area))",
-            params![title, INDEX_STEP],
+            "INSERT INTO area (title, idx) VALUES (?1, (SELECT MIN(COALESCE(MAX(idx), 0), ?3) + ?2 FROM area))",
+            params![title, INDEX_STEP, MAX_INDEX_BASE],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -1139,20 +1305,20 @@ impl Store {
     }
 
     fn promote_due_now(&self, today: Day, now: i64) -> Result<usize> {
-        let order = promotion_order(&self.all_tasks()?, today);
-        if order.is_empty() {
-            return Ok(0);
-        }
-        let tx = self.write_tx()?;
-        let base = self.today_top(&tx)? - order.len() as i64;
-        for (i, id) in order.iter().enumerate() {
-            tx.execute(
-                "UPDATE task SET start = ?2, today_idx = ?3, modified = ?4 WHERE id = ?1",
-                params![id, Start::Anytime.code(), base + i as i64, now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(order.len())
+        self.in_write_tx(|| {
+            let order = promotion_order(&self.all_tasks()?, today);
+            if order.is_empty() {
+                return Ok(0);
+            }
+            let base = self.today_top(&self.conn)?.saturating_sub(order.len() as i64);
+            for (i, id) in order.iter().enumerate() {
+                self.conn.execute(
+                    "UPDATE task SET start = ?2, today_idx = ?3, modified = ?4 WHERE id = ?1",
+                    params![id, Start::Anytime.code(), base.saturating_add(i as i64), now],
+                )?;
+            }
+            Ok(order.len())
+        })
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
@@ -1241,6 +1407,46 @@ fn insert_instance(conn: &Connection, template: i64, date: Day, now: i64) -> rus
     Ok(Some(instance))
 }
 
+fn snapshot_on(conn: &Connection) -> Result<Snapshot> {
+    let mut tables = Vec::new();
+    for table in SNAPSHOT_TABLES {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM {table}"))?;
+        let columns = stmt.column_count();
+        let rows = stmt
+            .query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i)).collect())?
+            .collect::<rusqlite::Result<Vec<Vec<_>>>>()?;
+        tables.push((table, rows));
+    }
+    Ok(Snapshot { tables })
+}
+
+fn is_empty_on(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM task)
+            AND NOT EXISTS(SELECT 1 FROM area)
+            AND NOT EXISTS(SELECT 1 FROM tag)
+            AND NOT EXISTS(SELECT 1 FROM task_tag)
+            AND NOT EXISTS(SELECT 1 FROM checklist_item)
+            AND NOT EXISTS(SELECT 1 FROM setting)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+fn fill_missing_uids_on(conn: &Connection) -> Result<()> {
+    for table in ["task", "area", "checklist_item"] {
+        conn.execute(&format!("UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL"), [])?;
+    }
+    let tags: Vec<(i64, String)> = conn
+        .prepare("SELECT id, title FROM tag WHERE uid IS NULL")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, title) in tags {
+        conn.execute("UPDATE tag SET uid = ?2 WHERE id = ?1", params![id, ids::tag_uid(&title)])?;
+    }
+    Ok(())
+}
+
 fn column_names(conn: &Connection, table: &str) -> Result<Vec<String>> {
     Ok(conn.prepare(&format!("SELECT * FROM {table} LIMIT 0"))?.column_names().into_iter().map(str::to_string).collect())
 }
@@ -1256,38 +1462,38 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
             params![entity, uid, field, op, old],
         )
     };
-    let rows_of = |snapshot: &Snapshot, table: &str| -> Vec<Vec<Value>> {
-        snapshot.tables.iter().find(|(t, _)| *t == table).map(|(_, rows)| rows.clone()).unwrap_or_default()
-    };
+    fn rows_of<'a>(snapshot: &'a Snapshot, table: &str) -> &'a [Vec<rusqlite::types::Value>] {
+        snapshot.tables.iter().find(|(t, _)| *t == table).map(|(_, rows)| rows.as_slice()).unwrap_or(&[])
+    }
+    fn by_uid(rows: &[Vec<rusqlite::types::Value>], uid_at: usize) -> HashMap<&str, &[rusqlite::types::Value]> {
+        rows.iter()
+            .filter_map(|row| match &row[uid_at] {
+                rusqlite::types::Value::Text(uid) => Some((uid.as_str(), row.as_slice())),
+                _ => None,
+            })
+            .collect()
+    }
     let mut renamed: HashMap<String, String> = HashMap::new();
     for (table, entity, fields) in ITEM_TABLES {
         let columns = column_names(conn, table)?;
         let at = |name: &str| columns.iter().position(|c| c == name);
         let Some(uid_at) = at("uid") else { continue };
-        let by_uid = |rows: Vec<Vec<Value>>| -> HashMap<String, Vec<Value>> {
-            rows.into_iter()
-                .filter_map(|row| match &row[uid_at] {
-                    Value::Text(uid) => Some((uid.clone(), row)),
-                    _ => None,
-                })
-                .collect()
-        };
-        let (old, new) = (by_uid(rows_of(before, table)), by_uid(rows_of(after, table)));
-        for (uid, row) in &new {
+        let (old, new) = (by_uid(rows_of(before, table), uid_at), by_uid(rows_of(after, table), uid_at));
+        for (&uid, &row) in &new {
             match old.get(uid) {
                 None => {
                     let deleted: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tombstone WHERE uid = ?1)", [uid], |r| r.get(0))?;
                     let uid = if deleted {
                         let fresh = ids::new_uid();
                         conn.execute(&format!("UPDATE {table} SET uid = ?2 WHERE uid = ?1"), params![uid, fresh])?;
-                        renamed.insert(uid.clone(), fresh.clone());
+                        renamed.insert(uid.to_string(), fresh.clone());
                         fresh
                     } else {
-                        uid.clone()
+                        uid.to_string()
                     };
                     send(entity, &uid, None, "create", None)?;
                 }
-                Some(was) => {
+                Some(&was) => {
                     for field in fields.iter().copied() {
                         let Some(i) = at(field) else { continue };
                         if was[i] != row[i] {
@@ -1301,7 +1507,7 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
                 }
             }
         }
-        for uid in old.keys().filter(|uid| !new.contains_key(*uid) && table != "tag") {
+        for &uid in old.keys().filter(|uid| !new.contains_key(*uid) && table != "tag") {
             send(entity, uid, None, "delete", None)?;
         }
     }
@@ -1311,7 +1517,7 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
             let (id_at, uid_at) = (columns.iter().position(|c| c == "id"), columns.iter().position(|c| c == "uid"));
             let (Some(id_at), Some(uid_at)) = (id_at, uid_at) else { return Ok(HashMap::new()) };
             Ok(rows_of(snapshot, table)
-                .into_iter()
+                .iter()
                 .filter_map(|row| match (&row[id_at], &row[uid_at]) {
                     (Value::Integer(id), Value::Text(uid)) => Some((*id, renamed.get(uid).cloned().unwrap_or_else(|| uid.clone()))),
                     _ => None,
@@ -1323,7 +1529,7 @@ fn record_differences(conn: &Connection, before: &Snapshot, after: &Snapshot) ->
         let (task_at, tag_at) = (columns.iter().position(|c| c == "task_id"), columns.iter().position(|c| c == "tag_id"));
         let (Some(task_at), Some(tag_at)) = (task_at, tag_at) else { return Ok(HashSet::new()) };
         Ok(rows_of(snapshot, "task_tag")
-            .into_iter()
+            .iter()
             .filter_map(|row| match (&row[task_at], &row[tag_at]) {
                 (Value::Integer(task), Value::Integer(tag)) => Some(format!("{}:{}", tasks.get(task)?, tags.get(tag)?)),
                 _ => None,
@@ -1359,8 +1565,8 @@ fn ensure_tag(conn: &Connection, name: &str) -> rusqlite::Result<i64> {
     let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tag WHERE uid = ?1)", [&uid], |row| row.get(0))?;
     let uid = if taken { ids::new_uid() } else { uid };
     conn.execute(
-        "INSERT INTO tag (title, idx, uid) VALUES (?1, (SELECT COALESCE(MAX(idx), 0) + ?2 FROM tag), ?3)",
-        params![name, INDEX_STEP, uid],
+        "INSERT INTO tag (title, idx, uid) VALUES (?1, (SELECT MIN(COALESCE(MAX(idx), 0), ?4) + ?2 FROM tag), ?3)",
+        params![name, INDEX_STEP, uid, MAX_INDEX_BASE],
     )?;
     Ok(conn.last_insert_rowid())
 }

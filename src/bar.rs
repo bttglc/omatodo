@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Local};
 
 use crate::config::{Config, Icons};
-use crate::domain::rules::{list_tasks, open_count, Ctx};
+use crate::domain::day::Day;
+use crate::domain::rules::{list_tasks, Ctx};
 use crate::domain::task::{ListId, Status};
 use crate::domain::world::World;
 use crate::store::Store;
@@ -33,12 +34,12 @@ impl BarLine {
 /// The Today icon with the number of open to-dos, and Today's list in the tooltip.
 pub fn line(world: &World, ctx: &Ctx, holiday: Option<&str>, icon_set: Icons) -> BarLine {
     let icon = icons::list(icon_set, ListId::Today);
-    let count = open_count(world, ListId::Today, ctx);
     let mut tooltip = vec![format!("Today · {}", ctx.today.format("%a, %b %-d"))];
     if let Some(holiday) = holiday {
         tooltip[0].push_str(&format!(" · {holiday}"));
     }
     let open: Vec<_> = list_tasks(world, ListId::Today, ctx).into_iter().filter(|t| t.status == Status::Open).collect();
+    let count = open.len();
     let shown = open.len().min(MAX_ROWS);
     for task in &open[..shown] {
         tooltip.push(match task.reminder {
@@ -69,12 +70,12 @@ pub fn error_line(reason: &str, icon_set: Icons) -> BarLine {
 }
 
 /// Decides when the bar needs a new line: when another window changed the database, or the
-/// minute (and so maybe the day) moved on, and the line came out different.
+/// day moved on, and the line came out different.
 pub struct Watcher {
     path: PathBuf,
     config: Config,
     store: Option<Store>,
-    seen: Option<(i64, i64)>,
+    seen: Option<(i64, Day)>,
     last: Option<String>,
 }
 
@@ -108,7 +109,7 @@ impl Watcher {
             self.store = Some(Store::open(&self.path)?);
         }
         let store = self.store.as_ref().expect("just opened");
-        let seen = (store.data_version()?, now.timestamp().div_euclid(60));
+        let seen = (store.data_version()?, now.date_naive());
         if self.seen == Some(seen) {
             return Ok(None);
         }

@@ -3,10 +3,11 @@ package io.github.bttglc.omatodo
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import uniffi.omatodo_ffi.FolderEntry
 import uniffi.omatodo_ffi.FolderStorage
 import uniffi.omatodo_ffi.StorageException
@@ -24,13 +25,30 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
         require(accepts(tree)) { REFUSED }
     }
 
-    private fun id(path: String): String = if (path.isEmpty()) root else "$root/${path.trim('/')}"
+    private fun segments(path: String): List<String> {
+        val trimmed = path.trim('/')
+        if (trimmed.isEmpty()) return emptyList()
+        val parts = trimmed.split('/')
+        for (part in parts) {
+            if (part.isEmpty() || part == "." || part == ".." || '\\' in part || part.any { it.code < 0x20 || it.code == 0x7f }) {
+                throw StorageException.Failed("Invalid sync path")
+            }
+        }
+        return parts
+    }
+
+    private fun id(path: String): String {
+        val parts = segments(path)
+        if (parts.isEmpty()) return root
+        val rel = parts.joinToString("/")
+        return if (root.endsWith(":")) "$root$rel" else "$root/$rel"
+    }
 
     private fun uri(path: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id(path))
 
-    private fun parentOf(path: String): String = path.trim('/').substringBeforeLast('/', "")
+    private fun parentOf(path: String): String = segments(path).dropLast(1).joinToString("/")
 
-    private fun nameOf(path: String): String = path.trim('/').substringAfterLast('/')
+    private fun nameOf(path: String): String = segments(path).lastOrNull() ?: throw StorageException.Failed("Invalid sync path")
 
     /** The document API reports a missing file in several ways (often wrapped): all are NotFound. */
     private fun missing(e: Throwable): Boolean = generateSequence(e) { it.cause }.any { it is FileNotFoundException }
@@ -46,14 +64,15 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
 
     private fun query(uri: Uri, vararg columns: String): Cursor? = try {
         resolver.query(uri, columns, null, null, null)
-    } catch (e: Exception) {
+    } catch (e: FileNotFoundException) {
+        null
+    } catch (e: IllegalArgumentException) {
         null
     }
 
     private fun mime(path: String): String? = query(uri(path), Document.COLUMN_MIME_TYPE)?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     override fun list(dir: String): List<FolderEntry> = io {
-        if (mime(dir) != Document.MIME_TYPE_DIR) return@io emptyList()
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id(dir))
         query(children, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED)?.use { cursor ->
             buildList {
@@ -66,38 +85,58 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
     }
 
     override fun read(path: String): ByteArray = io {
-        if (mime(path) == null) throw StorageException.NotFound()
-        resolver.openInputStream(uri(path))?.use { it.readBytes() } ?: throw StorageException.NotFound()
+        resolver.openInputStream(uri(path))?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_FILE_BYTES) throw StorageException.Failed("Sync file exceeds size limit")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw StorageException.NotFound()
     }
 
-    /** Written under a temporary name, flushed to the disk, then renamed (an old file is removed first). */
+    /** Written under a temporary name, flushed to the disk, then swapped into place safely. */
     override fun write(path: String, bytes: ByteArray) = io {
         val parent = parentOf(path)
         val name = nameOf(path)
         makeDir(parent)
-        val temp = DocumentsContract.createDocument(resolver, uri(parent), "application/octet-stream", ".tmp-$name-${System.nanoTime()}")
+        val nonce = System.nanoTime()
+        val temp = DocumentsContract.createDocument(resolver, uri(parent), "application/octet-stream", ".tmp-$name-$nonce")
             ?: throw StorageException.Failed("Could not write $name")
+        var backup: Uri? = null
+        var renamed: Uri? = null
         try {
-            resolver.openFileDescriptor(temp, "w")?.use { fd ->
-                FileOutputStream(fd.fileDescriptor).use { out ->
-                    out.write(bytes)
-                    out.flush()
-                    fd.fileDescriptor.sync()
-                }
-            } ?: throw StorageException.Failed("Could not write $name")
-            if (mime(path) != null) DocumentsContract.deleteDocument(resolver, uri(path))
-            val renamed = DocumentsContract.renameDocument(resolver, temp, name) ?: temp
+            val fd = resolver.openFileDescriptor(temp, "w") ?: throw StorageException.Failed("Could not write $name")
+            ParcelFileDescriptor.AutoCloseOutputStream(fd).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            if (mime(path) != null) {
+                backup = DocumentsContract.renameDocument(resolver, uri(path), ".old-$name-$nonce")
+            }
+            renamed = DocumentsContract.renameDocument(resolver, temp, name) ?: temp
             val landed = query(renamed, Document.COLUMN_DISPLAY_NAME)?.use { if (it.moveToFirst()) it.getString(0) else null }
             if (landed != name) throw StorageException.Failed("The folder renamed $name to $landed")
+            backup?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
         } catch (e: Exception) {
+            if (renamed != null && renamed != temp) {
+                runCatching { DocumentsContract.deleteDocument(resolver, renamed) }
+            }
             runCatching { DocumentsContract.deleteDocument(resolver, temp) }
+            backup?.let { runCatching { DocumentsContract.renameDocument(resolver, it, name) } }
             throw e
         }
     }
 
     override fun makeDir(dir: String) = io {
         var made = ""
-        for (part in dir.trim('/').split('/').filter { it.isNotEmpty() }) {
+        for (part in segments(dir)) {
             val next = if (made.isEmpty()) part else "$made/$part"
             if (mime(next) == null) {
                 DocumentsContract.createDocument(resolver, uri(made), Document.MIME_TYPE_DIR, part)
@@ -114,11 +153,16 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
 
     override fun removeDir(dir: String) = remove(dir)
 
-    override fun isDir(path: String): Boolean = mime(path) == Document.MIME_TYPE_DIR
+    override fun isDir(path: String): Boolean = try {
+        mime(path) == Document.MIME_TYPE_DIR
+    } catch (_: Exception) {
+        false
+    }
 
     companion object {
         const val PHONE_STORAGE = "com.android.externalstorage.documents"
         const val REFUSED = "Pick a folder on this phone's storage that your sync app keeps"
+        private const val MAX_FILE_BYTES = 64 * 1024 * 1024
 
         fun accepts(tree: Uri): Boolean = tree.authority == PHONE_STORAGE
     }

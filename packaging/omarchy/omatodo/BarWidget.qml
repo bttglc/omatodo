@@ -10,6 +10,11 @@ BarWidget {
   readonly property string binary: "@OMATODO@"
   property string label: ""
   property string tip: ""
+  property int backoffMs: 2000
+
+  function shellQuote(s) {
+    return "'" + s.replace(/'/g, "'\\''") + "'"
+  }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -26,16 +31,22 @@ BarWidget {
           var state = JSON.parse(line)
           root.label = state.text || ""
           root.tip = state.tooltip || ""
+          root.backoffMs = 2000
         } catch (e) {}
       }
     }
+    onExited: {
+      restartTimer.interval = root.backoffMs
+      root.backoffMs = Math.min(root.backoffMs * 2, 60000)
+      restartTimer.restart()
+    }
   }
 
-  // Every 5 s: if it stopped (or omatodo was missing), start it again.
+  // Only wakes up after `omatodo bar` exits (e.g. during an update or when omatodo is missing).
   Timer {
-    interval: 5000
-    repeat: true
-    running: true
+    id: restartTimer
+    interval: 2000
+    repeat: false
     onTriggered: if (!feed.running) feed.running = true
   }
 
@@ -48,8 +59,9 @@ BarWidget {
     hasVisualContent: root.label !== ""
     onPressed: function(b) {
       if (!root.bar) return
-      if (b === Qt.RightButton) root.bar.run(root.binary + " quick --open")
-      else root.bar.run("omarchy-launch-or-focus-tui " + root.binary)
+      var quoted = root.shellQuote(root.binary)
+      if (b === Qt.RightButton) root.bar.run(quoted + " quick --open")
+      else root.bar.run("omarchy-launch-or-focus-tui " + quoted)
     }
   }
 }

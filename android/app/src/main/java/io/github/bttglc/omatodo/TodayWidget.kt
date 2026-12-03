@@ -25,7 +25,8 @@ class TodayWidget : AppWidgetProvider() {
         val result = goAsync()
         Thread {
             try {
-                Core.attempt(app).getOrNull()?.let { update(app, it, moment()) }
+                lastDrawn = null
+                Core.attempt(app).getOrNull()?.let { runCatching { update(app, it, moment()) } }
             } finally {
                 result.finish()
             }
@@ -35,6 +36,7 @@ class TodayWidget : AppWidgetProvider() {
     companion object {
         const val OPEN_TODAY = "io.github.bttglc.omatodo.OPEN_TODAY"
         private const val SHOWN = 8
+        @Volatile private var lastDrawn: Any? = null
 
         /**
          * The widget's text as the terminal draws Today with ASCII glyphs (a home screen draws a widget
@@ -80,6 +82,9 @@ class TodayWidget : AppWidgetProvider() {
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
             val colors = colorsFrom(palettes.pick(night), night)
             val (header, shown) = text(today, colors)
+            val key = listOf(ids.toList(), header.toString(), shown.toString(), colors.background.toArgb(), colors.bright.toArgb(), colors.foreground.toArgb(), colors.yellow.toArgb(), colors.dim.toArgb())
+            if (key == lastDrawn) return
+            lastDrawn = key
             val views = RemoteViews(context.packageName, R.layout.widget_today).apply {
                 setTextViewText(R.id.header, header)
                 setTextViewText(R.id.lines, shown)

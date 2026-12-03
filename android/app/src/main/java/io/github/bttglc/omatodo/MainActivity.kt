@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     private fun Damaged(reason: String) {
         DamagedApp(
             reason,
-            onShare = { startActivity(Damage.share(this, Core.dbFile(this))) },
+            onShare = { runCatching { startActivity(Damage.share(this, Core.dbFile(this))) } },
             onStartOver = {
                 Damage.setAside(this, Core.dbFile(this))
                 recreate()
@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { shared ->
                 // Never added unseen: it waits as a typed row in the Inbox.
-                val line = shared.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+                val line = shared.take(65_536).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
                 worker.open("inbox")
                 worker.typing.value = Typing("inbox", Insert.End, line)
             }
@@ -79,12 +79,6 @@ class MainActivity : ComponentActivity() {
 
         fun closeProject(context: android.content.Context, id: Long): Intent =
             Intent(CLOSE_PROJECT).setClassName(context.packageName, CLOSE_ALIAS).putExtra(ID, id)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (!opened) return
-        Workers.get(this).run { refresh(); sync() }
     }
 }
 

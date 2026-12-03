@@ -206,6 +206,8 @@ fn should_reload(seen_version: i64, version: i64, seen_minute: i64, minute: i64)
     version != seen_version || minute != seen_minute
 }
 
+type ViewCacheKey = (u64, Day, i64, FixedOffset, Place, String, Option<i64>, Option<String>);
+
 pub struct App {
     store: Store,
     config: Config,
@@ -238,6 +240,20 @@ pub struct App {
     /// `Store::data_version` the undo/redo steps belong to: once another window has written, a step
     /// could undo that window's change to the same row.
     undo_version: i64,
+    /// Cached snapshot `(total_changes, data_version, snapshot)` so read-only keypresses never scan SQLite.
+    last_snapshot: Option<(i64, i64, crate::store::Snapshot)>,
+    /// Cached places derived from `world`, refreshed on `reload_world()`.
+    places_cache: Places,
+    /// Cached sidebar badge counts, refreshed when `world` or `ctx` changes.
+    counts_cache: Vec<(ListId, usize)>,
+    /// Monotonic counter bumped whenever `world` is reloaded.
+    world_gen: u64,
+    /// Key describing the current `holidays` cache `(country, today, world_gen)`.
+    holidays_key: Option<(Option<String>, Day, u64)>,
+    /// Key describing the current `view` and `sidebar` cache.
+    view_key: Option<ViewCacheKey>,
+    /// Guard against spawning duplicate country-list fetch threads.
+    countries_loading: bool,
     /// Tab completion in progress.
     completion: complete::Completion,
     /// Enter was pressed on a new to-do that creates something; the next Enter creates it.
@@ -323,6 +339,13 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             undo_version: 0,
+            last_snapshot: None,
+            places_cache: Places::default(),
+            counts_cache: Vec::new(),
+            world_gen: 0,
+            holidays_key: None,
+            view_key: None,
+            countries_loading: false,
             completion: complete::Completion::default(),
             asking: false,
             pending_paste: None,
@@ -401,7 +424,10 @@ impl App {
                 Ok(())
             }
             AppEvent::HolidaysFetched { country, year, result } => match result {
-                Ok(days) => self.store.set_holidays(&country, year, &days),
+                Ok(days) => {
+                    self.holidays_key = None;
+                    self.store.set_holidays(&country, year, &days)
+                }
                 Err(e) => {
                     self.status = Some(format!("Holidays: {e} — trying again next start"));
                     Ok(())
@@ -437,22 +463,33 @@ impl App {
     }
 
     /// Runs a user action; if it wrote anything, the state before it becomes an undo step.
+    /// Uses a cached snapshot keyed by `(total_changes, data_version)` so navigation and typing
+    /// keypresses never perform full SQLite table scans.
     fn recording(&mut self, action: impl FnOnce(&mut App) -> Result<()>) -> Result<()> {
         let before = self.store.total_changes()?;
         let version = self.store.data_version()?;
-        let snapshot = self.store.snapshot()?;
+        let cache_valid = matches!(self.last_snapshot, Some((c, v, _)) if c == before && v == version);
+        if !cache_valid {
+            self.last_snapshot = Some((before, version, self.store.snapshot()?));
+        }
         let result = action(self);
-        if self.store.total_changes()? != before {
+        let after = self.store.total_changes()?;
+        if after != before {
+            let after_version = self.store.data_version()?;
+            let after_snap = self.store.snapshot()?;
             if version != self.undo_version {
                 // Older steps predate another window's change; only this one is still safe.
                 self.undo.clear();
                 self.undo_version = version;
             }
-            self.undo.push(snapshot.delta_to(&self.store.snapshot()?));
-            if self.undo.len() > UNDO_LEVELS {
-                self.undo.remove(0);
+            if let Some((_, _, ref before_snap)) = self.last_snapshot {
+                self.undo.push(before_snap.delta_to(&after_snap));
+                if self.undo.len() > UNDO_LEVELS {
+                    self.undo.remove(0);
+                }
             }
             self.redo.clear();
+            self.last_snapshot = Some((after, after_version, after_snap));
         }
         result
     }
@@ -479,6 +516,7 @@ impl App {
         let target = current.with(&step);
         let before = self.store.all_tasks()?;
         self.store.restore(&target)?;
+        self.last_snapshot = None;
         let after = self.store.all_tasks()?;
         let back = current.delta_to(&target);
         if undo { self.redo.push(back) } else { self.undo.push(back) }
@@ -576,14 +614,17 @@ impl App {
 
     fn open_country_picker(&mut self) {
         if self.countries.is_empty()
+            && !self.countries_loading
             && let Some(jobs) = &self.jobs
         {
+            self.countries_loading = true;
             jobs(Job::Countries);
         }
         self.mode = Mode::Countries(self.country_picker());
     }
 
     fn on_countries(&mut self, result: Result<Vec<(String, String)>, String>) {
+        self.countries_loading = false;
         match result {
             Ok(countries) => {
                 self.countries = countries;
@@ -601,8 +642,11 @@ impl App {
     }
 
     fn choose_country(&mut self, choice: Option<usize>) {
-        let picked = choice.and_then(|i| self.countries.get(i).cloned());
-        self.config.holidays = picked.as_ref().map(|(code, _)| code.clone());
+        let picked = choice
+            .and_then(|i| self.countries.get(i).cloned())
+            .filter(|(code, _)| crate::holidays::valid_country_code(code));
+        self.config.holidays = picked.as_ref().map(|(code, _)| code.to_ascii_uppercase());
+        self.holidays_key = None;
         self.status = Some(match &picked {
             Some((_, name)) => format!("Holidays: {name}"),
             None => "Holidays off".to_string(),
@@ -912,12 +956,16 @@ impl App {
     /// The line under the title being typed: a hint at the cursor, what the line means, or the
     /// legend until something is recognized.
     pub fn line_help(&self) -> Option<title::Help> {
-        let (editor, _) = self.typed_line()?;
-        let names = self.parse_title(editor.text()).new_names;
-        if self.asking && !names.is_empty() {
-            return Some(title::Help::Question(crate::capture::question(&names)));
+        let (editor, target) = self.typed_line()?;
+        let parsed = self.parse_title(editor.text());
+        if self.asking && !parsed.new_names.is_empty() {
+            return Some(title::Help::Question(crate::capture::question(&parsed.new_names)));
         }
-        Some(title::Help::pick(editor.before_cursor(), &Places::from_world(&self.world), self.line_preview()))
+        let meaning = match target {
+            Target::New { .. } => crate::capture::meaning(&parsed, self.place, &self.world, self.ctx.today, Some("Tab")),
+            Target::Existing(_) => crate::capture::edit_meaning(&parsed, &self.world, self.ctx.today, Some("Tab")),
+        };
+        Some(title::Help::pick(editor.before_cursor(), &self.places_cache, meaning))
     }
 
     /// The recognized parts of the title being typed, for coloring.
@@ -928,7 +976,7 @@ impl App {
 
     /// A typed title read against the current projects, areas and tags.
     fn parse_title(&self, line: &str) -> title::ParsedTitle {
-        title::parse(line, &Places::from_world(&self.world), self.ctx.today, self.config.date_order)
+        title::parse(line, &self.places_cache, self.ctx.today, self.config.date_order)
     }
 
     /// Index into `view.rows` of the cursor, if the view has anything selectable.
@@ -969,8 +1017,8 @@ impl App {
     }
 
     /// Open to-dos per list, for the sidebar badges.
-    pub fn counts(&self) -> Vec<(ListId, usize)> {
-        ListId::ALL.iter().map(|l| (*l, open_count(&self.world, *l, &self.ctx))).collect()
+    pub fn counts(&self) -> &[(ListId, usize)] {
+        &self.counts_cache
     }
 
     // ----- loading -----
@@ -1001,32 +1049,64 @@ impl App {
         self.seen_changes = Some(self.store.total_changes()?);
         self.ctx = crate::view::ctx_at(&self.store, today, now.timestamp(), midnight, self.config.logbook)?;
         self.offset = *now.offset();
-        self.sidebar = sidebar_entries(&self.world, &self.ctx);
 
         if !self.place_exists(self.place) {
             self.place = Place::List(ListId::Today);
             self.cursor = 0;
         }
-        let history = std::mem::take(&mut self.history);
-        self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
-        self.holidays = match &self.config.holidays {
-            Some(country) => self.store.holidays_between(country, today - chrono::Duration::days(7), today + chrono::Duration::days(450))?,
-            None => Vec::new(),
-        };
-        self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
-        // Marks follow the rows: a row that left the view is no longer marked.
-        let shown: Vec<i64> =
-            self.view.rows.iter().filter_map(|r| if let Row::Task(t, _) = r { Some(t.id) } else { None }).collect();
-        self.marked.retain(|id| shown.contains(id));
+        let hkey = (self.config.holidays.clone(), today, self.world_gen);
+        let holidays_changed = self.holidays_key.as_ref() != Some(&hkey);
+        if holidays_changed {
+            self.holidays = match &self.config.holidays {
+                Some(country) => {
+                    let from = today.checked_sub_signed(chrono::Duration::days(7)).unwrap_or(today);
+                    let to = today.checked_add_signed(chrono::Duration::days(450)).unwrap_or(chrono::NaiveDate::MAX);
+                    self.store.holidays_between(country, from, to)?
+                }
+                None => Vec::new(),
+            };
+            self.holidays_key = Some(hkey);
+        }
 
-        let found = previous.and_then(|id| {
-            self.view
+        let vkey = (
+            self.world_gen,
+            self.ctx.today,
+            self.ctx.log_cutoff,
+            self.offset,
+            self.place,
+            self.filter.clone(),
+            self.tag_filter,
+            self.config.holidays.clone(),
+        );
+        if holidays_changed || self.view_key.as_ref() != Some(&vkey) {
+            self.sidebar = sidebar_entries(&self.world, &self.ctx);
+            self.counts_cache = ListId::ALL.iter().map(|l| (*l, open_count(&self.world, *l, &self.ctx))).collect();
+            let history = std::mem::take(&mut self.history);
+            self.history = history.into_iter().filter(|p| self.world_has(*p)).collect();
+            self.view = View::build(self.place, &self.world, &self.ctx, self.offset, &self.filter, self.tag_filter, &self.holidays);
+            self.view_key = Some(vkey);
+            // Marks follow the rows: a row that left the view is no longer marked.
+            let shown: std::collections::HashSet<i64> =
+                self.view.rows.iter().filter_map(|r| if let Row::Task(t, _) = r { Some(t.id) } else { None }).collect();
+            self.marked.retain(|id| shown.contains(id));
+            let found = previous.and_then(|id| {
+                self.view
+                    .selectable
+                    .iter()
+                    .position(|&i| matches!(&self.view.rows[i], Row::Task(t, _) if t.id == id))
+            });
+            let last = self.view.selectable.len().saturating_sub(1);
+            self.cursor = found.unwrap_or(self.cursor.min(last));
+        } else if let Some(id) = previous {
+            let found = self
+                .view
                 .selectable
                 .iter()
-                .position(|&i| matches!(&self.view.rows[i], Row::Task(t, _) if t.id == id))
-        });
-        let last = self.view.selectable.len().saturating_sub(1);
-        self.cursor = found.unwrap_or(self.cursor.min(last));
+                .position(|&i| matches!(&self.view.rows[i], Row::Task(t, _) if t.id == id));
+            if let Some(pos) = found {
+                self.cursor = pos;
+            }
+        }
         Ok(())
     }
 
@@ -1324,8 +1404,41 @@ impl App {
                     self.mode = Mode::Prompt(kind, editor);
                     Ok(())
                 }
-                EditOutcome::Cancel => Ok(()),
-                EditOutcome::Submit(text) => self.submit_prompt(kind, if kind.is_secret() { &text } else { text.trim() }, now),
+                EditOutcome::Cancel => {
+                    if kind.is_secret() {
+                        editor.zeroize();
+                    }
+                    if matches!(
+                        kind,
+                        PromptKind::SyncFolder
+                            | PromptKind::SyncPassphrase
+                            | PromptKind::SyncPassphraseAgain
+                            | PromptKind::SyncName
+                            | PromptKind::SyncNewPassphrase
+                            | PromptKind::SyncNewPassphraseAgain
+                            | PromptKind::SyncNewKey
+                            | PromptKind::SyncNewKeyAgain
+                            | PromptKind::SyncRejoin
+                    ) {
+                        self.sync_flow = None;
+                        self.sync_name = None;
+                    }
+                    Ok(())
+                }
+                EditOutcome::Submit(mut text) => {
+                    if kind.is_secret() {
+                        editor.zeroize();
+                    }
+                    let res = self.submit_prompt(kind, if kind.is_secret() { &text } else { text.trim() }, now);
+                    if kind.is_secret() {
+                        let bytes = unsafe { text.as_bytes_mut() };
+                        for b in bytes {
+                            unsafe { std::ptr::write_volatile(b, 0) };
+                        }
+                        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+                    }
+                    res
+                }
             },
             Mode::TagPick(mut picker) => {
                 match picker.handle(key) {
@@ -1365,7 +1478,7 @@ impl App {
                 }
                 PickOutcome::Cancel => Ok(()),
                 PickOutcome::Chosen(value) => {
-                    let label = picker.matches().get(picker.selected).map(|m| m.item.label.clone()).unwrap_or_default();
+                    let label = picker.selected_label().unwrap_or_default().to_string();
                     if let PickValue::Destination(destination) = value {
                         // The picker offers what fits the cursor's kind; marked rows of another kind stay.
                         let kind = self.world.task(id).map(|t| t.kind);
@@ -1416,9 +1529,11 @@ impl App {
             return Ok(());
         }
         let was_pair = self.config.theme == crate::config::ThemeChoice::System;
-        let themes = crate::theme::installed_with_modes();
-        change(row, &mut self.config, forward, &themes, crate::theme::omarchy_current_name().as_deref());
-        if matches!(row, settings::Row::Theme | settings::Row::LightTheme | settings::Row::DarkTheme) {
+        let is_theme_row = matches!(row, settings::Row::Theme | settings::Row::LightTheme | settings::Row::DarkTheme);
+        let themes = if is_theme_row { crate::theme::installed_with_modes() } else { Vec::new() };
+        let current = if is_theme_row { crate::theme::omarchy_current_name() } else { None };
+        change(row, &mut self.config, forward, &themes, current.as_deref());
+        if is_theme_row {
             let pair = self.config.theme == crate::config::ThemeChoice::System;
             self.scheme_watch_wanted |= pair && !was_pair;
             self.reload_theme();
@@ -1431,8 +1546,7 @@ impl App {
 
     /// Tab after `+ki`: replace the marker with the first matching name; Tab again cycles.
     fn complete_marker(&mut self, editor: &mut LineEditor) {
-        let places = Places::from_world(&self.world);
-        self.completion.complete(editor, &places, self.ctx.today, self.config.date_order);
+        self.completion.complete(editor, &self.places_cache, self.ctx.today, self.config.date_order);
     }
 
     /// Pasted text goes into whatever is being typed; it is never read as keys.
@@ -1455,8 +1569,7 @@ impl App {
             | Mode::Search(picker)
             | Mode::Countries(picker)
             | Mode::Links(picker) => {
-                picker.query.paste(text);
-                picker.selected = 0;
+                picker.paste(text);
             }
             Mode::Checklist(state) => {
                 if let Some((editor, _)) = &mut state.edit {
@@ -1464,8 +1577,7 @@ impl App {
                 }
             }
             Mode::Keys(picker) => {
-                picker.query.paste(text);
-                picker.selected = 0;
+                picker.paste(text);
             }
             Mode::Normal | Mode::Confirm(_) | Mode::Settings(_) | Mode::HolidayPrompt | Mode::Sync(_) | Mode::SyncQuestion(_) => {}
         }
@@ -1901,7 +2013,7 @@ impl App {
                 }
             }
             KeyCode::Char('i') | KeyCode::Enter => {
-                if let Some(item) = self.world.checklist(state.task).into_iter().find(|i| Some(i.id) == selected) {
+                if let Some(item) = self.world.checklist(state.task).iter().find(|i| Some(i.id) == selected) {
                     state.edit = Some((LineEditor::new(&item.title), Some(item.id)));
                 }
             }
@@ -1928,6 +2040,8 @@ impl App {
 
     fn reload_world(&mut self) -> Result<()> {
         self.world = crate::view::load_world(&self.store)?;
+        self.places_cache = Places::from_world(&self.world);
+        self.world_gen = self.world_gen.wrapping_add(1);
         Ok(())
     }
 
@@ -2141,14 +2255,15 @@ fn ids_of(tasks: &[Task]) -> Vec<i64> {
 /// What a step did, going from the tasks `from` to the tasks `to`: `added "Fix fence"`,
 /// `completed "Pay rent" and 2 more`. Hidden repeat templates count as their to-do's repeat.
 fn describe_change(from: &[Task], to: &[Task]) -> Option<String> {
-    let find = |tasks: &[Task], id: i64| tasks.iter().find(|t| t.id == id).cloned();
-    let ids: std::collections::BTreeSet<i64> = from.iter().chain(to).map(|t| t.id).collect();
+    let from_map: std::collections::HashMap<i64, &Task> = from.iter().map(|t| (t.id, t)).collect();
+    let to_map: std::collections::HashMap<i64, &Task> = to.iter().map(|t| (t.id, t)).collect();
+    let ids: std::collections::BTreeSet<i64> = from_map.keys().chain(to_map.keys()).copied().collect();
     let mut changes: Vec<String> = Vec::new();
     let mut repeats: Vec<String> = Vec::new();
     for id in ids {
-        let (old, new) = (find(from, id), find(to, id));
-        let task = new.as_ref().or(old.as_ref()).expect("in one of them");
-        let what = match (&old, &new) {
+        let (old, new) = (from_map.get(&id).copied(), to_map.get(&id).copied());
+        let Some(task) = new.or(old) else { continue };
+        let what = match (old, new) {
             (None, Some(_)) => "added",
             (Some(_), None) => "deleted",
             (Some(old), Some(new)) if old == new => continue,

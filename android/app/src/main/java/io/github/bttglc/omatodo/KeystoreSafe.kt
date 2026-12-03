@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import java.io.File
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -35,44 +36,57 @@ class KeystoreSafe(context: Context) : KeySafe {
         }
         return try {
             make(strongBox = true)
-        } catch (e: StrongBoxUnavailableException) {
+        } catch (_: StrongBoxUnavailableException) {
+            make(strongBox = false)
+        } catch (_: ProviderException) {
             make(strongBox = false)
         }
     }
 
-    override fun load(): String? {
-        if (!file.exists()) return null
-        val bytes = file.readBytes()
-        if (bytes.size <= IV) return null
-        return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV))
-            String(cipher.doFinal(bytes, IV, bytes.size - IV), Charsets.UTF_8)
-        } catch (e: Exception) {
+    override fun load(): String? = try {
+        if (!file.exists()) {
             null
+        } else {
+            val bytes = file.readBytes()
+            if (bytes.size <= IV) {
+                null
+            } else {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV))
+                String(cipher.doFinal(bytes, IV, bytes.size - IV), Charsets.UTF_8)
+            }
         }
+    } catch (_: Exception) {
+        null
     }
 
     override fun save(secret: String) {
+        val temp = File(file.parentFile, ".tmp-sync.key-${System.nanoTime()}")
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())
-            val sealed = cipher.iv + cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
-            val temp = File(file.parentFile, ".tmp-sync.key")
+            val iv = cipher.iv
+            if (iv == null || iv.size != IV) throw StorageException.Failed("Unexpected key cipher IV")
+            val sealed = iv + cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
             temp.outputStream().use { out ->
                 out.write(sealed)
+                out.flush()
                 out.fd.sync()
             }
             if (!temp.renameTo(file)) throw StorageException.Failed("Could not keep the sync key")
         } catch (e: StorageException) {
+            temp.delete()
             throw e
         } catch (e: Exception) {
+            temp.delete()
             throw StorageException.Failed(e.message ?: "Could not keep the sync key")
         }
     }
 
     override fun forget() {
-        file.delete()
+        if (file.exists() && !file.delete()) {
+            throw StorageException.Failed("Could not remove the sync key")
+        }
     }
 
     private companion object {

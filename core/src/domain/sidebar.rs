@@ -1,5 +1,7 @@
 //! Where the user can be (a list, a project, an area) and what the sidebar shows.
 
+use std::collections::HashMap;
+
 use super::rules::{bucket, is_live, Bucket, Ctx};
 use super::task::{Kind, ListId, Task};
 use super::world::World;
@@ -25,7 +27,7 @@ pub fn sidebar_projects<'a>(world: &'a World, ctx: &Ctx, area: Option<i64>) -> V
         .iter()
         .filter(|t| t.kind == Kind::Project && t.area == area && is_live(t, ctx) && bucket(t, ctx) != Bucket::Someday)
         .collect();
-    projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
+    projects.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
     projects
 }
 
@@ -52,17 +54,27 @@ pub fn sidebar_entries(world: &World, ctx: &Ctx) -> Vec<SidebarEntry> {
         list(ListId::Logbook),
         list(ListId::Trash),
     ];
-    let loose = sidebar_projects(world, ctx, None);
-    if !loose.is_empty() {
+    let mut by_area: HashMap<Option<i64>, Vec<&Task>> = HashMap::new();
+    for t in &world.tasks {
+        if t.kind == Kind::Project && is_live(t, ctx) && bucket(t, ctx) != Bucket::Someday {
+            by_area.entry(t.area).or_default().push(t);
+        }
+    }
+    for list in by_area.values_mut() {
+        list.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
+    }
+    if let Some(loose) = by_area.remove(&None) {
         entries.push(Spacer);
-        entries.extend(loose.iter().map(|p| P(Place::Project(p.id), 0)));
+        entries.extend(loose.into_iter().map(|p| P(Place::Project(p.id), 0)));
     }
     let mut areas: Vec<_> = world.areas.iter().collect();
-    areas.sort_by_key(|a| (a.index, a.uid.clone()));
+    areas.sort_by(|a, b| (a.index, a.uid.as_str()).cmp(&(b.index, b.uid.as_str())));
     for area in areas {
         entries.push(Spacer);
         entries.push(P(Place::Area(area.id), 0));
-        entries.extend(sidebar_projects(world, ctx, Some(area.id)).iter().map(|p| P(Place::Project(p.id), 1)));
+        if let Some(projects) = by_area.remove(&Some(area.id)) {
+            entries.extend(projects.into_iter().map(|p| P(Place::Project(p.id), 1)));
+        }
     }
     entries
 }

@@ -28,7 +28,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, offset: &mut usize) {
     }
     let entries = app.sidebar();
     let height = (inner.height - 1) as usize;
-    if let Some(current) = entries.iter().position(|e| *e == SidebarEntry::Place(app.place(), depth_of(entries, app.place()))) {
+    if let Some(current) = entries.iter().position(|e| matches!(e, SidebarEntry::Place(p, _) if *p == app.place())) {
         if current < *offset {
             *offset = current;
         } else if current >= *offset + height {
@@ -73,14 +73,4 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, offset: &mut usize) {
         let row_style = if selected && app.focus() == Focus::Sidebar { selection_style(theme) } else { Style::new() };
         frame.render_widget(Paragraph::new(line).style(row_style), Rect::new(inner.x, y, inner.width, 1));
     }
-}
-
-fn depth_of(entries: &[SidebarEntry], place: Place) -> u8 {
-    entries
-        .iter()
-        .find_map(|e| match e {
-            SidebarEntry::Place(p, d) if *p == place => Some(*d),
-            _ => None,
-        })
-        .unwrap_or(0)
 }

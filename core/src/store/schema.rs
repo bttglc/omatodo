@@ -116,6 +116,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
         number INTEGER PRIMARY KEY,
         body   BLOB NOT NULL
     );",
+    // v8: indexes for headings, reverse tag lookups, and pending sync rows
+    "CREATE INDEX IF NOT EXISTS task_heading ON task(heading_id);
+    CREATE INDEX IF NOT EXISTS task_tag_tag ON task_tag(tag_id);
+    CREATE INDEX IF NOT EXISTS pending_uid ON pending(uid);",
 ];
 
 pub const LATEST: i64 = MIGRATIONS.len() as i64;
@@ -132,10 +136,14 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
     // reminder timer may open the old database at the same moment, and only one may upgrade it.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = version(&tx)?;
+    if current < 0 {
+        bail!("database schema version ({current}) is invalid or corrupt");
+    }
     if current > LATEST {
         bail!("database was created by a newer omatodo (schema {current}, this build knows {LATEST})");
     }
-    for sql in MIGRATIONS.iter().skip(current as usize) {
+    let start = usize::try_from(current).unwrap_or(MIGRATIONS.len());
+    for sql in MIGRATIONS.iter().skip(start) {
         tx.execute_batch(sql)?;
     }
     tx.pragma_update(None, "user_version", LATEST)?;

@@ -57,6 +57,8 @@ object Damage {
     fun share(context: Context, db: File): Intent {
         val dir = context.filesDir.resolve("share").apply { mkdirs() }
         val parts = listOf("", "-wal").map { File(db.path + it) }.filter { it.exists() && it.length() > 0 }
+            .ifEmpty { listOfNotNull(db.takeIf { it.exists() }) }
+        require(parts.isNotEmpty()) { "No database file to share" }
         val shared = if (db.parentFile == dir) parts else parts.map { part ->
             part.copyTo(dir.resolve("omatodo-damaged.db" + part.name.removePrefix(db.name)), overwrite = true)
         }

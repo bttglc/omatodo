@@ -51,42 +51,45 @@ pub const DERIVED_FN: &str = "omatodo_derived";
 const ON: &str = "(SELECT value FROM sync_state WHERE key = 'capture') = '1' AND omatodo_applying() = 0";
 const DERIVED: &str = "omatodo_derived()";
 
-/// The per-connection session flags and triggers; run on every open, after the migrations.
-pub fn session_sql() -> String {
-    let mut sql = String::new();
-    for (table, entity, fields) in ITEM_TABLES {
-        if table != "tag" {
-            // A row created without an id gets a random one (tags are given theirs: their name).
+/// The per-connection session flags and triggers; built once and run on every open, after the migrations.
+pub fn session_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        let mut sql = String::new();
+        for (table, entity, fields) in ITEM_TABLES {
+            if table != "tag" {
+                // A row created without an id gets a random one (tags are given theirs: their name).
+                sql.push_str(&format!(
+                    "CREATE TEMP TRIGGER IF NOT EXISTS uid_{table} AFTER INSERT ON main.{table} WHEN NEW.uid IS NULL
+                     BEGIN UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END;\n"
+                ));
+            }
+            let changed: Vec<String> = fields
+                .iter()
+                .map(|f| {
+                    let old = if *f == "notes" { "OLD.notes" } else { "NULL" };
+                    format!("SELECT '{f}' AS f, {old} AS o WHERE OLD.{f} IS NOT NEW.{f}")
+                })
+                .collect();
             sql.push_str(&format!(
-                "CREATE TEMP TRIGGER IF NOT EXISTS uid_{table} AFTER INSERT ON main.{table} WHEN NEW.uid IS NULL
-                 BEGIN UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END;\n"
+                "CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_insert AFTER INSERT ON main.{table} WHEN {ON}
+                 BEGIN INSERT INTO outbox (entity, row_id, op, derived) VALUES ('{entity}', NEW.id, 'create', {DERIVED}); END;
+                 CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_update AFTER UPDATE ON main.{table} WHEN {ON}
+                 BEGIN INSERT INTO outbox (entity, row_id, field, op, old, derived)
+                       SELECT '{entity}', NEW.id, f, 'update', o, {DERIVED} FROM ({}); END;
+                 CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_delete AFTER DELETE ON main.{table} WHEN {ON}
+                 BEGIN INSERT INTO outbox (entity, uid, op, derived) VALUES ('{entity}', OLD.uid, 'delete', {DERIVED}); END;\n",
+                changed.join(" UNION ALL ")
             ));
         }
-        let changed: Vec<String> = fields
-            .iter()
-            .map(|f| {
-                let old = if *f == "notes" { "OLD.notes" } else { "NULL" };
-                format!("SELECT '{f}' AS f, {old} AS o WHERE OLD.{f} IS NOT NEW.{f}")
-            })
-            .collect();
         sql.push_str(&format!(
-            "CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_insert AFTER INSERT ON main.{table} WHEN {ON}
-             BEGIN INSERT INTO outbox (entity, row_id, op, derived) VALUES ('{entity}', NEW.id, 'create', {DERIVED}); END;
-             CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_update AFTER UPDATE ON main.{table} WHEN {ON}
-             BEGIN INSERT INTO outbox (entity, row_id, field, op, old, derived)
-                   SELECT '{entity}', NEW.id, f, 'update', o, {DERIVED} FROM ({}); END;
-             CREATE TEMP TRIGGER IF NOT EXISTS capture_{table}_delete AFTER DELETE ON main.{table} WHEN {ON}
-             BEGIN INSERT INTO outbox (entity, uid, op, derived) VALUES ('{entity}', OLD.uid, 'delete', {DERIVED}); END;\n",
-            changed.join(" UNION ALL ")
+            "CREATE TEMP TRIGGER IF NOT EXISTS capture_link_insert AFTER INSERT ON main.task_tag WHEN {ON}
+             BEGIN INSERT INTO outbox (entity, row_id, op, derived) VALUES ('{LINK}', NEW.rowid, 'create', {DERIVED}); END;
+             CREATE TEMP TRIGGER IF NOT EXISTS capture_link_delete AFTER DELETE ON main.task_tag WHEN {ON}
+             BEGIN INSERT INTO outbox (entity, uid, op, derived) VALUES ('{LINK}',
+                 (SELECT uid FROM task WHERE id = OLD.task_id) || ':' || (SELECT uid FROM tag WHERE id = OLD.tag_id),
+                 'delete', {DERIVED}); END;\n"
         ));
-    }
-    sql.push_str(&format!(
-        "CREATE TEMP TRIGGER IF NOT EXISTS capture_link_insert AFTER INSERT ON main.task_tag WHEN {ON}
-         BEGIN INSERT INTO outbox (entity, row_id, op, derived) VALUES ('{LINK}', NEW.rowid, 'create', {DERIVED}); END;
-         CREATE TEMP TRIGGER IF NOT EXISTS capture_link_delete AFTER DELETE ON main.task_tag WHEN {ON}
-         BEGIN INSERT INTO outbox (entity, uid, op, derived) VALUES ('{LINK}',
-             (SELECT uid FROM task WHERE id = OLD.task_id) || ':' || (SELECT uid FROM tag WHERE id = OLD.tag_id),
-             'delete', {DERIVED}); END;\n"
-    ));
-    sql
+        sql
+    })
 }

@@ -19,12 +19,13 @@ if [[ -d $plugin_dir ]]; then
   fi
   rm -rf "$plugin_dir"
   if command -v omarchy-shell >/dev/null; then
-    omarchy-shell -q shell rescanPlugins
+    omarchy-shell -q shell rescanPlugins || true
   fi
 fi
 # Outside the graphical session the shell can't be asked, so take the widget off the bar directly.
 drop_bar_widget "$omarchy_dir/shell.json" omatodo
-pkill -f "^$bin_dir/omatodo bar\$" 2>/dev/null || true
+binary_re=$(printf '%s' "$bin_dir/omatodo" | sed 's/[.[\*^$()+?{|]/\\&/g')
+pkill -f "^$binary_re bar\$" 2>/dev/null || true
 drop_jsonc_block "$omarchy_dir/extensions/omarchy-menu.jsonc"
 
 if command -v systemctl >/dev/null; then

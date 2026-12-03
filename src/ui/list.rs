@@ -96,23 +96,149 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
         return;
     }
     let width = body.width as usize - 1;
-    let lines = build_lines(app, theme, icon_set, width);
-
-    let focus_line = lines.iter().position(|(_, k)| matches!(k, Kind::Selected | Kind::Editing { .. }));
     let height = body.height as usize;
+
+    let selected = app.selected_row_index();
+    let list_focused = app.focus() == Focus::List;
+    let (editing_existing, new_row) = match app.mode() {
+        Mode::EditTitle(editor, Target::Existing(id)) => (Some((*id, editor)), None),
+        Mode::EditTitle(editor, Target::New { above }) => (None, Some((*above, editor))),
+        _ => (None, None),
+    };
+    // Precompute help lines only when editing a line (at most 3 lines).
+    let help_lines: Vec<Line<'static>> = if new_row.is_some() || editing_existing.is_some() {
+        app.line_help()
+            .map(|help| {
+                let indent = INDENT + text::width(icons::checkbox(icon_set, Status::Open)) + 1;
+                super::help_lines(theme, &help, indent, width, 3)
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    // Pass 1: lay out slots with zero string/Span allocations to compute scroll offset.
+    let rows = &app.view().rows;
+    let mut slots: Vec<Slot> = Vec::with_capacity(rows.len() + 8);
+    let mut focus_line: Option<usize> = None;
+    let push_typed_slots = |slots: &mut Vec<Slot>, focus_line: &mut Option<usize>| {
+        if focus_line.is_none() {
+            *focus_line = Some(slots.len());
+        }
+        slots.push(Slot::TypedRow);
+        for h in 0..help_lines.len() {
+            slots.push(Slot::Help(h));
+        }
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let is_selected = Some(i) == selected;
+        let highlight = is_selected && list_focused && new_row.is_none();
+        if is_selected && new_row.is_some_and(|(above, _)| above) {
+            push_typed_slots(&mut slots, &mut focus_line);
+        }
+        match row {
+            Row::Header(_, key) => {
+                // Breathing room after a section's tasks; consecutive empty days stay compact.
+                if i > 0 && matches!(rows[i - 1], Row::Task(..)) {
+                    slots.push(Slot::Blank);
+                }
+                let header_id = match key {
+                    SectionKey::Project(id) | SectionKey::Heading(id) => Some(*id),
+                    _ => None,
+                };
+                if let (Some((id, _)), Some(hid)) = (editing_existing, header_id)
+                    && id == hid
+                {
+                    if focus_line.is_none() {
+                        focus_line = Some(slots.len());
+                    }
+                    slots.push(Slot::EditHeader);
+                } else {
+                    if highlight && focus_line.is_none() {
+                        focus_line = Some(slots.len());
+                    }
+                    slots.push(Slot::Header(i, highlight));
+                }
+            }
+            Row::Task(task, _) => {
+                if editing_existing.is_some_and(|(id, _)| id == task.id) {
+                    push_typed_slots(&mut slots, &mut focus_line);
+                } else {
+                    if highlight && focus_line.is_none() {
+                        focus_line = Some(slots.len());
+                    }
+                    slots.push(Slot::Task(i, highlight));
+                }
+            }
+            Row::Info(_) => slots.push(Slot::Info(i)),
+            Row::Empty(_) => {
+                if new_row.is_none() {
+                    slots.push(Slot::Empty(i));
+                }
+            }
+        }
+        if is_selected && new_row.is_some_and(|(above, _)| !above) {
+            push_typed_slots(&mut slots, &mut focus_line);
+        }
+    }
+    if selected.is_none() && new_row.is_some() {
+        push_typed_slots(&mut slots, &mut focus_line);
+    }
+
     if let Some(s) = focus_line {
         // The lines under a new to-do stay in view with it.
-        let last = s + lines[s + 1..].iter().take_while(|(_, k)| matches!(k, Kind::Help)).count();
+        let last = s + slots[s + 1..].iter().take_while(|slot| matches!(slot, Slot::Help(_))).count();
         if s < state.list_offset {
             state.list_offset = s;
         } else if last >= state.list_offset + height {
             state.list_offset = (last + 1).saturating_sub(height).min(s);
         }
     }
-    state.list_offset = state.list_offset.min(lines.len().saturating_sub(height));
+    state.list_offset = state.list_offset.min(slots.len().saturating_sub(height));
 
-    for (i, (line, kind)) in lines.into_iter().skip(state.list_offset).take(height).enumerate() {
+    // Pass 2: render only the rows visible in the viewport.
+    let active_editor = new_row.map(|(_, e)| e).or_else(|| editing_existing.map(|(_, e)| e));
+    let mut line_spans: Option<Vec<(std::ops::Range<usize>, crate::domain::title::SpanKind)>> = None;
+    for (i, slot) in slots.iter().skip(state.list_offset).take(height).enumerate() {
         let rect = Rect::new(body.x, body.y + i as u16, body.width, 1);
+        let (line, kind) = match *slot {
+            Slot::Blank => (Line::raw(""), Kind::Plain),
+            Slot::EditHeader => {
+                let editor = active_editor.expect("editing header");
+                editing_line(theme, icon_set, editor, width, &[])
+            }
+            Slot::TypedRow => {
+                let editor = active_editor.expect("editing row");
+                let spans = line_spans.get_or_insert_with(|| app.line_spans());
+                editing_line(theme, icon_set, editor, width, spans)
+            }
+            Slot::Help(h) => (help_lines[h].clone(), Kind::Help),
+            Slot::Header(idx, highlight) => {
+                let Row::Header(title, key) = &rows[idx] else { continue };
+                (header_line(app, theme, icon_set, title, key, width), if highlight { Kind::Selected } else { Kind::Plain })
+            }
+            Slot::Task(idx, highlight) => {
+                let Row::Task(task, key) = &rows[idx] else { continue };
+                (task_line(app, theme, icon_set, task, key, width), if highlight { Kind::Selected } else { Kind::Plain })
+            }
+            Slot::Info(idx) => {
+                let Row::Info(text) = &rows[idx] else { continue };
+                (
+                    Line::styled(format!("{}{text}", " ".repeat(INDENT + 2)), Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC)),
+                    Kind::Plain,
+                )
+            }
+            Slot::Empty(idx) => {
+                let Row::Empty(message) = &rows[idx] else { continue };
+                (
+                    Line::styled(
+                        format!("{}{message}{}", " ".repeat(INDENT + 2), empty_keys(app.place(), message)),
+                        Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC),
+                    ),
+                    Kind::Plain,
+                )
+            }
+        };
         let style = match kind {
             Kind::Selected => selection_style(theme),
             _ => Style::new(),
@@ -125,90 +251,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &mut UiState, show_
     }
 }
 
-/// Each line with its style kind.
-type ListLine = (Line<'static>, Kind);
-
-fn build_lines(app: &App, theme: &Theme, icon_set: Icons, width: usize) -> Vec<ListLine> {
-    let selected = app.selected_row_index();
-    let list_focused = app.focus() == Focus::List;
-    let (editing_existing, new_row) = match app.mode() {
-        Mode::EditTitle(editor, Target::Existing(id)) => (Some((*id, editor)), None),
-        Mode::EditTitle(editor, Target::New { above }) => (None, Some((*above, editor))),
-        _ => (None, None),
-    };
-
-    let mut lines = Vec::new();
-    // The title being typed colors what it recognized, and the line under it says what that means.
-    let line_spans = app.line_spans();
-    let push_typed_row = |lines: &mut Vec<ListLine>, editor: &crate::app::editor::LineEditor| {
-        lines.push(editing_line(theme, icon_set, editor, width, &line_spans));
-        if let Some(help) = app.line_help() {
-            let indent = INDENT + text::width(icons::checkbox(icon_set, Status::Open)) + 1;
-            for line in super::help_lines(theme, &help, indent, width, 3) {
-                lines.push((line, Kind::Help));
-            }
-        }
-    };
-
-    for (i, row) in app.view().rows.iter().enumerate() {
-        let is_selected = Some(i) == selected;
-        let highlight = is_selected && list_focused && new_row.is_none();
-        if is_selected && let Some((true, editor)) = new_row {
-            push_typed_row(&mut lines, editor);
-        }
-        match row {
-            Row::Header(title, key) => {
-                // Breathing room after a section's tasks; consecutive empty days stay compact.
-                if i > 0 && matches!(app.view().rows[i - 1], Row::Task(..)) {
-                    lines.push((Line::raw(""), Kind::Plain));
-                }
-                let header_id = match key {
-                    SectionKey::Project(id) | SectionKey::Heading(id) => Some(*id),
-                    _ => None,
-                };
-                if let (Some((id, editor)), Some(hid)) = (editing_existing, header_id)
-                    && id == hid
-                {
-                    lines.push(editing_line(theme, icon_set, editor, width, &[]));
-                    continue;
-                }
-                let kind = if highlight { Kind::Selected } else { Kind::Plain };
-                lines.push((header_line(app, theme, icon_set, title, key, width), kind));
-            }
-            Row::Task(task, key) => {
-                if let Some((id, editor)) = editing_existing
-                    && id == task.id
-                {
-                    push_typed_row(&mut lines, editor);
-                } else {
-                    let kind = if highlight { Kind::Selected } else { Kind::Plain };
-                    lines.push((task_line(app, theme, icon_set, task, key, width), kind));
-                }
-            }
-            Row::Info(text) => lines.push((
-                Line::styled(format!("{}{text}", " ".repeat(INDENT + 2)), Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC)),
-                Kind::Plain,
-            )),
-            Row::Empty(message) => {
-                if new_row.is_none() {
-                    lines.push((
-                        Line::styled(
-                            format!("{}{message}{}", " ".repeat(INDENT + 2), empty_keys(app.place(), message)),
-                            Style::new().fg(theme.dim).add_modifier(Modifier::ITALIC),
-                        ),
-                        Kind::Plain,
-                    ));
-                }
-            }
-        }
-        if is_selected && let Some((false, editor)) = new_row {
-            push_typed_row(&mut lines, editor);
-        }
-    }
-    if selected.is_none() && let Some((_, editor)) = new_row {
-        push_typed_row(&mut lines, editor);
-    }
-    lines
+/// Lightweight virtual slot for one display line before rendering the visible slice.
+#[derive(Clone, Copy)]
+enum Slot {
+    Blank,
+    Header(usize, bool),
+    EditHeader,
+    Task(usize, bool),
+    TypedRow,
+    Help(usize),
+    Info(usize),
+    Empty(usize),
 }
 
 /// The keys that fill an empty project or area, after the core's words for it.

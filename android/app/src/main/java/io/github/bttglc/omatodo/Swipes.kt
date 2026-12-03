@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,12 @@ fun SwipeRow(
     var grabbed by remember { mutableFloatStateOf(0f) }
     var pin by remember { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }
     val pinnable = LocalPinnableContainer.current
+    DisposableEffect(Unit) {
+        onDispose {
+            pin?.release()
+            pin = null
+        }
+    }
     val right by rememberUpdatedState(onRight)
     val left by rememberUpdatedState(onLeft)
     val lift by rememberUpdatedState(onLift)

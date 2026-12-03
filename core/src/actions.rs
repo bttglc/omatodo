@@ -1,5 +1,7 @@
 //! Changes a person makes to a to-do, as every omatodo makes them (the terminal and the phone).
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 
 use crate::domain::day::Day;
@@ -30,15 +32,28 @@ pub fn set_status(store: &Store, world: &World, task: &Task, status: Status, tod
     Ok(None)
 }
 
+fn unique_tasks<'a>(world: &'a World, ids: &[i64]) -> Vec<&'a Task> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    ids.iter().filter(|id| seen.insert(**id)).filter_map(|id| world.task(*id)).collect()
+}
+
 /// Completes (or cancels) several to-dos at once, projects with their contents and without asking;
 /// when all already have that status, reopens them instead. Headings and repeat templates stay.
 pub fn set_status_all(store: &Store, world: &World, ids: &[i64], target: Status, today: Day, now: i64) -> Result<()> {
-    let tasks: Vec<&Task> = ids.iter().filter_map(|id| world.task(*id)).collect();
-    let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
-    for task in tasks.into_iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
-        set_status(store, world, task, next, today, now, true)?;
+    let tasks: Vec<&Task> = unique_tasks(world, ids)
+        .into_iter()
+        .filter(|t| t.kind != Kind::Heading && !t.is_template())
+        .collect();
+    if tasks.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let next = if tasks.iter().all(|t| t.status == target) { Status::Open } else { target };
+    store.in_write_tx(|| {
+        for task in tasks {
+            set_status(store, world, task, next, today, now, true)?;
+        }
+        Ok(())
+    })
 }
 
 /// What a selection's action leaves alone: headings take no When, tags or deadline, a repeat's own
@@ -50,56 +65,68 @@ fn takes_when(task: &Task) -> bool {
 /// Moves a selection to the Trash: a repeat's own row stops repeating instead (its copies stay), a
 /// heading goes and its to-dos stay in the project.
 pub fn trash_all(store: &Store, world: &World, ids: &[i64], today: Day, now: i64) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| !t.trashed) {
-        if task.is_template() {
-            store.set_repeat(task.id, None, today, now)?;
-        } else if task.kind == Kind::Heading {
-            store.delete_heading(task.id, now)?;
-        } else {
-            store.set_trashed(task.id, true, now)?;
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| !t.trashed) {
+            if task.is_template() {
+                store.set_repeat(task.id, None, today, now)?;
+            } else if task.kind == Kind::Heading {
+                store.delete_heading(task.id, now)?;
+            } else {
+                store.set_trashed(task.id, true, now)?;
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Takes a selection out of the Trash.
 pub fn put_back_all(store: &Store, world: &World, ids: &[i64], now: i64) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.trashed) {
-        store.set_trashed(task.id, false, now)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| t.trashed) {
+            store.set_trashed(task.id, false, now)?;
+        }
+        Ok(())
+    })
 }
 
 /// When for a selection (see `takes_when` for what it leaves alone).
 pub fn when_all(store: &Store, world: &World, ctx: &Ctx, ids: &[i64], when: When, now: i64) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| takes_when(t)) {
-        apply_when(store, world, ctx, task.id, when, now)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| takes_when(t)) {
+            apply_when(store, world, ctx, task.id, when, now)?;
+        }
+        Ok(())
+    })
 }
 
 /// A typed schedule ("fri 9am", "every monday") for a selection.
 pub fn schedule_all(store: &Store, world: &World, ctx: &Ctx, ids: &[i64], schedule: &Schedule, now: i64) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| takes_when(t)) {
-        apply_schedule(store, world, ctx, task.id, schedule, now)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| takes_when(t)) {
+            apply_schedule(store, world, ctx, task.id, schedule, now)?;
+        }
+        Ok(())
+    })
 }
 
 /// A deadline (or none) for a selection; headings and repeats' own rows have none.
 pub fn deadline_all(store: &Store, world: &World, ids: &[i64], day: Option<Day>, now: i64) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.kind != Kind::Heading && !t.is_template()) {
-        store.set_deadline(task.id, day, now)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+            store.set_deadline(task.id, day, now)?;
+        }
+        Ok(())
+    })
 }
 
 /// Exactly these tags for a selection; headings and repeats' own rows have none.
 pub fn tags_all(store: &Store, world: &World, ids: &[i64], tags: &[String]) -> Result<()> {
-    for task in ids.iter().filter_map(|id| world.task(*id)).filter(|t| t.kind != Kind::Heading && !t.is_template()) {
-        store.set_task_tags(task.id, tags)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        for task in unique_tasks(world, ids).into_iter().filter(|t| t.kind != Kind::Heading && !t.is_template()) {
+            store.set_task_tags(task.id, tags)?;
+        }
+        Ok(())
+    })
 }
 
 /// Puts a to-do in When's place: Today, a day, Anytime, Someday or the Inbox. Taking a to-do whose
@@ -107,9 +134,10 @@ pub fn tags_all(store: &Store, world: &World, ids: &[i64], tags: &[String]) -> R
 /// Today keeps its place there.
 pub fn apply_when(store: &Store, world: &World, ctx: &Ctx, id: i64, when: When, now: i64) -> Result<()> {
     let mut place = placement(when, ctx.today);
+    let lands_in_today = place.start == Start::Anytime && place.start_date.is_some_and(|d| d <= ctx.today);
     if let Some(task) = world.task(id)
         && deadline_due(task, ctx)
-        && when != When::Today
+        && !lands_in_today
     {
         store.suppress_deadline(id, now)?;
     }

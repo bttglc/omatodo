@@ -66,46 +66,81 @@ pub struct Picker {
     pub title: String,
     pub query: LineEditor,
     items: Vec<PickItem>,
+    /// Cached `(item_index, highlights)` for `query.text()`, kept fresh on every edit.
+    cached: Vec<(usize, Vec<usize>)>,
     /// Index into `matches()`.
     pub selected: usize,
 }
 
 impl Picker {
     pub fn new(title: &str, items: Vec<PickItem>) -> Picker {
-        Picker { title: title.to_string(), query: LineEditor::new(""), items, selected: 0 }
+        let cached = (0..items.len()).map(|i| (i, Vec::new())).collect();
+        Picker { title: title.to_string(), query: LineEditor::new(""), items, cached, selected: 0 }
+    }
+
+    fn recompute(&mut self) {
+        let query = self.query.text();
+        if query.trim().is_empty() {
+            self.cached = (0..self.items.len()).map(|i| (i, Vec::new())).collect();
+            return;
+        }
+        let mut scored: Vec<(i32, usize, Vec<usize>)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| match_item(query, item).map(|(score, highlights)| (score, idx, highlights)))
+            .collect();
+        // Stable: equal scores keep the list's own order (open before done, recent first…).
+        scored.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+        self.cached = scored.into_iter().map(|(_, idx, highlights)| (idx, highlights)).collect();
+    }
+
+    /// Pastes text into the query and refreshes the cached matches.
+    pub fn paste(&mut self, text: &str) {
+        self.query.paste(text);
+        self.selected = 0;
+        self.recompute();
     }
 
     /// The items that match what was typed, best first (with nothing typed: all, in order).
     pub fn matches(&self) -> Vec<Match<'_>> {
-        let query = self.query.text();
-        let mut scored: Vec<(i32, Match<'_>)> = self
-            .items
+        self.cached
             .iter()
-            .filter_map(|item| match_item(query, item).map(|(score, highlights)| (score, Match { item, highlights })))
-            .collect();
-        // Stable: equal scores keep the list's own order (open before done, recent first…).
-        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        scored.into_iter().map(|(_, m)| m).collect()
+            .map(|(idx, highlights)| Match { item: &self.items[*idx], highlights: highlights.clone() })
+            .collect()
+    }
+
+    /// Label of the currently selected match, if any (zero extra fuzzy work).
+    pub fn selected_label(&self) -> Option<&str> {
+        self.cached.get(self.selected).map(|(idx, _)| self.items[*idx].label.as_str())
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> PickOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let count = self.matches().len();
+        let count = self.cached.len();
         match key.code {
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Char('p') if ctrl => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
             KeyCode::Char('n') if ctrl => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
-            _ => match self.query.handle(key) {
-                EditOutcome::Submit(_) => {
-                    return match self.matches().get(self.selected) {
-                        Some(m) => PickOutcome::Chosen(m.item.value),
-                        None => PickOutcome::Continue,
-                    };
+            _ => {
+                let before = self.query.text().to_string();
+                match self.query.handle(key) {
+                    EditOutcome::Submit(_) => {
+                        return match self.cached.get(self.selected) {
+                            Some((idx, _)) => PickOutcome::Chosen(self.items[*idx].value),
+                            None => PickOutcome::Continue,
+                        };
+                    }
+                    EditOutcome::Cancel => return PickOutcome::Cancel,
+                    EditOutcome::Continue => {
+                        if self.query.text() != before {
+                            self.selected = 0;
+                            self.recompute();
+                        }
+                    }
                 }
-                EditOutcome::Cancel => return PickOutcome::Cancel,
-                EditOutcome::Continue => self.selected = 0,
-            },
+            }
         }
         PickOutcome::Continue
     }

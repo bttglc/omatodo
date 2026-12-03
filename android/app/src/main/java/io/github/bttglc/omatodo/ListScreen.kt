@@ -93,8 +93,8 @@ fun ListScreen(worker: CoreWorker) {
     var dragging by remember { mutableStateOf(false) }
     var drop by remember { mutableStateOf<Drop?>(null) }
     var lifting by remember { mutableStateOf<Long?>(null) }
-    /** Where the finger is (root y) while a row or the + is dragged. */
-    var dragY by remember { mutableStateOf<Float?>(null) }
+    /** Where the finger is (root y) while a row or the + is dragged (kept off Compose state so every pixel doesn't recompose). */
+    val dragY = remember { object { var value: Float? = null } }
     var naming by remember { mutableStateOf<Naming?>(null) }
     var headingMenu by remember { mutableStateOf<Long?>(null) }
     var deletingArea by remember { mutableStateOf(false) }
@@ -123,8 +123,8 @@ fun ListScreen(worker: CoreWorker) {
     val (edge, step) = with(LocalDensity.current) { 56.dp.toPx() to 8.dp.toPx() }
     LaunchedEffect(lifting != null || dragging) {
         if (lifting == null && !dragging) return@LaunchedEffect
-        scrollAtEdges(list, edge, step, where = { dragY?.let { it to listTop }?.takeIf { lifting != null || dragging } }) {
-            val y = dragY ?: return@scrollAtEdges
+        scrollAtEdges(list, edge, step, where = { dragY.value?.let { it to listTop }?.takeIf { lifting != null || dragging } }) {
+            val y = dragY.value ?: return@scrollAtEdges
             val k = gapAt(list, listTop, rows.size, y)
             drop = when (drop) {
                 is Drop.Heading -> Drop.Heading(k)
@@ -258,12 +258,12 @@ fun ListScreen(worker: CoreWorker) {
                                     lifting = row.id
                                 },
                                 onDragTo = { y ->
-                                    dragY = y
+                                    dragY.value = y
                                     drop = Drop.Gap(gapAt(list, listTop, rows.size, y))
                                 },
                                 onLetGo = { dropped ->
                                     val gapNow = (drop as? Drop.Gap)?.index
-                                    dragY = null
+                                    dragY.value = null
                                     lifting = null
                                     drop = null
                                     if (dropped && gapNow != null) {
@@ -324,7 +324,7 @@ fun ListScreen(worker: CoreWorker) {
             PlusButton(
                 Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
                 dropAt = { at ->
-                    dragY = at.y
+                    dragY.value = at.y
                     val k = gapAt(list, listTop, rows.size, at.y)
                     when {
                         inboxBounds?.contains(at) == true -> Drop.Inbox
@@ -345,7 +345,7 @@ fun ListScreen(worker: CoreWorker) {
                     drop = over
                 },
                 onDrop = { over ->
-                    dragY = null
+                    dragY.value = null
                     dragging = false
                     drop = null
                     inboxBounds = null

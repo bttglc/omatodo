@@ -4,9 +4,20 @@
 BLOCK_BEGIN='-- >>> omatodo >>>'
 BLOCK_END='-- <<< omatodo <<<'
 
-# Prints FILE without the omatodo block.
+# Prints FILE without the omatodo block (only strips blocks that have a matching end marker).
 without_block() {
-  awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '$0 == b {skip = 1; next} $0 == e {skip = 0; next} !skip' "$1"
+  awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (line[i] == b) {
+          j = i + 1
+          while (j <= NR && line[j] != e) j++
+          if (j <= NR) { i = j; continue }
+        }
+        print line[i]
+      }
+    }' "$1"
 }
 
 # Replaces (or appends) the omatodo block in FILE with CONTENT.
@@ -14,10 +25,10 @@ put_block() {
   local file=$1 content=$2 tmp
   touch "$file"
   tmp=$(mktemp)
+  trap 'rm -f "${tmp:-}"' RETURN
   without_block "$file" >"$tmp"
   printf '%s\n%s\n%s\n' "$BLOCK_BEGIN" "$content" "$BLOCK_END" >>"$tmp"
   cat "$tmp" >"$file"
-  rm -f "$tmp"
 }
 
 # Removes the omatodo block from FILE if present.
@@ -25,9 +36,9 @@ drop_block() {
   local file=$1 tmp
   [[ -f $file ]] || return 0
   tmp=$(mktemp)
+  trap 'rm -f "${tmp:-}"' RETURN
   without_block "$file" >"$tmp"
   cat "$tmp" >"$file"
-  rm -f "$tmp"
 }
 
 # JSONC files (the Omarchy menu): the block goes right after the file's first `{`. Omarchy only
@@ -46,9 +57,13 @@ without_jsonc_block() {
       for (i = 1; i <= NR; i++) {
         if (line[i] == b || line[i] == bj) {
           joined = (line[i] == bj)
-          while (i <= NR && line[i] != e) i++
-          if (joined && i < NR && n > 0) { i++; out[n] = out[n] line[i] }
-          continue
+          j = i + 1
+          while (j <= NR && line[j] != e) j++
+          if (j <= NR) {
+            i = j
+            if (joined && i < NR && n > 0) { i++; out[n] = out[n] line[i] }
+            continue
+          }
         }
         out[++n] = line[i]
       }
@@ -58,8 +73,10 @@ without_jsonc_block() {
 
 # Replaces (or adds) the omatodo block in the JSONC FILE with CONTENT (entries ending in commas).
 put_jsonc_block() {
-  local file=$1 content=$2 tmp
+  local file=$1 content=$2 tmp tmp2
   tmp=$(mktemp)
+  tmp2=$(mktemp)
+  trap 'rm -f "${tmp:-}" "${tmp2:-}"' RETURN
   if [[ -s $file ]] && grep -q '{' "$file"; then
     without_jsonc_block "$file" >"$tmp"
   else
@@ -76,9 +93,8 @@ put_jsonc_block() {
       done = 1
       next
     }
-    { print }' "$tmp" >"$tmp.new"
-  cat "$tmp.new" >"$file"
-  rm -f "$tmp" "$tmp.new"
+    { print }' "$tmp" >"$tmp2"
+  cat "$tmp2" >"$file"
 }
 
 # Removes the omatodo block from the JSONC FILE if present.
@@ -86,9 +102,9 @@ drop_jsonc_block() {
   local file=$1 tmp
   [[ -f $file ]] || return 0
   tmp=$(mktemp)
+  trap 'rm -f "${tmp:-}"' RETURN
   without_jsonc_block "$file" >"$tmp"
   cat "$tmp" >"$file"
-  rm -f "$tmp"
 }
 
 # Takes widget ID off every section of the Omarchy bar in FILE (shell.json), for when the shell
@@ -98,9 +114,9 @@ drop_bar_widget() {
   [[ -f $file ]] && command -v jq >/dev/null || return 0
   jq -e --arg id "$id" '[.bar.layout? // {} | .[]? | arrays | .[] | .id?] | index($id) != null' "$file" >/dev/null 2>&1 || return 0
   tmp=$(mktemp)
+  trap 'rm -f "${tmp:-}"' RETURN
   if jq --arg id "$id" '.bar.layout |= with_entries(.value |= if type == "array" then map(select(.id? != $id)) else . end)' \
     "$file" >"$tmp"; then
     cat "$tmp" >"$file"
   fi
-  rm -f "$tmp"
 }

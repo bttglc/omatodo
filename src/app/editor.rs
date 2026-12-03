@@ -59,15 +59,26 @@ impl Buffer {
     /// Deletes back to the start of the previous word (Ctrl-W).
     fn delete_word(&mut self) {
         let graphemes: Vec<&str> = self.text.graphemes(true).collect();
-        let mut start = self.cursor;
+        let end = self.cursor.min(graphemes.len());
+        let mut start = end;
         while start > 0 && graphemes[start - 1].trim().is_empty() {
             start -= 1;
         }
         while start > 0 && !graphemes[start - 1].trim().is_empty() {
             start -= 1;
         }
-        let end = self.cursor;
         self.delete_range(start, end);
+    }
+
+    fn zeroize(&mut self) {
+        // SAFETY: overwriting UTF-8 buffer bytes with zeros preserves valid UTF-8 (NULs) before clearing.
+        let bytes = unsafe { self.text.as_bytes_mut() };
+        for b in bytes {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        self.text.clear();
+        self.cursor = 0;
     }
 
     /// Shared editing keys; returns false when the key is not an editing key.
@@ -108,6 +119,11 @@ impl LineEditor {
 
     pub fn cursor(&self) -> usize {
         self.buffer.cursor
+    }
+
+    /// Overwrites and clears the buffer (used when leaving secret prompts).
+    pub fn zeroize(&mut self) {
+        self.buffer.zeroize();
     }
 
     pub fn before_cursor(&self) -> &str {
@@ -169,9 +185,18 @@ pub struct TextArea {
     discard_armed: bool,
 }
 
+fn normalize_newlines(text: &str) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_string()
+    }
+}
+
 impl TextArea {
     pub fn new(initial: &str) -> TextArea {
-        TextArea { buffer: Buffer::new(initial), original: initial.to_string(), discard_armed: false }
+        let normalized = normalize_newlines(initial);
+        TextArea { buffer: Buffer::new(&normalized), original: normalized, discard_armed: false }
     }
 
     pub fn text(&self) -> &str {
@@ -181,12 +206,13 @@ impl TextArea {
     /// Inserts pasted text at the cursor, keeping its line breaks.
     pub fn paste(&mut self, text: &str) {
         self.discard_armed = false;
-        self.buffer.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+        self.buffer.insert(&normalize_newlines(text));
     }
 
     /// Replaces the text (after `$EDITOR`); the cursor goes to the end. Still unsaved.
     pub fn set_text(&mut self, text: &str) {
-        self.buffer = Buffer::new(text);
+        let normalized = normalize_newlines(text);
+        self.buffer = Buffer::new(&normalized);
         self.discard_armed = false;
     }
 
@@ -216,22 +242,35 @@ impl TextArea {
         let lengths = self.line_lengths();
         let row = row.min(lengths.len() - 1);
         let before: usize = lengths[..row].iter().map(|l| l + 1).sum();
-        self.buffer.cursor = before + col.min(lengths[row]);
+        self.buffer.cursor = (before + col.min(lengths[row])).min(self.buffer.len());
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> EditOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let (row, col) = self.cursor_row_col();
         let armed = std::mem::take(&mut self.discard_armed);
         match key.code {
             KeyCode::Char('s') if ctrl => return EditOutcome::Submit(self.buffer.text.clone()),
             KeyCode::Esc if armed || self.buffer.text == self.original => return EditOutcome::Cancel,
             KeyCode::Esc => self.discard_armed = true,
             KeyCode::Enter => self.buffer.insert("\n"),
-            KeyCode::Up if row > 0 => self.move_to(row - 1, col),
-            KeyCode::Down => self.move_to(row + 1, col),
-            KeyCode::Home => self.move_to(row, 0),
-            KeyCode::End => self.move_to(row, usize::MAX),
+            KeyCode::Up => {
+                let (row, col) = self.cursor_row_col();
+                if row > 0 {
+                    self.move_to(row - 1, col);
+                }
+            }
+            KeyCode::Down => {
+                let (row, col) = self.cursor_row_col();
+                self.move_to(row + 1, col);
+            }
+            KeyCode::Home => {
+                let (row, _) = self.cursor_row_col();
+                self.move_to(row, 0);
+            }
+            KeyCode::End => {
+                let (row, _) = self.cursor_row_col();
+                self.move_to(row, usize::MAX);
+            }
             _ => {
                 self.buffer.edit(key);
             }
@@ -326,5 +365,16 @@ mod tests {
         assert_eq!(area.handle(esc), EditOutcome::Continue, "changed text: the first Esc arms");
         assert!(area.discard_armed());
         assert_eq!(area.handle(esc), EditOutcome::Cancel);
+    }
+
+    #[test]
+    fn textarea_normalizes_crlf_without_panicking() {
+        let mut area = TextArea::new("first line\r\nsecond line\r\n");
+        assert_eq!(area.text(), "first line\nsecond line\n");
+        area.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        area.handle(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        area.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        area.handle(ctrl('w'));
+        assert_eq!(area.text(), "first line\nsecond \n");
     }
 }

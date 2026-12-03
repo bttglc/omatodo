@@ -1,6 +1,8 @@
 //! Optional user settings in `$XDG_CONFIG_HOME/omatodo/config.toml`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::NaiveTime;
 
@@ -215,28 +217,69 @@ impl Config {
     }
 
     /// Saves the settings, editing an existing file in place (see `update_text`) and writing via a
-    /// temporary file, so a crash never leaves half a file. If the existing file can't be edited
-    /// safely (it doesn't parse, say), it is kept as `config.toml.bak`, whose path is returned.
+    /// unique temporary file synced to disk, so a crash or concurrent save never leaves half a file.
+    /// If the existing file can't be edited safely (it doesn't parse, say), it is kept as
+    /// `config.toml.bak`, whose path is returned.
     pub fn save(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
-        if let Some(dir) = path.parent() {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        // Resolve symlinks (e.g., dotfile managers) so atomic rename updates the target rather than replacing the link.
+        let target = match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+            _ => path.to_path_buf(),
+        };
+        if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let mut backup = None;
-        let text = match std::fs::read_to_string(path) {
-            Err(_) => self.to_toml(),
+        let text = match std::fs::read_to_string(&target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.to_toml(),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                // Non-UTF-8 file: preserve raw bytes as .bak before writing clean TOML.
+                let raw = std::fs::read(&target)?;
+                let bak = target.with_extension("toml.bak");
+                std::fs::write(&bak, raw)?;
+                backup = Some(bak);
+                self.to_toml()
+            }
+            Err(e) => return Err(e),
             Ok(old) => match self.update_text(&old) {
                 Some(text) => text,
                 None => {
-                    let bak = path.with_extension("toml.bak");
+                    let bak = target.with_extension("toml.bak");
                     std::fs::write(&bak, &old)?;
                     backup = Some(bak);
                     self.to_toml()
                 }
             },
         };
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)?;
+        let dir = target.parent().unwrap_or(Path::new("."));
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".tmp-config-{}-{seq}", std::process::id()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        let write_res = (|| -> std::io::Result<()> {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        drop(file);
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Ok(folder) = std::fs::File::open(dir) {
+            let _ = folder.sync_all();
+        }
         Ok(backup)
     }
 

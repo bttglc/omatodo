@@ -98,7 +98,7 @@ pub fn parse_rule(text: &str) -> Result<Option<Rule>, String> {
         words.truncate(words.len() - used);
     }
     // "every mon,thu" / "every monday and friday"
-    if mode == RepeatMode::Schedule && !words.is_empty() && words.iter().all(|w| weekday_of(w).is_some()) {
+    if mode == RepeatMode::Schedule && day.is_none() && !words.is_empty() && words.iter().all(|w| weekday_of(w).is_some()) {
         let mut weekdays: Vec<Weekday> = words.iter().filter_map(|w| weekday_of(w)).collect();
         weekdays.sort_by_key(|d| d.num_days_from_monday());
         weekdays.dedup();
@@ -194,29 +194,87 @@ pub fn describe(rule: &Rule) -> String {
 /// `months` later, on `day_of_month` (or the month's last day when it is shorter); the calendar's
 /// last day when that is beyond it.
 fn add_months(day: Day, months: u64, day_of_month: Option<u32>) -> Day {
-    let total = i64::from(day.year()) * 12 + i64::from(day.month0()) + months as i64;
+    let Ok(months) = i64::try_from(months) else { return NaiveDate::MAX };
+    let Some(total) = i64::from(day.year())
+        .checked_mul(12)
+        .and_then(|y| y.checked_add(i64::from(day.month0())))
+        .and_then(|ym| ym.checked_add(months))
+    else {
+        return NaiveDate::MAX;
+    };
     let (year, month0) = (total.div_euclid(12), total.rem_euclid(12) as u32);
     let Ok(year) = i32::try_from(year) else { return NaiveDate::MAX };
-    (1..=day_of_month.unwrap_or(day.day())).rev().find_map(|d| NaiveDate::from_ymd_opt(year, month0 + 1, d)).unwrap_or(NaiveDate::MAX)
+    let target_day = day_of_month.unwrap_or(day.day()).clamp(1, 31);
+    (1..=target_day).rev().find_map(|d| NaiveDate::from_ymd_opt(year, month0 + 1, d)).unwrap_or(NaiveDate::MAX)
 }
 
 /// `days` later; the calendar's last day when that is beyond it.
 fn add_days(day: Day, days: i64) -> Day {
-    day.checked_add_signed(Duration::days(days)).unwrap_or(NaiveDate::MAX)
+    Duration::try_days(days).and_then(|d| day.checked_add_signed(d)).unwrap_or(NaiveDate::MAX)
 }
 
 /// The first occurrence strictly after `from` (the calendar's last day when none is left).
 pub fn next_after(rule: &Rule, from: Day) -> Day {
-    let every = i64::from(rule.every);
+    let every = rule.every.max(1);
     match rule.unit {
-        Unit::Day => add_days(from, every),
+        Unit::Day => add_days(from, i64::from(every)),
         Unit::Week if !rule.weekdays.is_empty() => {
             (1..=7).map(|n| add_days(from, n)).find(|d| rule.weekdays.contains(&d.weekday())).unwrap_or(NaiveDate::MAX)
         }
-        Unit::Week => add_days(from, every * 7),
-        Unit::Month => add_months(from, u64::from(rule.every), rule.day),
-        Unit::Year => add_months(from, 12 * u64::from(rule.every), rule.day),
+        Unit::Week => add_days(from, i64::from(every) * 7),
+        Unit::Month => add_months(from, u64::from(every), rule.day),
+        Unit::Year => add_months(from, 12 * u64::from(every), rule.day),
     }
+}
+
+/// The last scheduled occurrence on or before `limit` starting at `start` (returns `start` if `start > limit`).
+/// Advances analytically for fixed intervals so ancient start dates never spin.
+pub fn latest_on_or_before(rule: &Rule, start: Day, limit: Day) -> Day {
+    if start >= limit {
+        return start;
+    }
+    let every = i64::from(rule.every.max(1));
+    let mut occurrence = match rule.unit {
+        Unit::Day => {
+            let diff = limit.signed_duration_since(start).num_days();
+            let steps = diff / every;
+            add_days(start, steps.saturating_mul(every))
+        }
+        Unit::Week if rule.weekdays.is_empty() => {
+            let step_days = every * 7;
+            let diff = limit.signed_duration_since(start).num_days();
+            let steps = diff / step_days;
+            add_days(start, steps.saturating_mul(step_days))
+        }
+        Unit::Week => {
+            // Jump whole weeks to just before `limit`, then step the final week.
+            let diff = limit.signed_duration_since(start).num_days();
+            if diff > 14 {
+                let weeks = (diff - 7) / 7;
+                add_days(start, weeks.saturating_mul(7))
+            } else {
+                start
+            }
+        }
+        Unit::Month | Unit::Year => {
+            let step_months = if rule.unit == Unit::Year { every * 12 } else { every };
+            let start_m = i64::from(start.year()) * 12 + i64::from(start.month0());
+            let limit_m = i64::from(limit.year()) * 12 + i64::from(limit.month0());
+            let diff_m = limit_m - start_m;
+            if diff_m > step_months {
+                let steps = (diff_m / step_months - 1).max(0) as u64;
+                add_months(start, steps.saturating_mul(step_months as u64), rule.day)
+            } else {
+                start
+            }
+        }
+    };
+    let mut next = next_after(rule, occurrence);
+    while next <= limit && next > occurrence {
+        occurrence = next;
+        next = next_after(rule, occurrence);
+    }
+    occurrence
 }
 
 #[cfg(test)]

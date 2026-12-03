@@ -2,19 +2,45 @@
 //! together; case and accents don't matter (a capital you type only breaks ties); matches
 //! at word starts and letters that run together score higher.
 
+struct Folded {
+    original: Vec<char>,
+    folded: Vec<char>,
+}
+
+impl Folded {
+    fn of(text: &str) -> Self {
+        let original: Vec<char> = text.chars().collect();
+        let folded: Vec<char> = original.iter().map(|&c| fold_char(c)).collect();
+        Self { original, folded }
+    }
+}
+
 /// How an item matches the query: each word through its label (full weight; its positions are
 /// lit), else its hint (half), else its hidden text such as notes (a quarter).
 pub fn rank(query: &str, label: &str, hint: &str, hidden: &str) -> Option<(i32, Vec<usize>)> {
-    let mut total = 0;
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let label_f = Folded::of(label);
+    let mut hint_f: Option<Folded> = None;
+    let mut hidden_f: Option<Folded> = None;
+    let mut total: i32 = 0;
     let mut lit = Vec::new();
-    for word in query.split_whitespace() {
-        if let Some((score, positions)) = find(word, label) {
-            total += score;
+    for word in words {
+        let typed: Vec<char> = word.chars().collect();
+        if let Some((score, positions)) = find_word(&typed, &label_f.original, &label_f.folded) {
+            total = total.saturating_add(score);
             lit.extend(positions);
-        } else if let Some((score, _)) = find(word, hint) {
-            total += score / 2;
         } else {
-            total += find(word, hidden)?.0 / 4;
+            let hf = hint_f.get_or_insert_with(|| Folded::of(hint));
+            if let Some((score, _)) = find_word(&typed, &hf.original, &hf.folded) {
+                total = total.saturating_add(score / 2);
+            } else {
+                let df = hidden_f.get_or_insert_with(|| Folded::of(hidden));
+                let score = find_word(&typed, &df.original, &df.folded)?.0;
+                total = total.saturating_add(score / 4);
+            }
         }
     }
     lit.sort_unstable();
@@ -25,14 +51,17 @@ pub fn rank(query: &str, label: &str, hint: &str, hidden: &str) -> Option<(i32, 
 /// How `query` matches `text`: a score (higher is better) and the character positions matched, for
 /// highlighting. Each word of the query must match on its own; nothing typed matches everything.
 pub fn find(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
-    let original: Vec<char> = text.chars().collect();
-    let folded: Vec<char> = original.iter().map(|&c| fold_char(c)).collect();
-    let mut total = 0;
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let text_f = Folded::of(text);
+    let mut total: i32 = 0;
     let mut highlights = Vec::new();
-    for word in query.split_whitespace() {
+    for word in words {
         let typed: Vec<char> = word.chars().collect();
-        let (score, positions) = find_word(&typed, &original, &folded)?;
-        total += score;
+        let (score, positions) = find_word(&typed, &text_f.original, &text_f.folded)?;
+        total = total.saturating_add(score);
         highlights.extend(positions);
     }
     highlights.sort_unstable();
@@ -103,21 +132,21 @@ fn find_word(typed: &[char], original: &[char], folded: &[char]) -> Option<(i32,
 /// counts more; gaps cost a little; the very start of the text counts most; a capital typed and
 /// found as a capital counts one more, so `X` finds "X" before "x" (lowercase means any case).
 fn score(positions: &[usize], text: &[char], typed: &[char]) -> i32 {
-    let mut total = 0;
+    let mut total: i32 = 0;
     for (j, &p) in positions.iter().enumerate() {
-        total += 16 + i32::from(typed[j].is_uppercase() && typed[j] == text[p]);
+        total = total.saturating_add(16 + i32::from(typed[j].is_uppercase() && typed[j] == text[p]));
         let word_start = p == 0 || !text[p - 1].is_alphanumeric() || (text[p - 1].is_lowercase() && text[p].is_uppercase());
         if word_start {
             // The first letter at a word start counts double: "Kids…" for "kit" over "Pick it".
-            total += if j == 0 { 16 } else { 8 };
+            total = total.saturating_add(if j == 0 { 16 } else { 8 });
         }
         if j > 0 {
-            let gap = (p - positions[j - 1] - 1) as i32;
-            total += if gap == 0 { 6 } else { -(3 + (gap - 1).min(10)) };
+            let gap = (p - positions[j - 1] - 1).min(11) as i32;
+            total = total.saturating_add(if gap == 0 { 6 } else { -(3 + (gap - 1).min(10)) });
         }
     }
     if positions.first() == Some(&0) {
-        total += 4;
+        total = total.saturating_add(4);
     }
     total
 }

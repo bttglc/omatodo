@@ -6,7 +6,7 @@ pub use crate::details::{appointment_time, details, relative_day, shows_notes, t
 
 use anyhow::Result;
 
-use crate::domain::rules::{is_live, list_tasks, log_cutoff, parent_active, Ctx, LogbookMode};
+use crate::domain::rules::{bucket, is_live, list_tasks, log_cutoff, parent_active, upcoming_day, Bucket, Ctx, LogbookMode};
 use crate::store::{OrderField, Store};
 use crate::domain::sections::{
     area_sections, grouped_sections, logbook_sections, project_sections, upcoming_sections, Section,
@@ -14,7 +14,7 @@ use crate::domain::sections::{
 };
 use crate::domain::day::Day;
 use crate::domain::sidebar::Place;
-use crate::domain::task::{ListId, Task};
+use crate::domain::task::{Kind, ListId, Task};
 use crate::domain::world::World;
 
 // Rows are rebuilt per screen and number in the hundreds at most; boxing the task would only add
@@ -37,19 +37,30 @@ pub fn order_group(world: &World, ctx: &Ctx, place: Place, like: &Task) -> Vec<i
         Place::List(list) => list_tasks(world, list, ctx)
             .into_iter()
             .filter(|t| match list {
-                ListId::Upcoming => t.start_date == like.start_date,
+                ListId::Upcoming => upcoming_day(t) == upcoming_day(like),
                 ListId::Anytime | ListId::Someday => t.kind == like.kind && same_container(t),
                 _ => true,
             })
             .map(|t| t.id)
             .collect(),
         Place::Project(project) => {
-            world.children(project).into_iter().filter(|t| is_live(t, ctx) && t.heading == like.heading).map(|t| t.id).collect()
+            world.children_iter(project).filter(|t| is_live(t, ctx) && t.heading == like.heading).map(|t| t.id).collect()
         }
         Place::Area(area) => {
             let mut members: Vec<&Task> =
                 world.tasks.iter().filter(|t| t.kind == like.kind && !t.is_template() && t.area == Some(area) && is_live(t, ctx)).collect();
-            members.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
+            if like.kind == Kind::Project {
+                members.sort_by(|a, b| {
+                    (bucket(a, ctx) == Bucket::Someday, a.index, a.created, a.uid.as_str()).cmp(&(
+                        bucket(b, ctx) == Bucket::Someday,
+                        b.index,
+                        b.created,
+                        b.uid.as_str(),
+                    ))
+                });
+            } else {
+                members.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
+            }
             members.into_iter().map(|t| t.id).collect()
         }
     }
@@ -100,14 +111,21 @@ impl View {
         tag: Option<i64>,
         holidays: &[(Day, String)],
     ) -> View {
+        let needle = filter.to_lowercase();
+        let matches_filters = |t: &Task| matches_lower(t, &needle) && tag.is_none_or(|tag| world.has_tag(t, tag));
         let keep = |tasks: Vec<Task>| -> Vec<Task> {
-            tasks
-                .into_iter()
-                .filter(|t| matches(t, filter) && tag.is_none_or(|tag| world.has_tag(t, tag)))
-                .collect()
+            if needle.is_empty() && tag.is_none() {
+                tasks
+            } else {
+                tasks.into_iter().filter(&matches_filters).collect()
+            }
         };
         let filtered = |sections: Vec<Section>| -> Vec<Section> {
-            sections.into_iter().map(|s| Section { tasks: keep(s.tasks), ..s }).collect()
+            if needle.is_empty() && tag.is_none() {
+                sections
+            } else {
+                sections.into_iter().map(|s| Section { tasks: keep(s.tasks), ..s }).collect()
+            }
         };
         let sections = match place {
             Place::List(list) => {
@@ -116,15 +134,20 @@ impl View {
                     ListId::Today => vec![Section::plain("", members)],
                     ListId::Upcoming => {
                         let mut sections = upcoming_sections(members, ctx.today, holidays);
-                        let mut templates: Vec<Task> = keep(
-                            world
-                                .tasks
-                                .iter()
-                                .filter(|t| t.is_template() && !t.trashed && parent_active(t, world, ctx))
-                                .cloned()
-                                .collect(),
-                        );
-                        templates.sort_by_key(|t| (t.start_date.is_none(), t.start_date, t.created, t.uid.clone()));
+                        let mut templates: Vec<Task> = world
+                            .tasks
+                            .iter()
+                            .filter(|t| t.is_template() && !t.trashed && parent_active(t, world, ctx) && matches_filters(t))
+                            .cloned()
+                            .collect();
+                        templates.sort_by(|a, b| {
+                            (a.start_date.is_none(), a.start_date, a.created, a.uid.as_str()).cmp(&(
+                                b.start_date.is_none(),
+                                b.start_date,
+                                b.created,
+                                b.uid.as_str(),
+                            ))
+                        });
                         if !templates.is_empty() {
                             sections.push(Section {
                                 title: "Repeating".to_string(),
@@ -176,12 +199,20 @@ impl View {
     }
 }
 
-fn matches(task: &Task, filter: &str) -> bool {
-    if filter.is_empty() {
+fn matches_lower(task: &Task, needle: &str) -> bool {
+    if needle.is_empty() {
         return true;
     }
-    let needle = filter.to_lowercase();
-    task.title.to_lowercase().contains(&needle) || task.notes.to_lowercase().contains(&needle)
+    contains_lower(&task.title, needle) || contains_lower(&task.notes, needle)
+}
+
+fn contains_lower(haystack: &str, needle: &str) -> bool {
+    if haystack.is_ascii() && needle.is_ascii() {
+        let nb = needle.as_bytes();
+        let hb = haystack.as_bytes();
+        return nb.len() <= hb.len() && hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb));
+    }
+    haystack.to_lowercase().contains(needle)
 }
 
 /// What an empty list says: the situation only. How to fill it is each app's to say (a key on the

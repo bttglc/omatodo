@@ -46,11 +46,12 @@ pub fn notes(frame: &mut Frame, area: Rect, theme: &Theme, task_title: &str, edi
     let mut cursor = (0, 0);
     for (r, line) in editor.text().split('\n').enumerate() {
         let graphemes: Vec<&str> = line.graphemes(true).collect();
+        let clamped_col = col.min(graphemes.len());
         let segments = text::wrap(line, inner.width as usize);
         for (s, &(start, end)) in segments.iter().enumerate() {
             let last = s + 1 == segments.len();
-            if r == row && col >= start && (col < end || last) {
-                cursor = (display.len(), text::width(&graphemes[start..col].concat()));
+            if r == row && clamped_col >= start && (clamped_col < end || last) {
+                cursor = (display.len(), text::width(&graphemes[start..clamped_col].concat()));
             }
             display.push(graphemes[start..end].concat());
         }
@@ -280,7 +281,8 @@ pub fn picker(frame: &mut Frame, area: Rect, theme: &Theme, picker: &Picker) {
     // Most of a wide list; in a narrow one, nearly all of it (lines cut short help no one).
     let width = (area.width * 8 / 10).max(area.width.saturating_sub(4).min(64)).max(40).min(area.width);
     let tallest = area.height.saturating_sub(4).max(6);
-    let rect = centered(area, width, (matches.len() as u16 + 4).clamp(6, tallest));
+    let height = (matches.len().min(u16::MAX as usize) as u16).saturating_add(4).clamp(6, tallest);
+    let rect = centered(area, width, height);
     frame.render_widget(Clear, rect);
     let block = frame_block(theme, format!(" {} ", picker.title));
     let inner = block.inner(rect);
@@ -360,9 +362,16 @@ pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistStat
         );
         return;
     }
-    let mut y = inner.y;
     let editing = state.edit.as_ref();
-    for (i, item) in items.iter().enumerate() {
+    let visible = inner.height as usize;
+    let focus_row = if matches!(editing, Some((_, None))) {
+        items.len()
+    } else {
+        state.cursor.min(items.len().saturating_sub(1))
+    };
+    let scroll = focus_row.saturating_sub(visible.saturating_sub(1));
+    let mut y = inner.y;
+    for (i, item) in items.iter().enumerate().skip(scroll) {
         if y >= inner.bottom() {
             break;
         }
@@ -380,12 +389,12 @@ pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistStat
             Span::raw(" "),
             Span::styled(glyph, Style::new().fg(if item.done { theme.accent } else { theme.fg })),
             Span::raw(" "),
-            Span::styled(text::fit(&body, inner.width as usize - prefix), style),
+            Span::styled(text::fit(&body, (inner.width as usize).saturating_sub(prefix)), style),
         ]);
         let row_style = if i == state.cursor && editing.is_none() { selection_style(theme) } else { Style::new() };
         frame.render_widget(Paragraph::new(line).style(row_style), Rect::new(inner.x, y, inner.width, 1));
         if let Some(col) = cursor {
-            frame.set_cursor_position((inner.x + (col as u16).min(inner.width - 1), y));
+            frame.set_cursor_position((inner.x + (col as u16).min(inner.width.saturating_sub(1)), y));
         }
         y += 1;
     }
@@ -401,6 +410,6 @@ pub fn checklist(frame: &mut Frame, area: Rect, app: &App, state: &ChecklistStat
             Span::styled(editor.text().to_string(), Style::new().fg(theme.bright)),
         ]);
         frame.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
-        frame.set_cursor_position((inner.x + ((prefix + text::width(editor.before_cursor())) as u16).min(inner.width - 1), y));
+        frame.set_cursor_position((inner.x + ((prefix + text::width(editor.before_cursor())) as u16).min(inner.width.saturating_sub(1)), y));
     }
 }

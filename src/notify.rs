@@ -53,7 +53,12 @@ fn notify_send_args(icon: &str, title: &str, body: &str) -> Vec<String> {
 /// Shows a notification; returns whether a notifier ran successfully.
 pub fn send(title: &str, body: &str) -> bool {
     let quiet = |mut command: Command| {
-        command.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     };
     let mut notify_send = Command::new("notify-send");
     notify_send.args(notify_send_args(&icon_arg(data_home().as_deref()), title, body));
@@ -61,9 +66,18 @@ pub fn send(title: &str, body: &str) -> bool {
         return true;
     }
     if cfg!(target_os = "macos") {
-        let script = format!("display notification {:?} with title {:?}", body, title);
         let mut osascript = Command::new("osascript");
-        osascript.args(["-e", &script]);
+        osascript.args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 1 of argv) with title (item 2 of argv)",
+            "-e",
+            "end run",
+            "--",
+            body,
+            title,
+        ]);
         return quiet(osascript);
     }
     false

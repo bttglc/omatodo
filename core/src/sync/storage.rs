@@ -6,11 +6,15 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::folder::write_atomic;
+
+/// Hard cap on reading any single sync file from disk (64 MiB), preventing OOM from hostile/corrupt files.
+const MAX_SYNC_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One name in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,10 @@ pub trait Storage: Send + Sync {
     /// Removes a folder and everything in it; a missing one is fine.
     fn remove_dir(&self, dir: &Path) -> io::Result<()>;
     fn is_dir(&self, path: &Path) -> bool;
+    /// Whether a file exists at `path` (default reads it; storage backends can avoid I/O).
+    fn exists(&self, path: &Path) -> bool {
+        self.read(path).is_ok()
+    }
 }
 
 /// Plain files (a computer).
@@ -54,13 +62,23 @@ impl Storage for FsStorage {
             Ok(entries) => Ok(entries
                 .filter_map(|e| {
                     let e = e.ok()?;
-                    let modified_ms = e
-                        .metadata()
-                        .ok()
-                        .and_then(|m| m.modified().ok())
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as i64);
-                    Some(Entry { name: e.file_name().into_string().ok()?, is_dir: e.file_type().ok()?.is_dir(), modified_ms })
+                    let ft = e.file_type().ok()?;
+                    if ft.is_symlink() {
+                        return None;
+                    }
+                    let name = e.file_name().into_string().ok()?;
+                    let is_dir = ft.is_dir();
+                    // Only `.tmp-*` cleanup uses `modified_ms`; avoid extra stat syscalls on normal files.
+                    let modified_ms = if !is_dir && name.starts_with(".tmp-") {
+                        e.metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as i64)
+                    } else {
+                        None
+                    };
+                    Some(Entry { name, is_dir, modified_ms })
                 })
                 .collect()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -69,7 +87,20 @@ impl Storage for FsStorage {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        fs::read(path)
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() || meta.file_type().is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sync path is a symlink or directory"));
+        }
+        if meta.len() > MAX_SYNC_FILE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "sync file exceeds size limit"));
+        }
+        let file = fs::File::open(path)?;
+        let mut buf = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
+        file.take(MAX_SYNC_FILE_BYTES + 1).read_to_end(&mut buf)?;
+        if buf.len() as u64 > MAX_SYNC_FILE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "sync file exceeds size limit"));
+        }
+        Ok(buf)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -89,7 +120,11 @@ impl Storage for FsStorage {
     }
 
     fn is_dir(&self, path: &Path) -> bool {
-        path.is_dir()
+        fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
     }
 }
 
@@ -162,6 +197,10 @@ impl Storage for MemStorage {
     fn is_dir(&self, path: &Path) -> bool {
         self.dirs.lock().unwrap().contains(path)
     }
+
+    fn exists(&self, path: &Path) -> bool {
+        self.files.lock().unwrap().contains_key(path)
+    }
 }
 
 /// This device's folder key, kept out of the sync folder.
@@ -186,10 +225,11 @@ impl KeySafe for FileKeySafe {
     /// Written private from the first byte (never readable by others, even for a moment).
     fn save(&self, secret: &str) -> anyhow::Result<()> {
         use std::io::Write;
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = self.path.parent().ok_or_else(|| anyhow::anyhow!("no folder for the key"))?;
         fs::create_dir_all(dir)?;
-        let temp = dir.join(format!(".tmp-key-{}", std::process::id()));
-        missing_ok(fs::remove_file(&temp))?;
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!(".tmp-key-{}-{seq}", std::process::id()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -198,10 +238,23 @@ impl KeySafe for FileKeySafe {
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
-        file.write_all(secret.as_bytes())?;
-        file.sync_all()?;
+        let write_res = (|| -> io::Result<()> {
+            file.write_all(secret.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
         drop(file);
-        fs::rename(&temp, &self.path)?;
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&temp);
+            return Err(e.into());
+        }
+        if let Err(e) = fs::rename(&temp, &self.path) {
+            let _ = fs::remove_file(&temp);
+            return Err(e.into());
+        }
+        if let Ok(folder) = fs::File::open(dir) {
+            let _ = folder.sync_all();
+        }
         Ok(())
     }
 

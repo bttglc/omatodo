@@ -4,6 +4,7 @@
 //! file is refused, never misread. With the passphrase, the `age` tool reads every file.
 
 use std::fmt;
+use std::sync::Arc;
 
 use age::secrecy::{ExposeSecret, SecretString};
 
@@ -31,30 +32,45 @@ impl std::error::Error for CryptoError {}
 /// How hard the passphrase lock is (scrypt's N = 2^16, 64 MiB): fixed, not timed on the machine
 /// that locks it, so a fast computer never makes a key a phone can't open.
 pub const WORK_FACTOR: u8 = 16;
-/// The most work unlocking accepts (folders locked before the factor was fixed used up to 2^20).
-const MAX_WORK_FACTOR: u8 = 20;
+/// The most work unlocking accepts (up to 2^18 = 256 MiB, preventing OOM from tampered `key.age`).
+const MAX_WORK_FACTOR: u8 = 18;
+
+/// Zeroes its bytes on drop so decrypted secret key material does not linger on the heap.
+struct ZeroBytes(Vec<u8>);
+
+impl Drop for ZeroBytes {
+    fn drop(&mut self) {
+        for b in &mut self.0 {
+            // SAFETY: `b` is a valid mutable reference to an initialized u8 in `self.0`.
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 /// The folder's key.
+#[derive(Clone)]
 pub struct FolderKey {
-    identity: age::x25519::Identity,
+    identity: Arc<age::x25519::Identity>,
 }
 
 impl FolderKey {
     pub fn generate() -> FolderKey {
-        FolderKey { identity: age::x25519::Identity::generate() }
+        FolderKey { identity: Arc::new(age::x25519::Identity::generate()) }
     }
 
     /// The key locked with `passphrase`: the contents of `key.age`.
     pub fn lock(&self, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
         let mut recipient = age::scrypt::Recipient::new(SecretString::from(passphrase.to_string()));
         recipient.set_work_factor(WORK_FACTOR);
-        age::encrypt(&recipient, self.to_secret().as_bytes()).map_err(|e| CryptoError::Invalid(e.to_string()))
+        let secret = self.identity.to_string();
+        age::encrypt(&recipient, secret.expose_secret().as_bytes()).map_err(|e| CryptoError::Invalid(e.to_string()))
     }
 
     pub fn unlock(locked: &[u8], passphrase: &str) -> Result<FolderKey, CryptoError> {
         let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_string()));
         identity.set_max_work_factor(MAX_WORK_FACTOR);
-        let secret = age::decrypt(&identity, locked).map_err(|e| match e {
+        let secret = ZeroBytes(age::decrypt(&identity, locked).map_err(|e| match e {
             age::DecryptError::DecryptionFailed | age::DecryptError::NoMatchingKeys => CryptoError::WrongPassphrase,
             age::DecryptError::ExcessiveWork { .. } => CryptoError::Invalid(
                 "This folder's key was locked to need more work than this device can do: change the passphrase on a \
@@ -62,8 +78,8 @@ impl FolderKey {
                     .to_string(),
             ),
             other => CryptoError::Invalid(format!("The folder's key.age can't be read (damaged, or still syncing): {other}")),
-        })?;
-        FolderKey::from_secret(std::str::from_utf8(&secret).map_err(|_| CryptoError::WrongPassphrase)?)
+        })?);
+        FolderKey::from_secret(std::str::from_utf8(&secret.0).map_err(|_| CryptoError::WrongPassphrase)?)
     }
 
     pub fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, CryptoError> {
@@ -71,7 +87,7 @@ impl FolderKey {
     }
 
     pub fn decrypt(&self, encrypted: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        age::decrypt(&self.identity, encrypted).map_err(|_| CryptoError::Unreadable)
+        age::decrypt(self.identity.as_ref(), encrypted).map_err(|_| CryptoError::Unreadable)
     }
 
     /// The key as text, for the device's own key file.
@@ -79,9 +95,14 @@ impl FolderKey {
         self.identity.to_string().expose_secret().to_string()
     }
 
+    /// The key as a zeroizing secret string.
+    pub fn to_secret_string(&self) -> SecretString {
+        self.identity.to_string()
+    }
+
     pub fn from_secret(text: &str) -> Result<FolderKey, CryptoError> {
         let identity = text.trim().parse().map_err(|e: &str| CryptoError::Invalid(format!("not a key: {e}")))?;
-        Ok(FolderKey { identity })
+        Ok(FolderKey { identity: Arc::new(identity) })
     }
 }
 

@@ -1,9 +1,11 @@
 package io.github.bttglc.omatodo
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,12 +59,28 @@ private fun Note(text: String) {
     Text(text, color = LocalColors.current.dim, modifier = Modifier.padding(bottom = 12.dp))
 }
 
+private var secureFields = 0
+
 @Composable
 private fun Secret(label: String, tag: String, value: String, onChange: (String) -> Unit) {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            if (secureFields == 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            secureFields += 1
+        }
+        onDispose {
+            if (window != null) {
+                secureFields = (secureFields - 1).coerceAtLeast(0)
+                if (secureFields == 0) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
     OutlinedTextField(
         value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag(tag),
     )
 }
@@ -85,7 +105,12 @@ fun SetupScreen(worker: CoreWorker, startAt: Boolean = false) {
             message = DocumentFolder.REFUSED
             return@rememberLauncherForActivityResult
         }
-        context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        try {
+            context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            message = "Android didn't grant folder access; try picking the folder again"
+            return@rememberLauncherForActivityResult
+        }
         worker.useFolder(DocumentFolder(context, tree), tree)
         message = null
         next()

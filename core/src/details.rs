@@ -43,8 +43,18 @@ pub fn details(task: &Task, place: Place, key: &SectionKey, world: &World, ctx: 
             parts.push(Detail { kind, text });
         }
     };
-    let tags: Vec<String> = world.tags_of(task.id).iter().map(|t| format!("#{}", t.title)).collect();
-    push(DetailKind::Tags, tags.join(" "));
+    let task_tags = world.tags_of(task.id);
+    if !task_tags.is_empty() {
+        let mut text = String::new();
+        for (i, t) in task_tags.iter().enumerate() {
+            if i > 0 {
+                text.push(' ');
+            }
+            text.push('#');
+            text.push_str(&t.title);
+        }
+        push(DetailKind::Tags, text);
+    }
     let checklist = world.checklist(task.id);
     if !checklist.is_empty() {
         let done = checklist.iter().filter(|i| i.done).count();

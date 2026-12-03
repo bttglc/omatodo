@@ -21,6 +21,16 @@ Item {
   property bool failed: false
   // The running `quick --serve`, one per opening; an earlier one may still be sending a to-do.
   property var serve: null
+  property var processes: []
+
+  Component.onDestruction: {
+    answerTimer.stop()
+    var list = root.processes.slice()
+    root.processes = []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].running) list[i].running = false
+    }
+  }
 
   readonly property color background: Color.menu.background
   readonly property color foreground: Color.menu.text
@@ -40,6 +50,7 @@ Item {
     root.failed = false
     root.opened = true
     root.serve = serveProcess.createObject(root)
+    root.processes.push(root.serve)
     root.serve.running = true
     answerTimer.restart()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
@@ -50,7 +61,11 @@ Item {
     root.opened = false
     answerTimer.stop()
     // The end of its input ends an unfinished session; a saved one ends by itself.
-    if (root.serve && root.serve.running && !(root.card && root.card.done)) root.serve.stdinEnabled = false
+    var proc = root.serve
+    if (proc && proc.running && !(root.card && root.card.done)) {
+      proc.stdinEnabled = false
+      proc.startKillTimer()
+    }
     root.serve = null
   }
 
@@ -87,6 +102,8 @@ Item {
   }
 
   function ended(process) {
+    var idx = root.processes.indexOf(process)
+    if (idx !== -1) root.processes.splice(idx, 1)
     if (process === root.serve && root.opened && !(root.card && root.card.done)) root.failed = true
     process.destroy()
   }
@@ -139,6 +156,13 @@ Item {
       id: process
       command: ["sh", "-c", "exec \"$0\" quick --serve", root.binary]
       stdinEnabled: true
+      function startKillTimer() { killTimer.restart() }
+      Timer {
+        id: killTimer
+        interval: 5000
+        repeat: false
+        onTriggered: if (process.running) process.running = false
+      }
       stdout: SplitParser {
         onRead: function(line) { root.received(line, process) }
       }

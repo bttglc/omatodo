@@ -6,7 +6,15 @@ use std::time::SystemTime;
 /// The program file as it was when omatodo started.
 pub struct BinaryWatch {
     path: PathBuf,
-    seen: Option<(SystemTime, u64)>,
+    seen: Option<FileStamp>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
 }
 
 impl BinaryWatch {
@@ -29,9 +37,19 @@ impl BinaryWatch {
     }
 }
 
-fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
+fn stamp(path: &std::path::Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    Some(FileStamp {
+        modified: meta.modified().ok()?,
+        len: meta.len(),
+        #[cfg(unix)]
+        ino,
+    })
 }
 
 #[cfg(test)]

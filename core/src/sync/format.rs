@@ -85,6 +85,10 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceFile {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<String>,
     pub name: String,
     pub active_ms: i64,
     pub seen: BTreeMap<String, u64>,
@@ -170,14 +174,18 @@ fn invalid(error: impl fmt::Display) -> FormatError {
     FormatError::Invalid(error.to_string())
 }
 
+#[derive(Deserialize)]
+struct VersionOnly {
+    version: u64,
+}
+
 /// Parses one JSON document, refusing a newer format before reading anything else.
 fn versioned<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, FormatError> {
-    let value: Value = serde_json::from_str(text).map_err(invalid)?;
-    match value.get("version").and_then(Value::as_u64) {
-        Some(v) if v > u64::from(VERSION) => Err(FormatError::NewerVersion(v as u32)),
-        Some(_) => serde_json::from_value(value).map_err(invalid),
-        None => Err(invalid("no version")),
+    let header: VersionOnly = serde_json::from_str(text).map_err(invalid)?;
+    if header.version > u64::from(VERSION) {
+        return Err(FormatError::NewerVersion(u32::try_from(header.version).unwrap_or(u32::MAX)));
     }
+    serde_json::from_str(text).map_err(invalid)
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str, FormatError> {
@@ -275,7 +283,14 @@ mod tests {
             pending: Vec::new(),
         };
         assert_eq!(Checkpoint::from_bytes(&checkpoint.to_bytes()), Ok(checkpoint));
-        let device = DeviceFile { version: VERSION, name: "laptop".into(), active_ms: 42, seen: BTreeMap::from([("Phone".to_string(), 7)]) };
+        let device = DeviceFile {
+            version: VERSION,
+            device: Some("Laptop".into()),
+            history: Some("H1".into()),
+            name: "laptop".into(),
+            active_ms: 42,
+            seen: BTreeMap::from([("Phone".to_string(), 7)]),
+        };
         assert_eq!(DeviceFile::from_bytes(&device.to_bytes()), Ok(device));
     }
 
@@ -294,7 +309,7 @@ mod tests {
     fn newer_version_is_reported() {
         let file = ChangeFile { version: VERSION + 1, history: "H1".into(), device: "Laptop".into(), number: 1, changes: vec![change()] };
         assert_eq!(ChangeFile::from_bytes(&file.to_bytes()), Err(FormatError::NewerVersion(VERSION + 1)));
-        let device = DeviceFile { version: VERSION + 1, name: "x".into(), active_ms: 0, seen: BTreeMap::new() };
+        let device = DeviceFile { version: VERSION + 1, device: None, history: None, name: "x".into(), active_ms: 0, seen: BTreeMap::new() };
         assert_eq!(DeviceFile::from_bytes(&device.to_bytes()), Err(FormatError::NewerVersion(VERSION + 1)));
         assert!(matches!(ChangeFile::from_bytes(b"{\"version\":1"), Err(FormatError::Invalid(_))));
     }

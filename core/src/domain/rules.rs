@@ -141,11 +141,34 @@ pub fn list_tasks(world: &World, list: ListId, ctx: &Ctx) -> Vec<Task> {
     let mut members: Vec<Task> = world.tasks.iter().filter(|t| in_list(t, list, world, ctx)).cloned().collect();
     match list {
         // Timed to-dos are appointments: they come first on their day, by time.
-        ListId::Today => members.sort_by_key(|t| (t.reminder.is_none(), t.reminder, t.today_index, t.created, t.uid.clone())),
-        ListId::Upcoming => members.sort_by_key(|t| (upcoming_day(t), t.reminder.is_none(), t.reminder, t.index, t.created, t.uid.clone())),
-        ListId::Logbook => members.sort_by_key(|t| (std::cmp::Reverse(t.stop_time), std::cmp::Reverse((t.created, t.uid.clone())))),
-        ListId::Trash => members.sort_by_key(|t| (std::cmp::Reverse(t.modified), std::cmp::Reverse((t.created, t.uid.clone())))),
-        ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by_key(|t| (t.index, t.created, t.uid.clone())),
+        ListId::Today => members.sort_by(|a, b| {
+            (a.reminder.is_none(), a.reminder, a.today_index, a.created, a.uid.as_str()).cmp(&(
+                b.reminder.is_none(),
+                b.reminder,
+                b.today_index,
+                b.created,
+                b.uid.as_str(),
+            ))
+        }),
+        ListId::Upcoming => members.sort_by(|a, b| {
+            (upcoming_day(a), a.reminder.is_none(), a.reminder, a.index, a.created, a.uid.as_str()).cmp(&(
+                upcoming_day(b),
+                b.reminder.is_none(),
+                b.reminder,
+                b.index,
+                b.created,
+                b.uid.as_str(),
+            ))
+        }),
+        ListId::Logbook => members.sort_by(|a, b| {
+            (b.stop_time, b.created, b.uid.as_str()).cmp(&(a.stop_time, a.created, a.uid.as_str()))
+        }),
+        ListId::Trash => members.sort_by(|a, b| {
+            (b.modified, b.created, b.uid.as_str()).cmp(&(a.modified, a.created, a.uid.as_str()))
+        }),
+        ListId::Inbox | ListId::Anytime | ListId::Someday => members.sort_by(|a, b| {
+            (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str()))
+        }),
     }
     members
 }
@@ -161,9 +184,17 @@ pub fn open_count(world: &World, list: ListId, ctx: &Ctx) -> usize {
 
 /// (closed, total) to-dos of a project, ignoring trashed ones. Closed = completed or canceled.
 pub fn progress(world: &World, project: i64) -> (usize, usize) {
-    let children: Vec<&Task> = world.children(project).into_iter().filter(|t| !t.trashed).collect();
-    let closed = children.iter().filter(|t| t.status != Status::Open).count();
-    (closed, children.len())
+    let mut closed = 0;
+    let mut total = 0;
+    for t in world.children_iter(project) {
+        if !t.trashed {
+            total += 1;
+            if t.status != Status::Open {
+                closed += 1;
+            }
+        }
+    }
+    (closed, total)
 }
 
 #[cfg(test)]

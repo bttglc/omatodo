@@ -2,6 +2,7 @@
 //! the newest seven. To restore, copy a backup over the database while omatodo is closed.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 
@@ -19,15 +20,29 @@ pub fn backup_if_due(store: &Store, db_path: &Path, today: Day) -> Result<Option
         return Ok(None);
     }
     std::fs::create_dir_all(&dir)?;
-    // Written under another name, then renamed: a copy cut off (a full disk) is never taken for
-    // today's backup.
-    let partial = dir.join(format!(".tmp-omatodo-{}.db", crate::domain::day::to_text(today)));
+    crate::store::set_private_dir(&dir);
+    // Written under a unique temporary name, then renamed: a copy cut off (a full disk) is never
+    // taken for today's backup, and two processes starting at the same moment never collide.
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let partial = dir.join(format!(
+        ".tmp-omatodo-{}-{}-{}.db",
+        crate::domain::day::to_text(today),
+        std::process::id(),
+        seq
+    ));
     let _ = std::fs::remove_file(&partial);
     if let Err(e) = store.vacuum_into(&partial) {
         let _ = std::fs::remove_file(&partial);
         return Err(e);
     }
-    std::fs::rename(&partial, &target)?;
+    if let Err(e) = std::fs::rename(&partial, &target) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e.into());
+    }
+    if let Ok(d) = std::fs::File::open(&dir) {
+        let _ = d.sync_all();
+    }
     // Keep the newest few daily ones (`omatodo-YYYY-MM-DD.db`; names sort by date). Others, such as
     // the copy made before joining sync, are left alone.
     let daily = |name: &str| name.strip_prefix("omatodo-").and_then(|n| n.strip_suffix(".db")).is_some_and(|d| crate::domain::day::from_text(d).is_some());
@@ -39,7 +54,11 @@ pub fn backup_if_due(store: &Store, db_path: &Path, today: Day) -> Result<Option
     backups.sort();
     let excess = backups.len().saturating_sub(KEEP);
     for old in &backups[..excess] {
-        std::fs::remove_file(old)?;
+        match std::fs::remove_file(old) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(Some(target))
 }

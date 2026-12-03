@@ -42,12 +42,34 @@ pub enum SyncRow {
     Stop,
 }
 
-/// Turning sync on, between its prompts.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Turning sync on, between its prompts. Redacted in `Debug` and zeroized on drop.
+#[derive(PartialEq, Eq, Default)]
 pub struct SyncFlow {
     folder: PathBuf,
     passphrase: String,
     joining: bool,
+}
+
+impl std::fmt::Debug for SyncFlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncFlow")
+            .field("folder", &self.folder)
+            .field("passphrase", &"[redacted]")
+            .field("joining", &self.joining)
+            .finish()
+    }
+}
+
+impl Drop for SyncFlow {
+    fn drop(&mut self) {
+        // SAFETY: overwriting UTF-8 buffer bytes with zeros preserves valid UTF-8 before drop.
+        let bytes = unsafe { self.passphrase.as_bytes_mut() };
+        for b in bytes {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        self.passphrase.clear();
+    }
 }
 
 /// Folders sync tools usually keep, offered when they exist.
@@ -294,13 +316,21 @@ impl App {
             (SyncQuestion::NewKey, _) => self.mode = Mode::Sync(0),
             (SyncQuestion::Return { .. }, 'u' | 'm') => {
                 let choice = if pressed == 'u' { ReturnChoice::CatchUp } else { ReturnChoice::Merge };
+                if self.here().is_none() {
+                    return Ok(());
+                }
                 let Some(engine) = self.sync.take() else { return Ok(()) };
-                let engine = match self.here() {
-                    Some(here) => here.resolve_return(engine, choice, now_ms)?,
-                    None => return Ok(()),
-                };
-                self.asked = None;
-                self.turned_on(engine);
+                let res = self.here().expect("checked").resolve_return(engine, choice, now_ms);
+                match res {
+                    Ok(engine) => {
+                        self.asked = None;
+                        self.turned_on(engine);
+                    }
+                    Err(e) => {
+                        self.sync = self.here().and_then(|h| h.open().ok().flatten());
+                        return Err(e);
+                    }
+                }
             }
             (SyncQuestion::MassChange { device, .. }, 'a') => {
                 if let Some(engine) = &self.sync {
@@ -324,16 +354,24 @@ impl App {
                 self.mode = Mode::Sync(0);
             }
             (SyncQuestion::Leave, 'y') => {
+                if self.here().is_none() {
+                    return Ok(());
+                }
                 if let Some(engine) = self.sync.take()
-                    && let Some(here) = self.here()
+                    && let Err(e) = self.here().expect("checked").leave(engine)
                 {
-                    here.leave(engine)?;
+                    self.sync = self.here().and_then(|h| h.open().ok().flatten());
+                    return Err(e);
                 }
                 self.sync_report = None;
                 self.status = Some("Sync is off on this device".to_string());
                 self.mode = Mode::Sync(0);
             }
             (SyncQuestion::RemoveDevice { .. } | SyncQuestion::Leave, _) => self.mode = Mode::Sync(0),
+            (SyncQuestion::Join { .. }, '\x1b' | 'n') => {
+                self.sync_flow = None;
+                self.sync_name = None;
+            }
             (_, '\x1b' | 'n') => {}
             _ => self.mode = Mode::SyncQuestion(question),
         }
@@ -352,7 +390,6 @@ impl App {
 
     pub(super) fn submit_sync_prompt(&mut self, kind: PromptKind, text: &str, now: DateTime<Local>) -> Result<()> {
         let now_ms = now.timestamp_millis();
-        let mut flow = self.sync_flow.clone().unwrap_or_default();
         match kind {
             PromptKind::SyncFolder => {
                 let folder = expand(text);
@@ -361,6 +398,7 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncFolder, LineEditor::new(text));
                     return Ok(());
                 }
+                let mut flow = self.sync_flow.take().unwrap_or_default();
                 flow.joining = folder.join(DIR).join("key.age").exists();
                 flow.folder = folder;
                 self.sync_flow = Some(flow);
@@ -371,9 +409,11 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
                     return Ok(());
                 }
+                let mut flow = self.sync_flow.take().unwrap_or_default();
                 if !flow.joining
                     && let Some(problem) = crate::sync::setup::passphrase_problem(text)
                 {
+                    self.sync_flow = Some(flow);
                     self.status = Some(problem);
                     self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
                     return Ok(());
@@ -385,7 +425,11 @@ impl App {
                 self.mode = Mode::Prompt(next, LineEditor::new(&prefill));
             }
             PromptKind::SyncPassphraseAgain => {
-                if text != flow.passphrase {
+                let matches = self.sync_flow.as_ref().is_some_and(|f| text == f.passphrase);
+                if !matches {
+                    if let Some(flow) = &mut self.sync_flow {
+                        flow.passphrase.clear();
+                    }
                     self.status = Some("The two passphrases differ: type it again".to_string());
                     self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
                     return Ok(());
@@ -394,23 +438,25 @@ impl App {
             }
             PromptKind::SyncName => {
                 let name = if text.is_empty() { crate::sync::device_name() } else { text.to_string() };
+                let Some(flow) = self.sync_flow.take() else { return Ok(()) };
                 let Some(here) = self.here() else { return Ok(()) };
                 if !flow.joining {
                     let engine = here.start(&flow.folder, &flow.passphrase, &name, now_ms)?;
-                    self.sync_flow = None;
                     self.turned_on(engine);
                     return Ok(());
                 }
                 match here.join(&flow.folder, &flow.passphrase, &name, now_ms) {
                     Ok(Joined::Ready(engine)) => {
-                        self.sync_flow = None;
                         self.turned_on(engine);
                     }
                     Ok(Joined::Ask { local, shared }) => {
+                        self.sync_flow = Some(flow);
                         self.sync_name = Some(name);
                         self.mode = Mode::SyncQuestion(SyncQuestion::Join { local, shared });
                     }
                     Err(e) if e.downcast_ref::<CryptoError>() == Some(&CryptoError::WrongPassphrase) => {
+                        // Keep folder/joining for retry, drop the wrong passphrase.
+                        self.sync_flow = Some(SyncFlow { folder: flow.folder.clone(), passphrase: String::new(), joining: flow.joining });
                         self.status = Some("That passphrase doesn't unlock this folder".to_string());
                         self.mode = Mode::Prompt(PromptKind::SyncPassphrase, LineEditor::new(""));
                     }
@@ -419,6 +465,7 @@ impl App {
             }
             PromptKind::SyncNewPassphrase => {
                 if text.is_empty() {
+                    self.sync_flow = None;
                     self.mode = Mode::Sync(0);
                     return Ok(());
                 }
@@ -427,15 +474,19 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncNewPassphrase, LineEditor::new(""));
                     return Ok(());
                 }
-                self.sync_flow = Some(SyncFlow { passphrase: text.to_string(), ..SyncFlow::default() });
+                let mut flow = SyncFlow::default();
+                flow.passphrase = text.to_string();
+                self.sync_flow = Some(flow);
                 self.mode = Mode::Prompt(PromptKind::SyncNewPassphraseAgain, LineEditor::new(""));
             }
             PromptKind::SyncRejoin => {
+                if self.here().is_none() {
+                    return Ok(());
+                }
                 let Some(engine) = self.sync.take() else { return Ok(()) };
-                let Some(here) = self.here() else { return Ok(()) };
                 // The engine goes back if the passphrase is wrong (rejoin takes it).
-                let layout_engine = here.open()?;
-                match here.rejoin(engine, text, now_ms) {
+                let layout_engine = self.here().and_then(|h| h.open().ok().flatten());
+                match self.here().expect("checked").rejoin(engine, text, now_ms) {
                     Ok(engine) => {
                         self.asked = None;
                         self.turned_on(engine);
@@ -457,23 +508,36 @@ impl App {
                     self.mode = Mode::Prompt(PromptKind::SyncNewKey, LineEditor::new(""));
                     return Ok(());
                 }
-                self.sync_flow = Some(SyncFlow { passphrase: text.to_string(), ..SyncFlow::default() });
+                let mut flow = SyncFlow::default();
+                flow.passphrase = text.to_string();
+                self.sync_flow = Some(flow);
                 self.mode = Mode::Prompt(PromptKind::SyncNewKeyAgain, LineEditor::new(""));
             }
             PromptKind::SyncNewKeyAgain => {
-                self.sync_flow = None;
+                let flow = self.sync_flow.take().unwrap_or_default();
                 if text != flow.passphrase {
                     self.status = Some("The two passphrases differ: type it again".to_string());
                     self.mode = Mode::Prompt(PromptKind::SyncNewKey, LineEditor::new(""));
                     return Ok(());
                 }
-                let (Some(engine), Some(here)) = (self.sync.take(), self.here()) else { return Ok(()) };
-                let engine = here.new_key(engine, text, now_ms)?;
-                self.turned_on(engine);
-                self.status = Some("New key: every other device asks for the new passphrase once".to_string());
+                if self.here().is_none() {
+                    return Ok(());
+                }
+                let Some(engine) = self.sync.take() else { return Ok(()) };
+                let res = self.here().expect("checked").new_key(engine, text, now_ms);
+                match res {
+                    Ok(engine) => {
+                        self.turned_on(engine);
+                        self.status = Some("New key: every other device asks for the new passphrase once".to_string());
+                    }
+                    Err(e) => {
+                        self.sync = self.here().and_then(|h| h.open().ok().flatten());
+                        return Err(e);
+                    }
+                }
             }
             PromptKind::SyncNewPassphraseAgain => {
-                self.sync_flow = None;
+                let flow = self.sync_flow.take().unwrap_or_default();
                 if text != flow.passphrase {
                     self.status = Some("The two passphrases differ: type it again".to_string());
                     self.mode = Mode::Prompt(PromptKind::SyncNewPassphrase, LineEditor::new(""));

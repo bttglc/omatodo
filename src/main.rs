@@ -70,31 +70,51 @@ enum Command {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut db = None;
-    let mut notify = false;
-    let mut quick = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
-            "notify" => notify = true,
-            "sync" => return Ok(Command::Sync { db }),
-            "quick" => {
-                quick = true;
+            "notify" => {
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
-                        "--serve" => return Ok(Command::QuickServe { db }),
-                        "--open" => return Ok(Command::QuickOpen { db }),
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        other => return Err(format!("notify takes no arguments (got {other})")),
+                    }
+                }
+                return Ok(Command::Notify { db });
+            }
+            "sync" => {
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        other => return Err(format!("sync takes no arguments (got {other})")),
+                    }
+                }
+                return Ok(Command::Sync { db });
+            }
+            "quick" => {
+                let mut mode: Option<&str> = None;
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--serve" if mode.is_none() => mode = Some("--serve"),
+                        "--open" if mode.is_none() => mode = Some("--open"),
                         "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
                         other => return Err(format!("quick takes --serve or --open (got {other})")),
                     }
                 }
+                return Ok(match mode {
+                    Some("--serve") => Command::QuickServe { db },
+                    Some("--open") => Command::QuickOpen { db },
+                    _ => Command::Quick { db },
+                });
             }
             "export" => {
                 let (mut markdown, mut file) = (false, None);
-                for arg in args.by_ref() {
+                while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--markdown" => markdown = true,
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
                         _ if file.is_none() => file = Some(PathBuf::from(arg)),
                         other => return Err(format!("export takes one file (got {other})")),
                     }
@@ -113,8 +133,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
                 return Ok(Command::Bar { db, once });
             }
             "import" => {
-                let file = args.next().ok_or("import needs a file (made by omatodo export)")?;
-                return Ok(Command::Import { db, file: PathBuf::from(file) });
+                let mut file = None;
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--db" => db = Some(PathBuf::from(args.next().ok_or("--db needs a path")?)),
+                        _ if file.is_none() => file = Some(PathBuf::from(arg)),
+                        other => return Err(format!("import takes one file (got {other})")),
+                    }
+                }
+                let file = file.ok_or("import needs a file (made by omatodo export)")?;
+                return Ok(Command::Import { db, file });
             }
             "add" => {
                 let (mut words, mut notes, mut when, mut project, mut area) = (Vec::new(), String::new(), None, None, None);
@@ -136,11 +164,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String>
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(match (notify, quick) {
-        (true, _) => Command::Notify { db },
-        (_, true) => Command::Quick { db },
-        _ => Command::Run { db },
-    })
+    Ok(Command::Run { db })
 }
 
 /// Where the database lives unless `--db` says otherwise.
@@ -155,6 +179,11 @@ fn default_db_path() -> Result<PathBuf> {
     let path = default_db_location().context("neither XDG_DATA_HOME nor HOME is set")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
     }
     Ok(path)
 }
@@ -283,7 +312,23 @@ fn export(db: Option<PathBuf>, markdown: bool, file: Option<PathBuf>) -> Result<
         omatodo::export::export_json(&store)?
     };
     match file {
-        Some(path) => std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?,
+        Some(path) => {
+            use std::io::Write;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = opts.open(&path).with_context(|| format!("cannot write {}", path.display()))?;
+            f.write_all(text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+            }
+        }
         None => print!("{text}"),
     }
     Ok(())
@@ -337,7 +382,11 @@ fn system_light(config: &Config) -> bool {
 /// A short-lived command sends what it changed before it exits (the window may be closed).
 /// It waits a while for the round, never for good: a sync folder that stops answering (a network
 /// share) must not hang a script, quick entry or the reminder timer. What wasn't sent goes next time.
-fn send_before_exit(_store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
+fn send_before_exit(store: &Store, path: &std::path::Path, now: chrono::DateTime<chrono::Local>) {
+    // Fast path when sync is off: avoid reading themes/spawning a second DB connection.
+    if store.sync_state("folder").ok().flatten().is_none() {
+        return;
+    }
     let patience = std::env::var("OMATODO_SYNC_PATIENCE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
     let (done, wait) = mpsc::channel();
     let (db, now_ms, theme) = (path.to_path_buf(), now.timestamp_millis(), palettes());
@@ -391,12 +440,40 @@ fn sync(db: Option<PathBuf>) -> Result<()> {
 
 /// "2 min ago", "3 h ago", "Oct 2".
 fn ago(now_ms: i64, then_ms: i64) -> String {
-    let minutes = (now_ms - then_ms).max(0) / 60_000;
+    let minutes = now_ms.saturating_sub(then_ms).max(0) / 60_000;
     match minutes {
         0 => "just now".to_string(),
         1..=59 => format!("{minutes} min ago"),
         60..=1439 => format!("{} h ago", minutes / 60),
         _ => chrono::DateTime::from_timestamp_millis(then_ms).map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%b %-d").to_string()),
+    }
+}
+
+/// Restores raw mode, alternate screen, and bracketed paste whenever it drops (normal return or
+/// early `?`). The mouse stays the terminal's: omatodo is keyboard only.
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn enter() -> Result<(ratatui::DefaultTerminal, Self)> {
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        let terminal = ratatui::init();
+        HOOK.call_once(|| {
+            let previous_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+                previous_hook(info);
+            }));
+        });
+        let guard = Self;
+        execute!(std::io::stdout(), EnableBracketedPaste)?;
+        Ok((terminal, guard))
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+        ratatui::restore();
     }
 }
 
@@ -412,29 +489,26 @@ fn quick(db: Option<PathBuf>) -> Result<()> {
     let (theme, _) = Theme::load_choice(config.shown_theme(system_light(&config)).as_deref());
     let places = omatodo::capture::places(&store)?;
     let mut quick = Quick { order: config.date_order, places, ..Quick::default() };
-    let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableBracketedPaste)?;
-    let result = (|| -> Result<()> {
+    let saved = {
+        let (mut terminal, _guard) = TerminalGuard::enter()?;
         loop {
             let today = clock.now().date_naive();
             terminal.draw(|frame| ui::draw_quick(frame, &quick, &theme, today))?;
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => match quick.handle(key, &store, clock.now())? {
                     QuickOutcome::Continue => {}
-                    QuickOutcome::Saved(_) => {
-                        send_before_exit(&store, &path, clock.now());
-                        return Ok(());
-                    }
-                    QuickOutcome::Quit => return Ok(()),
+                    QuickOutcome::Saved(_) => break true,
+                    QuickOutcome::Quit => break false,
                 },
                 Event::Paste(text) => quick.paste(&text),
                 _ => {}
             }
         }
-    })();
-    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
-    ratatui::restore();
-    result
+    };
+    if saved {
+        send_before_exit(&store, &path, clock.now());
+    }
+    Ok(())
 }
 
 /// Opens quick entry: the Omarchy shell's overlay when the shell answers, else the window in a
@@ -475,8 +549,26 @@ fn quick_serve(db: Option<PathBuf>) -> Result<()> {
     let quick = omatodo::capture::Quick { order: config.date_order, places, ..omatodo::capture::Quick::default() };
     let mut session = Session { quick, store: &store, theme, width: DEFAULT_WIDTH };
     let clipboard = || {
-        let out = std::process::Command::new("wl-paste").arg("--no-newline").output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        use std::io::Read;
+        const MAX_PASTE: u64 = 64 * 1024;
+        let mut child = std::process::Command::new("wl-paste")
+            .arg("--no-newline")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut buf = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            let _ = stdout.take(MAX_PASTE + 1).read_to_end(&mut buf);
+        }
+        if buf.len() as u64 > MAX_PASTE {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        let status = child.wait().ok()?;
+        status.success().then(|| String::from_utf8_lossy(&buf).into_owned())
     };
     let done = serve(&mut session, std::io::stdin().lock(), std::io::stdout().lock(), &|| clock.now(), &clipboard)?;
     // The overlay has closed by now; the new to-do goes to the other devices on the way out.
@@ -548,17 +640,28 @@ fn run(db: Option<PathBuf>) -> Result<()> {
         });
     }));
     // Sync rounds run on their own thread and connection: a slow sync folder (a network share)
-    // never freezes the window.
+    // never freezes the window. A drop guard notifies the UI even if the thread panics.
+    struct SyncGuard(Option<mpsc::Sender<AppEvent>>);
+    impl Drop for SyncGuard {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(AppEvent::Synced(Err("sync stopped unexpectedly".to_string())));
+            }
+        }
+    }
     let rounds_tx = tx.clone();
     let rounds_db = path.clone();
     app.set_sync_runner(Box::new(move |round| {
         let (tx, db) = (rounds_tx.clone(), rounds_db.clone());
         thread::spawn(move || {
+            let mut guard = SyncGuard(Some(tx));
             let result = Store::open(&db)
                 .and_then(|store| omatodo::sync::run_once(&store, &db, round.now_ms, Some(&round.palettes)))
                 .map(Option::unwrap_or_default)
                 .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(AppEvent::Synced(result));
+            if let Some(tx) = guard.0.take() {
+                let _ = tx.send(AppEvent::Synced(result));
+            }
         });
     }));
     app.holidays_at_start();
@@ -584,70 +687,61 @@ fn run(db: Option<PathBuf>) -> Result<()> {
     };
     let mut _sync_watcher = app.sync_folder().and_then(|root| watch(&root));
 
-    // ratatui::init enters raw mode + the alternate screen and restores them on panic;
-    // bracketed paste is ours to undo, on panic as well as on exit. The mouse stays the
-    // terminal's: omatodo is keyboard only.
-    let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableBracketedPaste)?;
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(std::io::stdout(), DisableBracketedPaste);
-        previous_hook(info);
-    }));
+    let (mut terminal, _guard) = TerminalGuard::enter()?;
 
     let mut ui_state = UiState::default();
-    let result = (|| -> Result<()> {
-        let mut dirty = true;
-        // An install while omatodo runs leaves this window on the old version: say so.
-        let binary = omatodo::update::BinaryWatch::current();
-        let mut checked = std::time::Instant::now();
-        loop {
-            if std::mem::take(&mut dirty) {
-                terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
-            }
-            let Ok(event) = rx.recv() else { return Ok(()) };
-            if checked.elapsed() >= Duration::from_secs(60) {
-                checked = std::time::Instant::now();
-                if !app.updated() && binary.as_ref().is_some_and(|b| b.changed()) {
-                    app.set_updated();
-                    dirty = true;
-                }
-            }
-            dirty |= app.handle(event, clock.now());
-            // Drain whatever else is queued before redrawing (key repeat, paste).
-            while let Ok(event) = rx.try_recv() {
-                dirty |= app.handle(event, clock.now());
-            }
-            // The light and dark pair was chosen in Settings: watch the system's preference.
-            if app.wants_scheme_watch() && _scheme_watch.is_none() {
-                _scheme_watch = watch_scheme();
-                dirty |= app.handle(AppEvent::SchemeChanged(theme::scheme::prefers_light()), clock.now());
-            }
-            // Sync was turned on in Settings: watch its folder from now on.
-            if let Some(root) = app.take_watch_request() {
-                _sync_watcher = watch(&root);
-            }
-            if let Some(url) = app.take_open_url()
-                && let Err(e) = omatodo::links::open(&url)
-            {
-                app.set_status(Some(e));
+    let mut dirty = true;
+    // An install while omatodo runs leaves this window on the old version: say so.
+    let binary = omatodo::update::BinaryWatch::current();
+    let mut checked = std::time::Instant::now();
+    loop {
+        if std::mem::take(&mut dirty) {
+            terminal.draw(|frame| ui::draw(frame, &app, &mut ui_state))?;
+        }
+        let Ok(event) = rx.recv() else { return Ok(()) };
+        if checked.elapsed() >= Duration::from_secs(60) {
+            checked = std::time::Instant::now();
+            if !app.updated() && binary.as_ref().is_some_and(|b| b.changed()) {
+                app.set_updated();
                 dirty = true;
-            }
-            if let Some(notes) = app.take_external_edit() {
-                dirty = true;
-                match edit_in_editor(&mut terminal, &input, &notes) {
-                    Ok(edited) => app.finish_external_edit(edited),
-                    Err(e) => app.set_status(Some(format!("Editor: {e:#}"))),
-                }
-            }
-            if app.should_quit() {
-                return Ok(());
             }
         }
-    })();
-    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
-    ratatui::restore();
-    result
+        dirty |= app.handle(event, clock.now());
+        // Drain whatever else is queued before redrawing (key repeat, paste).
+        while let Ok(event) = rx.try_recv() {
+            dirty |= app.handle(event, clock.now());
+        }
+        // The light and dark pair was chosen in Settings: watch the system's preference (or drop
+        // the watcher when switched away from System).
+        if app.wants_scheme_watch() && _scheme_watch.is_none() {
+            _scheme_watch = watch_scheme();
+            dirty |= app.handle(AppEvent::SchemeChanged(theme::scheme::prefers_light()), clock.now());
+        } else if !app.wants_scheme_watch() && _scheme_watch.is_some() {
+            _scheme_watch = None;
+        }
+        // Sync was turned on or off in Settings: start or drop the folder watcher.
+        if let Some(root) = app.take_watch_request() {
+            _sync_watcher = watch(&root);
+        } else if app.sync_folder().is_none() && _sync_watcher.is_some() {
+            _sync_watcher = None;
+        }
+        if let Some(url) = app.take_open_url()
+            && let Err(e) = omatodo::links::open(&url)
+        {
+            app.set_status(Some(e));
+            dirty = true;
+        }
+        if let Some(notes) = app.take_external_edit() {
+            dirty = true;
+            match edit_in_editor(&mut terminal, &input, &notes) {
+                Ok(edited) => app.finish_external_edit(edited),
+                Err(e) => app.set_status(Some(format!("Editor: {e:#}"))),
+            }
+        }
+        if app.should_quit() {
+            return Ok(());
+        }
+    }
 }
 
 /// Lets the main loop stop the input thread from reading while another program (`$EDITOR`)
@@ -685,10 +779,13 @@ fn edit_in_editor(terminal: &mut ratatui::DefaultTerminal, input: &InputGate, no
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     let status = std::process::Command::new(&program).args(&command).arg(&file).status();
-    // A fresh terminal redraws everything on its first frame. (Terminal::clear would first ask
-    // the terminal for the cursor position, which can time out.)
-    *terminal = ratatui::init();
-    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    // A fresh terminal redraws everything on its first frame without installing another panic hook.
+    // (Terminal::clear would first ask the terminal for the cursor position, which can time out.)
+    let _ = ratatui::crossterm::terminal::enable_raw_mode();
+    let _ = execute!(std::io::stdout(), ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste);
+    if let Ok(fresh) = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())) {
+        *terminal = fresh;
+    }
     input.resume();
     let edited = std::fs::read_to_string(&file);
     let _ = std::fs::remove_file(&file);

@@ -39,13 +39,17 @@ pub fn home_of(world: &World, ctx: &Ctx, task: &Task) -> Place {
     if in_list(task, ListId::Logbook, world, ctx) {
         return Place::List(ListId::Logbook);
     }
-    if let Some(project) = world.project_of(task) {
+    if let Some(project) = world.project_of(task)
+        && is_live(project, ctx)
+    {
         return Place::Project(project.id);
     }
-    if let Some(area) = task.area {
+    if let Some(area) = task.area
+        && world.area(area).is_some()
+    {
         return Place::Area(area);
     }
-    [ListId::Today, ListId::Inbox, ListId::Upcoming, ListId::Anytime, ListId::Someday, ListId::Logbook]
+    [ListId::Today, ListId::Inbox, ListId::Upcoming, ListId::Anytime, ListId::Someday]
         .into_iter()
         .find(|l| in_list(task, *l, world, ctx))
         .map_or(Place::List(ListId::Anytime), Place::List)
@@ -77,7 +81,11 @@ pub fn items(world: &World, ctx: &Ctx) -> Vec<FindItem> {
             target: Target::Place(Place::List(list), None),
         })
         .collect();
-    let mut tasks: Vec<&Task> = world.tasks.iter().filter(|t| t.kind != Kind::Heading && !t.is_template() && !t.trashed).collect();
+    let mut tasks: Vec<&Task> = world
+        .tasks
+        .iter()
+        .filter(|t| t.kind != Kind::Heading && !t.is_template() && !t.trashed && world.project_of(t).is_none_or(|p| !p.trashed))
+        .collect();
     tasks.sort_by_key(|t| (t.status != Status::Open, std::cmp::Reverse(t.modified), t.id));
     for task in tasks {
         let home = home_of(world, ctx, task);
@@ -125,7 +133,7 @@ pub struct MoveTarget {
 pub fn move_targets(world: &World, ctx: &Ctx, project: bool) -> Vec<MoveTarget> {
     let item = |label: String, hint: &str, destination: Destination| MoveTarget { label, hint: hint.to_string(), destination };
     let mut areas: Vec<_> = world.areas.iter().collect();
-    areas.sort_by_key(|a| (a.index, a.uid.clone()));
+    areas.sort_by(|a, b| (a.index, a.uid.as_str()).cmp(&(b.index, b.uid.as_str())));
     let mut items = Vec::new();
     if project {
         items.push(item("No area".to_string(), "", Destination::NoArea));
@@ -135,14 +143,14 @@ pub fn move_targets(world: &World, ctx: &Ctx, project: bool) -> Vec<MoveTarget> 
     items.push(item("Inbox".to_string(), "", Destination::Inbox));
     items.extend(areas.iter().map(|a| item(a.title.clone(), "Area", Destination::Area(a.id))));
     let mut projects: Vec<&Task> = world.tasks.iter().filter(|t| t.kind == Kind::Project && is_live(t, ctx)).collect();
-    projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
+    projects.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
     for project in projects {
         let label = match world.area_of(project) {
             Some(area) => format!("{} › {}", area.title, project.title),
             None => project.title.clone(),
         };
         items.push(item(label, "Project", Destination::Project(project.id)));
-        for heading in world.headings(project.id).into_iter().filter(|h| is_live(h, ctx)) {
+        for heading in world.headings_iter(project.id).filter(|h| is_live(h, ctx)) {
             items.push(item(format!("{} › {}", project.title, heading.title), "Heading", Destination::Heading(heading.id)));
         }
     }

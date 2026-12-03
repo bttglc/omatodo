@@ -54,21 +54,24 @@ object Reminders {
     /**
      * What is due now, posted and the next alarm set: when an alarm goes off, after a reboot (a
      * reminder missed while the phone was off rings late, as the computer's would) and once
-     * notifications are allowed. A sync round first, so the computer's changes count.
+     * notifications are allowed. Sync runs via WorkManager so a slow folder never hits the
+     * broadcast timeout.
      */
     fun catchUp(context: Context) {
         val core = Core.attempt(context).getOrNull() ?: return
-        if (core.syncSetup() is SyncSetup.On) runCatching { core.syncRound(moment()) }
-        ring(context, core, moment())
-        schedule(context, core)
-        TodayWidget.update(context, core, moment())
+        runCatching { ring(context, core, moment()) }
+        runCatching { schedule(context, core) }
+        runCatching { TodayWidget.update(context, core, moment()) }
         Workers.running()?.refresh()
+        if (runCatching { core.syncSetup() is SyncSetup.On }.getOrDefault(false)) {
+            runCatching { SyncWork.now(context) }
+        }
     }
 
     /** Posts what is due now (each once), and returns it. Nothing is taken while notifications aren't allowed. */
     fun ring(context: Context, core: Omatodo, at: Moment): List<NoticeView> {
         if (!SystemNotices(context).granted()) return emptyList()
-        val due = core.ring(at)
+        val due = runCatching { core.ring(at) }.getOrElse { return emptyList() }
         due.forEach { notice ->
             val project = notice.id?.let { id -> runCatching { core.detail(id, at).isProject }.getOrDefault(false) } ?: false
             post(context, notice, project)
@@ -81,8 +84,10 @@ object Reminders {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH))
         val number = notice.id?.toInt() ?: DEADLINES
+        val activityFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         val open = PendingIntent.getActivity(
-            context, number, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+            context, number, Intent(context, MainActivity::class.java).addFlags(activityFlags),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val built = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notice)
@@ -96,12 +101,13 @@ object Reminders {
             val done = if (project) {
                 PendingIntent.getActivity(
                     context, number,
-                    MainActivity.closeProject(context, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    MainActivity.closeProject(context, id).addFlags(activityFlags),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             } else {
                 PendingIntent.getBroadcast(
-                    context, number, Intent(context, DoneReceiver::class.java).putExtra(DoneReceiver.ID, id), PendingIntent.FLAG_IMMUTABLE,
+                    context, number, Intent(context, DoneReceiver::class.java).putExtra(DoneReceiver.ID, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             }
             built.addAction(Notification.Action.Builder(null, "Done", done).build())
@@ -139,8 +145,8 @@ class DoneReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val core = Core.attempt(app).getOrNull() ?: return@Thread
-                core.setDone(id, true, false, moment())
-                Reminders.schedule(app, core)
+                runCatching { core.setDone(id, true, false, moment()) }
+                runCatching { Reminders.schedule(app, core) }
                 Workers.running()?.run { refresh(); soon() }
             } finally {
                 result.finish()

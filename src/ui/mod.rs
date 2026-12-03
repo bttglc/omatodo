@@ -261,8 +261,9 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
             };
             spans.push(Span::styled(name.clone(), Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)));
             // A passphrase is never shown: one dot per character.
+            let max_w = width.saturating_sub(text::width(&name) + 4);
             let dots = "•".repeat(editor.before_cursor().chars().count());
-            let shown = if kind.is_secret() { dots.as_str() } else { text::tail(editor.before_cursor(), width.saturating_sub(name.len() + 4)) };
+            let shown = if kind.is_secret() { text::tail(&dots, max_w) } else { text::tail(editor.before_cursor(), max_w) };
             cursor = Some(1 + text::width(&name) + text::width(shown));
             spans.push(Span::styled(shown.to_string(), Style::new().fg(theme.bright)));
             if *kind == crate::app::PromptKind::SyncFolder {

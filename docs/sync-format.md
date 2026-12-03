@@ -29,9 +29,10 @@ it (a remover also deletes the removed device's folder).
 
 Only what opens with the folder key is acted on: someone who can write in the synced folder but
 has no passphrase can't remove a device or start another list. A removal mark is JSON,
-`{"version":1,"history":"8Kq…","removed":"3fJ…","at_ms":1791676800000}`, and counts only for its
-history and the device its name says. A folder made before the history was sealed gets
-`history.age` from the first device whose history matches the plain note.
+`{"version":1,"history":"8Kq…","removed":"3fJ…","at_ms":1791676800000,"remover":"9aB…"}`, and counts
+only for its history, the device its name says, and (when `remover` is present) the folder it lives
+in. A folder made before the history was sealed gets `history.age` from the first device whose
+history matches the plain note.
 
 A new key (for a lost device) starts the folder over: `key.age` holds a new key, `history.age`
 a new history sealed with it, and every device folder goes (nothing in them opens with the new
@@ -44,7 +45,7 @@ Every `.age` file is in the [age format](https://age-encryption.org/v1) (`age-en
 
 - `key.age` holds an age X25519 identity (`AGE-SECRET-KEY-1…`), encrypted with the passphrase (age's
   scrypt recipient, work factor 2^16, so a phone can open what a fast computer locked; readers accept
-  up to 2^20).
+  up to 2^18).
 - Every other `.age` file is encrypted to that identity's public key.
 
 With the `age` tool and the passphrase:
@@ -133,7 +134,8 @@ only if that lasts (see Trimming).
 
 ## Device files
 
-JSON: `{"version":1,"name":"laptop","active_ms":1791676800000,"seen":{"Phone…":7}}` — the device's
+JSON: `{"version":1,"device":"3fJ…","history":"8Kq…","name":"laptop","active_ms":1791676800000,"seen":{"Phone…":7}}` —
+the device's id and history (optional for compatibility with earlier files; verified when present),
 name, when it was last active (its own clock), and the highest change file it has read from each
 device without a gap.
 

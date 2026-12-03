@@ -3,7 +3,7 @@
 //! final. A change waits for the items it refers to; a reference to a deleted item is dropped.
 //! Notes edited on two devices are merged line by line.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::types::Value as Sql;
@@ -40,7 +40,8 @@ pub fn apply(store: &Store, changes: &[Change], hlc: &mut Hlc) -> Result<Applied
 pub fn apply_file(store: &Store, changes: &[Change], hlc: &mut Hlc, device: &str, number: u64) -> Result<Applied> {
     apply_then(store, changes, hlc, |conn| {
         conn.execute(
-            "INSERT INTO sync_state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
             params![format!("seen:{device}"), number.to_string()],
         )?;
         Ok(())
@@ -68,60 +69,80 @@ fn apply_then(store: &Store, changes: &[Change], hlc: &mut Hlc, then: impl FnOnc
 
 /// The whole list by uid: every item's fields (as in files) with their stamps.
 pub fn items(store: &Store) -> Result<BTreeMap<String, Item>> {
-    let conn = store.conn();
-    let stamps: HashMap<(String, String), Stamp> = conn
-        .prepare("SELECT uid, field, stamp FROM field_stamp")?
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
-        .filter_map(|row| row.ok())
-        .filter_map(|(uid, field, stamp)| Some(((uid, field), stamp.parse().ok()?)))
-        .collect();
-    let stamp_of = |uid: &str, field: &str| stamps.get(&(uid.to_string(), field.to_string())).cloned().unwrap_or_else(zero);
-    let uids = |table: &str| -> Result<HashMap<i64, String>> {
-        Ok(conn
-            .prepare(&format!("SELECT id, uid FROM {table}"))?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
-    };
-    let refs: HashMap<&str, HashMap<i64, String>> = HashMap::from([("task", uids("task")?), ("area", uids("area")?)]);
-    let mut out = BTreeMap::new();
-    for (table, _, columns) in ITEM_TABLES {
-        let sql = format!("SELECT uid, {} FROM {table}", columns.join(", "));
-        let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let Some(uid) = row.get::<_, Option<String>>(0)? else { continue };
-            let mut fields = BTreeMap::new();
-            for (i, column) in columns.iter().enumerate() {
-                let field = format::field_name(column);
-                let value = match (format::reference_table(field), row.get::<_, Sql>(i + 1)?) {
-                    (Some(target), Sql::Integer(id)) => refs[target].get(&id).map_or(Value::Null, |u| json!(u)),
-                    (_, sql) => to_json(sql),
-                };
-                fields.insert(field.to_string(), (value, stamp_of(&uid, field)));
+    store.in_read_tx(|| {
+        let conn = store.conn();
+        let stamp_rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT uid, field, stamp FROM field_stamp")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let stamps: HashMap<(String, String), Stamp> = stamp_rows
+            .into_iter()
+            .filter_map(|(uid, field, stamp)| Some(((uid, field), stamp.parse().ok()?)))
+            .collect();
+        let stamp_of = |uid: &str, field: &str| stamps.get(&(uid.to_string(), field.to_string())).cloned().unwrap_or_else(zero);
+        let uids = |table: &str| -> Result<HashMap<i64, String>> {
+            Ok(conn
+                .prepare(&format!("SELECT id, uid FROM {table}"))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let refs: HashMap<&str, HashMap<i64, String>> = HashMap::from([("task", uids("task")?), ("area", uids("area")?)]);
+        let mut out = BTreeMap::new();
+        for (table, _, columns) in ITEM_TABLES {
+            let sql = format!("SELECT uid, {} FROM {table}", columns.join(", "));
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let Some(uid) = row.get::<_, Option<String>>(0)? else { continue };
+                let mut fields = BTreeMap::new();
+                for (i, column) in columns.iter().enumerate() {
+                    let field = format::field_name(column);
+                    let value = match (format::reference_table(field), row.get::<_, Sql>(i + 1)?) {
+                        (Some(target), Sql::Integer(id)) => refs[target].get(&id).map_or(Value::Null, |u| json!(u)),
+                        (_, sql) => to_json(sql),
+                    };
+                    fields.insert(field.to_string(), (value, stamp_of(&uid, field)));
+                }
+                out.insert(uid, Item { kind: kind_of(table), fields });
             }
-            out.insert(uid, Item { kind: kind_of(table), fields });
         }
-    }
-    let links: Vec<String> = conn
-        .prepare("SELECT t.uid || ':' || g.uid FROM task_tag l JOIN task t ON t.id = l.task_id JOIN tag g ON g.id = l.tag_id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    // Every tag link with a stamp, on or off: a removal must reach a device that knew it on.
-    let mut known: Vec<String> = stamps.keys().filter(|(uid, field)| field == PRESENT && uid.contains(':')).map(|(uid, _)| uid.clone()).collect();
-    known.sort();
-    for link in known.into_iter().chain(links.iter().cloned()) {
-        let present = links.contains(&link);
-        let stamp = stamp_of(&link, PRESENT);
-        out.insert(link, Item { kind: Kind::Link, fields: BTreeMap::from([(PRESENT.to_string(), (json!(present), stamp))]) });
-    }
-    Ok(out)
+        let links: HashSet<String> = conn
+            .prepare("SELECT t.uid || ':' || g.uid FROM task_tag l JOIN task t ON t.id = l.task_id JOIN tag g ON g.id = l.tag_id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Every tag link with a stamp, on or off: a removal must reach a device that knew it on.
+        let mut all_links: HashSet<String> = stamps
+            .keys()
+            .filter(|(uid, field)| field == PRESENT && uid.contains(':'))
+            .map(|(uid, _)| uid.clone())
+            .collect();
+        all_links.extend(links.iter().cloned());
+        for link in all_links {
+            let present = links.contains(&link);
+            let stamp = stamp_of(&link, PRESENT);
+            out.insert(link, Item { kind: Kind::Link, fields: BTreeMap::from([(PRESENT.to_string(), (json!(present), stamp))]) });
+        }
+        Ok(out)
+    })
 }
 
 /// An item's synced fields as they are now, named as in files (references as uids).
 pub(crate) fn fields_now(conn: &Connection, table: &str, id: i64) -> Result<serde_json::Map<String, Value>> {
-    let mut fields = serde_json::Map::new();
-    for column in columns_of(table) {
-        fields.insert(format::field_name(column).to_string(), current(conn, table, id, column)?);
+    let columns = columns_of(table);
+    let mut fields = serde_json::Map::with_capacity(columns.len());
+    if columns.is_empty() {
+        return Ok(fields);
+    }
+    let sql = format!("SELECT {} FROM {table} WHERE id = ?1", columns.join(", "));
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let raw: Vec<Sql> = stmt.query_row([id], |row| (0..columns.len()).map(|i| row.get::<_, Sql>(i)).collect())?;
+    for (column, value) in columns.iter().zip(raw) {
+        let field = format::field_name(column);
+        let json_val = match (format::reference_table(field), value) {
+            (Some(target), Sql::Integer(other)) => uid_of(conn, target, other)?.map_or(Value::Null, |u| json!(u)),
+            (_, v) => to_json(v),
+        };
+        fields.insert(field.to_string(), json_val);
     }
     Ok(fields)
 }
@@ -163,14 +184,23 @@ enum Outcome {
 fn retry_pending(conn: &Connection, applied: &mut Applied) -> Result<()> {
     loop {
         let rows: Vec<(i64, String)> = conn
-            .prepare("SELECT seq, line FROM pending ORDER BY seq")?
+            .prepare_cached("SELECT seq, line FROM pending ORDER BY seq")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        if rows.is_empty() {
+            return Ok(());
+        }
         let mut progress = false;
         for (seq, line) in rows {
-            let change: Change = serde_json::from_str(&line)?;
+            let Ok(change) = serde_json::from_str::<Change>(&line) else {
+                // Corrupt row in `pending`: drop it and count it skipped so sync never bricks.
+                conn.prepare_cached("DELETE FROM pending WHERE seq = ?1")?.execute([seq])?;
+                applied.skipped += 1;
+                progress = true;
+                continue;
+            };
             if !matches!(apply_alone(conn, &change, applied)?, Some(Outcome::Waiting(_))) {
-                conn.execute("DELETE FROM pending WHERE seq = ?1", [seq])?;
+                conn.prepare_cached("DELETE FROM pending WHERE seq = ?1")?.execute([seq])?;
                 progress = true;
             }
         }
@@ -180,8 +210,33 @@ fn retry_pending(conn: &Connection, applied: &mut Applied) -> Result<()> {
     }
 }
 
-/// Applies one change on its own: when the database refuses it, it is left out (counted in
-/// `skipped`) and the changes around it still apply. `None`: left out.
+/// Whether a SQLite error reflects a storage/system/lock failure rather than bad change data:
+/// those must abort the transaction so the file is retried rather than permanently lost.
+fn is_storage_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(f, _)) if matches!(
+                f.code,
+                rusqlite::ErrorCode::DiskFull
+                    | rusqlite::ErrorCode::SystemIoFailure
+                    | rusqlite::ErrorCode::OutOfMemory
+                    | rusqlite::ErrorCode::DatabaseBusy
+                    | rusqlite::ErrorCode::DatabaseLocked
+                    | rusqlite::ErrorCode::DatabaseCorrupt
+                    | rusqlite::ErrorCode::NotADatabase
+                    | rusqlite::ErrorCode::ReadOnly
+                    | rusqlite::ErrorCode::PermissionDenied
+                    | rusqlite::ErrorCode::CannotOpen
+                    | rusqlite::ErrorCode::InternalMalfunction
+            )
+        )
+    })
+}
+
+/// Applies one change on its own: when the database refuses the data (e.g. constraint error), it is
+/// left out (counted in `skipped`) and the changes around it still apply. Storage/IO errors abort
+/// the transaction so the file is retried later. `None`: left out.
 fn apply_alone(conn: &Connection, change: &Change, applied: &mut Applied) -> Result<Option<Outcome>> {
     conn.execute_batch("SAVEPOINT one_change")?;
     match apply_one(conn, change, applied) {
@@ -189,8 +244,11 @@ fn apply_alone(conn: &Connection, change: &Change, applied: &mut Applied) -> Res
             conn.execute_batch("RELEASE one_change")?;
             Ok(Some(outcome))
         }
-        Err(_) => {
-            conn.execute_batch("ROLLBACK TO one_change; RELEASE one_change")?;
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK TO one_change; RELEASE one_change");
+            if is_storage_error(&err) {
+                return Err(err);
+            }
             applied.skipped += 1;
             Ok(None)
         }
@@ -259,41 +317,46 @@ fn wins(stamp: &Stamp, value: &Value, local_stamp: Option<&Stamp>, local: &Value
 }
 
 fn tombstone_of(conn: &Connection, uid: &str) -> Result<Option<Stamp>> {
-    let stamp: Option<String> = conn.query_row("SELECT stamp FROM tombstone WHERE uid = ?1", [uid], |r| r.get(0)).optional()?;
+    let mut stmt = conn.prepare_cached("SELECT stamp FROM tombstone WHERE uid = ?1")?;
+    let stamp: Option<String> = stmt.query_row([uid], |r| r.get(0)).optional()?;
     Ok(stamp.and_then(|s| s.parse().ok()))
 }
 
 pub(crate) fn bury(conn: &Connection, uid: &str, stamp: &Stamp) -> Result<()> {
-    conn.execute("INSERT OR IGNORE INTO tombstone (uid, stamp) VALUES (?1, ?2)", params![uid, stamp.to_string()])?;
+    conn.prepare_cached("INSERT OR IGNORE INTO tombstone (uid, stamp) VALUES (?1, ?2)")?
+        .execute(params![uid, stamp.to_string()])?;
     Ok(())
 }
 
 pub(crate) fn stamp_of(conn: &Connection, uid: &str, field: &str) -> Result<Option<Stamp>> {
-    let stamp: Option<String> =
-        conn.query_row("SELECT stamp FROM field_stamp WHERE uid = ?1 AND field = ?2", [uid, field], |r| r.get(0)).optional()?;
+    let mut stmt = conn.prepare_cached("SELECT stamp FROM field_stamp WHERE uid = ?1 AND field = ?2")?;
+    let stamp: Option<String> = stmt.query_row([uid, field], |r| r.get(0)).optional()?;
     Ok(stamp.and_then(|s| s.parse().ok()))
 }
 
 pub(crate) fn set_stamp(conn: &Connection, uid: &str, field: &str, stamp: &Stamp) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO field_stamp (uid, field, stamp) VALUES (?1, ?2, ?3)
          ON CONFLICT(uid, field) DO UPDATE SET stamp = excluded.stamp",
-        params![uid, field, stamp.to_string()],
-    )?;
+    )?
+    .execute(params![uid, field, stamp.to_string()])?;
     Ok(())
 }
 
 pub(crate) fn id_of(conn: &Connection, table: &str, uid: &str) -> Result<Option<i64>> {
-    Ok(conn.query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), [uid], |r| r.get(0)).optional()?)
+    let mut stmt = conn.prepare_cached(&format!("SELECT id FROM {table} WHERE uid = ?1"))?;
+    Ok(stmt.query_row([uid], |r| r.get(0)).optional()?)
 }
 
 fn uid_of(conn: &Connection, table: &str, id: i64) -> Result<Option<String>> {
-    Ok(conn.query_row(&format!("SELECT uid FROM {table} WHERE id = ?1"), [id], |r| r.get(0)).optional()?.flatten())
+    let mut stmt = conn.prepare_cached(&format!("SELECT uid FROM {table} WHERE id = ?1"))?;
+    Ok(stmt.query_row([id], |r| r.get(0)).optional()?.flatten())
 }
 
 /// A field's current value as in files (references as the other item's uid).
 fn current(conn: &Connection, table: &str, id: i64, column: &str) -> Result<Value> {
-    let value: Sql = conn.query_row(&format!("SELECT {column} FROM {table} WHERE id = ?1"), [id], |r| r.get(0))?;
+    let mut stmt = conn.prepare_cached(&format!("SELECT {column} FROM {table} WHERE id = ?1"))?;
+    let value: Sql = stmt.query_row([id], |r| r.get(0))?;
     Ok(match (format::reference_table(format::field_name(column)), value) {
         (Some(target), Sql::Integer(other)) => uid_of(conn, target, other)?.map_or(Value::Null, |u| json!(u)),
         (_, value) => to_json(value),
@@ -309,7 +372,7 @@ fn set_field(conn: &Connection, table: &str, id: i64, uid: &str, column: &str, v
     if !wins(stamp, value, stamp_of(conn, uid, field)?.as_ref(), &local) {
         return Ok(None);
     }
-    conn.execute(&format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"), params![id, sql])?;
+    conn.prepare_cached(&format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"))?.execute(params![id, sql])?;
     set_stamp(conn, uid, field, stamp)?;
     Ok(Some(local != *value))
 }
@@ -320,6 +383,9 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     }
     let table = table_of(change.kind);
     let uid = change.uid.clone();
+    if uid.is_empty() || uid.contains(':') {
+        anyhow::bail!("invalid uid {uid:?}");
+    }
     // Tags are names: never deleted (so a name is always the same tag on every device).
     if tombstone_of(conn, &uid)?.is_some() || (change.kind == Kind::Tag && change.op == Op::Delete) {
         return Ok(Outcome::Done);
@@ -328,7 +394,11 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
     if change.op == Op::Delete {
         bury(conn, &uid, &change.stamp)?;
         // Wherever the item is (a checkpoint's deletions don't say what kind of item they were).
+        // Tags are never deleted, even if a tombstone lists one.
         for (table, _, _) in ITEM_TABLES {
+            if table == "tag" {
+                continue;
+            }
             if let Some(id) = id_of(conn, table, &uid)? {
                 delete_row(conn, table, id, &change.stamp)?;
                 applied.removed += 1;
@@ -384,9 +454,8 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
                 // A tag's id is its name, so this can't happen; never break sync over it.
                 return Ok(Outcome::Done);
             }
-            insert_row(conn, table, &uid, &values, &change.stamp)?;
+            let id = insert_row(conn, table, &uid, &values, &change.stamp)?;
             applied.changed += 1;
-            let id = id_of(conn, table, &uid)?.expect("just inserted");
             repair(conn, table, id, &uid, &gone, &change.stamp)?;
             return Ok(Outcome::Done);
         }
@@ -426,7 +495,7 @@ fn apply_one(conn: &Connection, change: &Change, applied: &mut Applied) -> Resul
 
 fn count_removal(table: &str, column: &str, value: &Value, applied: &mut Applied) {
     let removal = match column {
-        "trashed" => value.as_i64() == Some(1),
+        "trashed" => value.as_i64() == Some(1) || value.as_bool() == Some(true),
         "status" => value.as_i64().is_some_and(|s| s != 0),
         _ => false,
     };
@@ -435,7 +504,7 @@ fn count_removal(table: &str, column: &str, value: &Value, applied: &mut Applied
     }
 }
 
-fn insert_row(conn: &Connection, table: &str, uid: &str, values: &[(&str, Value, Sql)], stamp: &Stamp) -> Result<()> {
+fn insert_row(conn: &Connection, table: &str, uid: &str, values: &[(&str, Value, Sql)], stamp: &Stamp) -> Result<i64> {
     let mut columns: Vec<&str> = values.iter().map(|(c, _, _)| *c).collect();
     let mut sql: Vec<Sql> = values.iter().map(|(_, _, s)| s.clone()).collect();
     if table == "task" {
@@ -450,10 +519,11 @@ fn insert_row(conn: &Connection, table: &str, uid: &str, values: &[(&str, Value,
     sql.push(Sql::Text(uid.to_string()));
     let placeholders = vec!["?"; columns.len()].join(", ");
     conn.execute(&format!("INSERT INTO {table} ({}) VALUES ({placeholders})", columns.join(", ")), rusqlite::params_from_iter(sql))?;
+    let id = conn.last_insert_rowid();
     for (column, _, _) in values {
         set_stamp(conn, uid, format::field_name(column), stamp)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 /// Whether a tag with the incoming tag's name (any case) is already here under another id.

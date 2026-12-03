@@ -2,6 +2,7 @@
 //! schedule at the end (date, time, repeat, deadline) in any order. One parse serves the app, its
 //! live preview, quick entry and `omatodo add`. Text in quotes is never read as anything.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use chrono::NaiveTime;
@@ -40,7 +41,7 @@ impl Places {
 }
 
 /// What a recognized part of the line is, for coloring it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpanKind {
     Project,
     Area,
@@ -155,11 +156,14 @@ pub fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, 
     let (mut projects, mut areas) = (0, 0);
     let mut unknown: Vec<(usize, Marker, String)> = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
+    type LoweredNames<'a> = Vec<(i64, &'a str, String)>;
+    let mut name_cache: [Option<LoweredNames<'_>>; 3] = [None, None, None];
     let mut i = 0;
     while i < words.len() {
         let word = &words[i];
         if let Some((kind, first)) = Marker::of(word.text).filter(|(_, first)| !word.literal && !first.is_empty()) {
-            match resolve_marker(&words, i, kind, first, places) {
+            let table = name_cache[kind.slot()].get_or_insert_with(|| names_lower(kind, places));
+            match resolve_marker(&words, i, kind, first, table) {
                 Resolved::Found(id, span) => {
                     match kind {
                         Marker::Project => (project, projects) = (Some(id), projects + 1),
@@ -205,34 +209,52 @@ pub fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, 
 
     // The schedule is read from the words that are neither markers nor new names: first to bound
     // the names, then again without the names' words, as the line reads once they exist.
-    let plain: Vec<usize> = kept.iter().copied().filter(|k| !new.iter().any(|(at, _)| at == k)).collect();
+    let mut is_new = vec![false; words.len()];
+    for &(at, _) in &new {
+        is_new[at] = true;
+    }
+    let plain: Vec<usize> = kept.iter().copied().filter(|&k| !is_new[k]).collect();
     let read = |without: &[usize]| -> (Vec<usize>, Vec<usize>, Schedule) {
-        let plain: Vec<usize> = plain.iter().copied().filter(|k| !without.contains(k)).collect();
-        let normalized: Vec<String> = plain.iter().map(|&k| normalize(words[k].text)).collect();
-        let after_quotes = plain.iter().rposition(|&k| words[k].literal).map_or(0, |p| p + 1);
-        let lowest = after_quotes.max(1).max(plain.len().saturating_sub(MAX_SCHEDULE_WORDS));
-        if let Some((today, order)) = dates {
-            for start in lowest..plain.len() {
-                if let Some(schedule) = read_schedule(&normalized[start..], today, order, true) {
-                    return (plain[..start].to_vec(), plain[start..].to_vec(), schedule);
+        let filtered: Vec<usize> = if without.is_empty() {
+            plain.clone()
+        } else {
+            let mut skip = vec![false; words.len()];
+            for &k in without {
+                skip[k] = true;
+            }
+            plain.iter().copied().filter(|&k| !skip[k]).collect()
+        };
+        let after_quotes = filtered.iter().rposition(|&k| words[k].literal).map_or(0, |p| p + 1);
+        let lowest = after_quotes.max(1).max(filtered.len().saturating_sub(MAX_SCHEDULE_WORDS));
+        if let Some((today, order)) = dates
+            && lowest < filtered.len()
+        {
+            let normalized: Vec<String> = filtered[lowest..].iter().map(|&k| normalize(words[k].text)).collect();
+            for offset in 0..normalized.len() {
+                if let Some(schedule) = read_schedule(&normalized[offset..], today, order, true) {
+                    let start = lowest + offset;
+                    return (filtered[..start].to_vec(), filtered[start..].to_vec(), schedule);
                 }
             }
         }
-        (plain, Vec::new(), Schedule::default())
+        (filtered, Vec::new(), Schedule::default())
     };
     let (mut title, mut scheduled, mut schedule) = read(&[]);
 
     if !new.is_empty() {
         // A new name runs over the title words that follow it, up to the next marker, quoted
         // word, schedule or a word ending in punctuation; tags are one word.
-        let bound = title.clone();
+        let mut in_bound = vec![false; words.len()];
+        for &k in &title {
+            in_bound[k] = true;
+        }
         let run = |at: usize, kind: Marker| {
             let mut run = vec![at];
             while kind != Marker::Tag && run.len() < MAX_NAME_WORDS {
                 let last = run[run.len() - 1];
                 let next = last + 1;
                 let ends = words[last].text.ends_with(NAME_END);
-                if ends || !bound.contains(&next) || words[next].literal || looks_like_marker(words[next].text) {
+                if ends || next >= words.len() || !in_bound[next] || words[next].literal || looks_like_marker(words[next].text) {
                     break;
                 }
                 run.push(next);
@@ -246,28 +268,33 @@ pub fn parse_with(line: &str, places: &Places, dates: Option<(Day, DateOrder)>, 
         let settled = [full, one_word].into_iter().find_map(|runs| {
             let used: Vec<usize> = runs.iter().flat_map(|(r, _)| r[1..].iter().copied()).collect();
             let (title, after, schedule) = read(&used);
-            let keeps_schedule = scheduled.iter().all(|k| after.contains(k));
+            let mut in_after = vec![false; words.len()];
+            for &k in &after {
+                in_after[k] = true;
+            }
+            let keeps_schedule = scheduled.iter().all(|&k| in_after[k]);
             (!title.is_empty() && keeps_schedule).then_some((runs, title, after, schedule))
         });
         let Some((runs, settled_title, settled_scheduled, settled_schedule)) = settled else {
             return parse_with(line, places, dates, false);
         };
         (title, scheduled, schedule) = (settled_title, settled_scheduled, settled_schedule);
+        let mut seen_new: HashSet<(SpanKind, String)> = HashSet::new();
         for (run, kind) in runs {
             let text_of = |n: usize| {
-                let words: Vec<&str> = run[..n].iter().map(|&k| words[k].text).collect();
-                words.join(" ")[1..].trim_end_matches(NAME_END).to_string()
+                let joined: String = run[..n].iter().map(|&k| words[k].text).collect::<Vec<_>>().join(" ");
+                joined.strip_prefix(['+', '%', '#']).unwrap_or(&joined).trim_end_matches(NAME_END).to_string()
             };
             let range_of = |n: usize| words[run[0]].range.start..words[run[n - 1]].range.end;
-            let existing: Vec<&str> = names(kind, places).into_iter().map(|(_, name)| name).collect();
+            let table = name_cache[kind.slot()].get_or_insert_with(|| names_lower(kind, places));
             let suggestion = (1..=run.len())
-                .filter_map(|n| closest(&text_of(n), &existing).map(|(name, distance)| (distance, n, name)))
+                .filter_map(|n| closest_in_lower(&text_of(n), table).map(|(name, distance)| (distance, n, name)))
                 .min_by_key(|&(distance, n, _)| (distance, std::cmp::Reverse(n)))
                 .map(|(_, n, name)| (name, range_of(n)));
             out.spans.push((range_of(run.len()), kind.span()));
             let name = text_of(run.len());
             // The same new name twice (`#urgent … #urgent`) is one name.
-            if !out.new_names.iter().any(|n| n.kind == kind.span() && n.name.to_lowercase() == name.to_lowercase()) {
+            if seen_new.insert((kind.span(), name.to_lowercase())) {
                 out.new_names.push(NewName { kind: kind.span(), name, range: range_of(run.len()), suggestion });
             }
         }
@@ -311,6 +338,9 @@ pub fn suggestion(name: &str, existing: &[&str]) -> Option<String> {
     closest(name, existing).map(|(name, _)| name)
 }
 
+/// Maximum name length considered for typo suggestions (guards against unbounded DP work).
+const MAX_TYPO_CHARS: usize = 128;
+
 /// The closest existing name and its distance: case-insensitive edits (a swap counts once), at
 /// most 1 for names up to 5 letters and 2 for longer; nothing for names under 3 letters.
 fn closest(name: &str, existing: &[&str]) -> Option<(String, usize)> {
@@ -318,35 +348,69 @@ fn closest(name: &str, existing: &[&str]) -> Option<(String, usize)> {
     let most = match wanted.len() {
         0..=2 => return None,
         3..=5 => 1,
-        _ => 2,
+        n if n <= MAX_TYPO_CHARS => 2,
+        _ => return None,
     };
-    existing
-        .iter()
-        .map(|candidate| (*candidate, edit_distance(&wanted, &candidate.to_lowercase().chars().collect::<Vec<_>>())))
-        .filter(|&(_, distance)| distance > 0 && distance <= most)
-        .min_by_key(|&(_, distance)| distance)
-        .map(|(name, distance)| (name.to_string(), distance))
-}
-
-/// Edits (insert, delete, replace, swap of neighbors) turning `a` into `b`.
-fn edit_distance(a: &[char], b: &[char]) -> usize {
-    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in d[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
-            }
+    let mut cand_chars = Vec::new();
+    let mut best: Option<(&str, usize)> = None;
+    for &candidate in existing {
+        cand_chars.clear();
+        cand_chars.extend(candidate.to_lowercase().chars());
+        if cand_chars.len().abs_diff(wanted.len()) > most {
+            continue;
+        }
+        let distance = edit_distance(&wanted, &cand_chars);
+        if distance > 0 && distance <= most && best.is_none_or(|(_, d)| distance < d) {
+            best = Some((candidate, distance));
         }
     }
-    d[a.len()][b.len()]
+    best.map(|(name, distance)| (name.to_string(), distance))
+}
+
+fn closest_in_lower(name: &str, existing: &[(i64, &str, String)]) -> Option<(String, usize)> {
+    let wanted: Vec<char> = name.to_lowercase().chars().collect();
+    let most = match wanted.len() {
+        0..=2 => return None,
+        3..=5 => 1,
+        n if n <= MAX_TYPO_CHARS => 2,
+        _ => return None,
+    };
+    let mut cand_chars = Vec::new();
+    let mut best: Option<(&str, usize)> = None;
+    for &(_, original, ref lower) in existing {
+        cand_chars.clear();
+        cand_chars.extend(lower.chars());
+        if cand_chars.len().abs_diff(wanted.len()) > most {
+            continue;
+        }
+        let distance = edit_distance(&wanted, &cand_chars);
+        if distance > 0 && distance <= most && best.is_none_or(|(_, d)| distance < d) {
+            best = Some((original, distance));
+        }
+    }
+    best.map(|(name, distance)| (name.to_string(), distance))
+}
+
+/// Edits (insert, delete, replace, swap of neighbors) turning `a` into `b` using O(|b|) space.
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let m = b.len();
+    let mut prev2 = vec![0usize; m + 1];
+    let mut prev1: Vec<usize> = (0..=m).collect();
+    let mut curr = vec![0usize; m + 1];
+    for i in 1..=a.len() {
+        curr[0] = i;
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (prev1[j] + 1).min(curr[j - 1] + 1).min(prev1[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(prev2[j - 2] + 1);
+            }
+            curr[j] = v;
+        }
+        std::mem::swap(&mut prev2, &mut prev1);
+        std::mem::swap(&mut prev1, &mut curr);
+    }
+    prev1[m]
 }
 
 /// A whole text read as a schedule (the When prompt): `fri 9am`, `9am friday`, `every monday 7am`.
@@ -451,11 +515,15 @@ fn split_words(line: &str) -> Vec<Word<'_>> {
     }
     let mut words = Vec::new();
     let mut start = None;
+    let mut qi = 0;
     for (i, c) in line.char_indices().chain(std::iter::once((line.len(), ' '))) {
         if c.is_whitespace() {
             if let Some(s) = start.take() {
                 let range: Range<usize> = s..i;
-                let literal = quoted.iter().any(|q| q.start < range.end && range.start < q.end);
+                while qi < quoted.len() && quoted[qi].end <= range.start {
+                    qi += 1;
+                }
+                let literal = qi < quoted.len() && quoted[qi].start < range.end;
                 words.push(Word { text: &line[range.clone()], range, literal });
             }
         } else if start.is_none() {
@@ -519,6 +587,14 @@ impl Marker {
         }
     }
 
+    fn slot(self) -> usize {
+        match self {
+            Marker::Project => 0,
+            Marker::Area => 1,
+            Marker::Tag => 2,
+        }
+    }
+
     fn span(self) -> SpanKind {
         match self {
             Marker::Project => SpanKind::Project,
@@ -535,8 +611,19 @@ fn names(kind: Marker, places: &Places) -> Vec<(i64, &str)> {
         Marker::Area => places.areas.iter().map(|(id, name)| (*id, name.as_str())).collect(),
         Marker::Tag => places.tags.iter().map(|(id, name)| (*id, name.as_str())).collect(),
     };
-    names.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
+    names.sort_by_cached_key(|(id, name)| (name.to_lowercase(), *id));
     names
+}
+
+/// (id, name, lowercased name) sorted by lowercased name, computed once per parse.
+fn names_lower(kind: Marker, places: &Places) -> Vec<(i64, &str, String)> {
+    let mut list: Vec<(i64, &str, String)> = match kind {
+        Marker::Project => places.projects.iter().map(|(id, name, _)| (*id, name.as_str(), name.to_lowercase())).collect(),
+        Marker::Area => places.areas.iter().map(|(id, name)| (*id, name.as_str(), name.to_lowercase())).collect(),
+        Marker::Tag => places.tags.iter().map(|(id, name)| (*id, name.as_str(), name.to_lowercase())).collect(),
+    };
+    list.sort_by(|a, b| (a.2.as_str(), a.0).cmp(&(b.2.as_str(), b.0)));
+    list
 }
 
 /// The name a marker at `words[at]` stands for, and how many words it takes: the longest run
@@ -550,28 +637,40 @@ enum Resolved {
     Ambiguous(String),
 }
 
-fn resolve_marker(words: &[Word], at: usize, kind: Marker, first: &str, places: &Places) -> Resolved {
-    let names = names(kind, places);
+fn resolve_marker(words: &[Word], at: usize, kind: Marker, first: &str, names: &[(i64, &str, String)]) -> Resolved {
     let longest = 1 + words[at + 1..].iter().take(MAX_NAME_WORDS - 1).take_while(|w| !w.literal).count();
     let phrase = |span: usize| {
         let text = std::iter::once(first).chain(words[at + 1..at + span].iter().map(|w| w.text)).collect::<Vec<_>>().join(" ");
         text.trim_end_matches(NAME_END).to_lowercase()
     };
+    let phrases: Vec<String> = (1..=longest).map(phrase).collect();
     for span in (1..=longest).rev() {
-        let wanted = phrase(span);
-        if let Some((id, _)) = names.iter().find(|(_, name)| name.to_lowercase() == wanted) {
+        let wanted = &phrases[span - 1];
+        if let Some((id, _, _)) = names.iter().find(|(_, _, lower)| lower == wanted) {
             return Resolved::Found(*id, span);
         }
     }
     for span in (1..=longest).rev() {
-        let wanted = phrase(span);
-        let hits: Vec<&(i64, &str)> = names.iter().filter(|(_, name)| name.to_lowercase().starts_with(&wanted)).collect();
-        if let [(id, _)] = hits[..] {
-            return Resolved::Found(*id, span);
+        let wanted = &phrases[span - 1];
+        let mut found: Option<i64> = None;
+        let mut multiple = false;
+        for (id, _, lower) in names {
+            if lower.starts_with(wanted) {
+                if found.is_some() {
+                    multiple = true;
+                    break;
+                }
+                found = Some(*id);
+            }
+        }
+        if let Some(id) = found
+            && !multiple
+        {
+            return Resolved::Found(id, span);
         }
     }
-    let wanted = first.trim_end_matches(NAME_END).to_lowercase();
-    let hits: Vec<&str> = names.iter().filter(|(_, name)| name.to_lowercase().starts_with(&wanted)).map(|(_, n)| *n).collect();
+    let wanted = &phrases[0];
+    let hits: Vec<&str> = names.iter().filter(|(_, _, lower)| lower.starts_with(wanted)).map(|(_, n, _)| *n).collect();
     if hits.is_empty() {
         Resolved::Unknown(format!("no {} \"{first}\"", kind.noun()))
     } else {
@@ -629,10 +728,11 @@ fn read_schedule(words: &[String], today: Day, order: DateOrder, strict: bool) -
 
 /// Where a repeat (or a lone time) starts: today, or for weekday repeats the first matching day.
 fn first_day(repeat: Option<&Rule>, today: Day) -> When {
+    use super::parse::add_days_checked;
     use chrono::Datelike;
     match repeat {
         Some(rule) if !rule.weekdays.is_empty() && !rule.weekdays.contains(&today.weekday()) => {
-            let day = (1..=7).map(|n| today + chrono::Duration::days(n)).find(|d| rule.weekdays.contains(&d.weekday()));
+            let day = (1..=7).filter_map(|n| add_days_checked(today, n)).find(|d| rule.weekdays.contains(&d.weekday()));
             day.map_or(When::Today, When::Date)
         }
         _ => When::Today,
@@ -708,8 +808,8 @@ fn time_at(words: &[String]) -> Option<(NaiveTime, usize)> {
 /// A date starting at `words[0]`: the When, how many words it took, and whether it is an
 /// ambiguous short form (`fri`, `tom`, `+3`…).
 fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usize, bool)> {
-    use super::parse::{first_of_next_month, month_day, next_weekday, numeric_date, relative_days, WEEKDAYS};
-    use chrono::{Duration, Weekday};
+    use super::parse::{add_days_checked, first_of_next_month, month_day, next_weekday, numeric_date, relative_days, WEEKDAYS};
+    use chrono::Weekday;
     let first = words.first()?.as_str();
     let date = |d: Day| When::Date(d);
     let weekday = |w: &str| -> Option<(Weekday, bool)> {
@@ -726,19 +826,19 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
     if let Some(second) = words.get(1).map(String::as_str) {
         match (first, second) {
             ("this", "evening") => return Some((When::Today, 2, false)),
-            ("next", "week") => return Some((date(next_weekday(today, Weekday::Mon)), 2, false)),
-            ("next", "month") => return Some((date(first_of_next_month(today)), 2, false)),
+            ("next", "week") => return Some((date(next_weekday(today, Weekday::Mon)?), 2, false)),
+            ("next", "month") => return Some((date(first_of_next_month(today)?), 2, false)),
             ("next", day) if weekday(day).is_some() => {
-                return Some((date(next_weekday(today, weekday(day)?.0)), 2, false));
+                return Some((date(next_weekday(today, weekday(day)?.0)?), 2, false));
             }
             ("in", _) => {
                 if let Some(third) = words.get(2)
                     && let Some(n) = relative_days(&format!("in {second} {third}"))
                 {
-                    return Some((date(today + Duration::days(n)), 3, false));
+                    return Some((date(add_days_checked(today, n)?), 3, false));
                 }
                 if let Some(n) = relative_days(&format!("in {second}")) {
-                    return Some((date(today + Duration::days(n)), 2, false));
+                    return Some((date(add_days_checked(today, n)?), 2, false));
                 }
             }
             _ => {}
@@ -751,13 +851,13 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
         "today" => return Some((When::Today, 1, false)),
         "tod" => return Some((When::Today, 1, true)),
         "tonight" | "evening" => return Some((When::Today, 1, false)),
-        "tomorrow" => return Some((date(today + Duration::days(1)), 1, false)),
-        "tom" | "tmr" => return Some((date(today + Duration::days(1)), 1, true)),
+        "tomorrow" => return Some((date(add_days_checked(today, 1)?), 1, false)),
+        "tom" | "tmr" => return Some((date(add_days_checked(today, 1)?), 1, true)),
         "someday" => return Some((When::Someday, 1, false)),
         _ => {}
     }
     if let Some((day, short)) = weekday(first) {
-        return Some((date(next_weekday(today, day)), 1, short));
+        return Some((date(next_weekday(today, day)?), 1, short));
     }
     if let Some(d) = numeric_date(first, order) {
         return Some((date(d), 1, false));
@@ -765,7 +865,7 @@ fn date_at(words: &[String], today: Day, order: DateOrder) -> Option<(When, usiz
     let compact = first.starts_with('+')
         || first.strip_suffix(['d', 'w']).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if compact && let Some(n) = relative_days(first) {
-        return Some((date(today + Duration::days(n)), 1, true));
+        return Some((date(add_days_checked(today, n)?), 1, true));
     }
     None
 }

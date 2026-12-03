@@ -1,5 +1,7 @@
 //! Grouping of list rows under headers: Upcoming days/months, Logbook days/months, areas and projects.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{Datelike, Duration, FixedOffset, NaiveDate, TimeZone};
 
 use super::day::Day;
@@ -36,13 +38,13 @@ impl Section {
     }
 }
 
-fn last_of_month(day: Day) -> Day {
-    let (year, month) = if day.month() == 12 { (day.year() + 1, 1) } else { (day.year(), day.month() + 1) };
-    NaiveDate::from_ymd_opt(year, month, 1).expect("valid month start") - Duration::days(1)
+fn last_of_month(day: Day) -> Option<Day> {
+    let (year, month) = if day.month() == 12 { (day.year().checked_add(1)?, 1) } else { (day.year(), day.month() + 1) };
+    NaiveDate::from_ymd_opt(year, month, 1).and_then(|d| d.pred_opt())
 }
 
 fn first_of_month(day: Day) -> Day {
-    day.with_day(1).expect("day 1 exists")
+    day.with_day(1).unwrap_or(day)
 }
 
 /// `tasks` must already be the Upcoming list in order. Day headers name their holiday; a month
@@ -50,41 +52,54 @@ fn first_of_month(day: Day) -> Day {
 pub fn upcoming_sections(tasks: Vec<Task>, today: Day, holidays: &[(Day, String)]) -> Vec<Section> {
     let mut sections = Vec::new();
     for offset in 1..=7 {
-        let day = today + Duration::days(offset);
+        let Some(day) = today.checked_add_signed(Duration::days(offset)) else { break };
         let mut title = if offset == 1 { "Tomorrow".to_string() } else { day.format("%a %-d").to_string() };
         for (_, name) in holidays.iter().filter(|(d, _)| *d == day) {
-            title.push_str(&format!(" · {name}"));
+            title.push_str(" · ");
+            title.push_str(name);
         }
         sections.push(Section { title, key: SectionKey::Day(day), tasks: Vec::new() });
     }
 
-    let mut cursor = today + Duration::days(8);
-    if cursor.month() == today.month() {
-        let end = last_of_month(cursor);
-        let title = format!("Rest of {}", cursor.format("%B"));
-        sections.push(Section { title, key: SectionKey::Range(cursor, end), tasks: Vec::new() });
-        cursor = end + Duration::days(1);
-    }
-    // Month sections up to and including the 12th month after today's month.
-    let horizon = {
-        let mut m = first_of_month(today);
-        for _ in 0..12 {
-            m = last_of_month(m) + Duration::days(1);
+    if let Some(mut cursor) = today.checked_add_signed(Duration::days(8)) {
+        if cursor.month() == today.month()
+            && let Some(end) = last_of_month(cursor)
+        {
+            let title = format!("Rest of {}", cursor.format("%B"));
+            sections.push(Section { title, key: SectionKey::Range(cursor, end), tasks: Vec::new() });
+            cursor = match end.succ_opt() {
+                Some(next) => next,
+                None => {
+                    sections.push(Section { title: "Later".to_string(), key: SectionKey::Later, tasks: Vec::new() });
+                    return fill_upcoming(sections, tasks, holidays);
+                }
+            };
         }
-        last_of_month(m)
-    };
-    while cursor <= horizon {
-        let end = last_of_month(cursor);
-        let title = if cursor.year() == today.year() {
-            cursor.format("%B").to_string()
-        } else {
-            cursor.format("%B %Y").to_string()
+        // Month sections up to and including the 12th month after today's month.
+        let horizon = {
+            let mut m = Some(first_of_month(today));
+            for _ in 0..12 {
+                m = m.and_then(last_of_month).and_then(|d| d.succ_opt());
+            }
+            m.and_then(last_of_month).unwrap_or(NaiveDate::MAX)
         };
-        sections.push(Section { title, key: SectionKey::Range(cursor, end), tasks: Vec::new() });
-        cursor = end + Duration::days(1);
+        while cursor <= horizon {
+            let Some(end) = last_of_month(cursor) else { break };
+            let title = if cursor.year() == today.year() {
+                cursor.format("%B").to_string()
+            } else {
+                cursor.format("%B %Y").to_string()
+            };
+            sections.push(Section { title, key: SectionKey::Range(cursor, end), tasks: Vec::new() });
+            let Some(next) = end.succ_opt() else { break };
+            cursor = next;
+        }
     }
     sections.push(Section { title: "Later".to_string(), key: SectionKey::Later, tasks: Vec::new() });
+    fill_upcoming(sections, tasks, holidays)
+}
 
+fn fill_upcoming(mut sections: Vec<Section>, tasks: Vec<Task>, holidays: &[(Day, String)]) -> Vec<Section> {
     for task in tasks {
         let Some(date) = super::rules::upcoming_day(&task) else { continue };
         let slot = sections.iter_mut().find(|s| match s.key {
@@ -107,6 +122,7 @@ pub fn upcoming_sections(tasks: Vec<Task>, today: Day, holidays: &[(Day, String)
 
 /// `tasks` must already be the Logbook list (newest first).
 pub fn logbook_sections(tasks: Vec<Task>, today: Day, offset: FixedOffset) -> Vec<Section> {
+    let yesterday = today.pred_opt();
     let mut sections: Vec<Section> = Vec::new();
     for task in tasks {
         let stop_day = task
@@ -116,7 +132,7 @@ pub fn logbook_sections(tasks: Vec<Task>, today: Day, offset: FixedOffset) -> Ve
             .unwrap_or(today);
         let title = if stop_day == today {
             "Today".to_string()
-        } else if stop_day == today - Duration::days(1) {
+        } else if Some(stop_day) == yesterday {
             "Yesterday".to_string()
         } else {
             stop_day.format("%B %Y").to_string()
@@ -134,56 +150,69 @@ pub fn logbook_sections(tasks: Vec<Task>, today: Day, offset: FixedOffset) -> Ve
 /// they are rows of their container, and to-dos of active projects are grouped under them.
 pub fn grouped_sections(world: &World, list: ListId, members: Vec<Task>, _ctx: &Ctx) -> Vec<Section> {
     let projects_head = list == ListId::Anytime;
-    let project_of = |t: &Task| world.project_of(t).map(|p| p.id);
 
-    // Projects that get a section: Anytime member projects, plus projects of member to-dos.
+    // Single pass: collect section projects (deduplicated via HashSet) and bucket owned tasks.
+    let mut seen_projects: HashSet<i64> = HashSet::new();
     let mut section_projects: Vec<&Task> = Vec::new();
-    let mut add_project = |id: i64| {
-        if let Some(p) = world.task(id)
-            && !section_projects.iter().any(|q| q.id == id)
-        {
-            section_projects.push(p);
-        }
-    };
-    for t in &members {
+    let mut loose_by_area: HashMap<Option<i64>, Vec<Task>> = HashMap::new();
+    let mut tasks_by_project: HashMap<i64, Vec<Task>> = HashMap::new();
+
+    for t in members {
         match t.kind {
-            Kind::Project if projects_head => add_project(t.id),
-            Kind::Todo => {
-                if let Some(p) = project_of(t) {
-                    add_project(p);
+            Kind::Project if projects_head => {
+                if seen_projects.insert(t.id)
+                    && let Some(p) = world.task(t.id)
+                {
+                    section_projects.push(p);
                 }
             }
-            _ => {}
+            Kind::Todo => {
+                if let Some(p) = world.project_of(&t) {
+                    if seen_projects.insert(p.id) {
+                        section_projects.push(p);
+                    }
+                    tasks_by_project.entry(p.id).or_default().push(t);
+                } else {
+                    loose_by_area.entry(t.area).or_default().push(t);
+                }
+            }
+            _ => {
+                // Non-heading projects (Someday) stay as loose rows in their area.
+                loose_by_area.entry(t.area).or_default().push(t);
+            }
         }
     }
-    section_projects.sort_by_key(|p| (p.index, p.created, p.uid.clone()));
+    section_projects.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
 
-    let in_section = |t: &Task| match t.kind {
-        Kind::Project => projects_head,
-        _ => project_of(t).is_some(),
-    };
-    let loose_in = |area: Option<i64>| -> Vec<Task> {
-        members.iter().filter(|t| !in_section(t) && t.area == area).cloned().collect()
-    };
-    let project_section = |p: &Task| Section {
+    let mut projects_by_area: HashMap<Option<i64>, Vec<&Task>> = HashMap::new();
+    for p in section_projects {
+        projects_by_area.entry(p.area).or_default().push(p);
+    }
+
+    let make_project_section = |p: &Task, tasks_by_project: &mut HashMap<i64, Vec<Task>>| Section {
         title: p.title.clone(),
         key: SectionKey::Project(p.id),
-        tasks: members.iter().filter(|t| t.kind == Kind::Todo && project_of(t) == Some(p.id)).cloned().collect(),
+        tasks: tasks_by_project.remove(&p.id).unwrap_or_default(),
     };
 
-    let mut sections = vec![Section::plain("", loose_in(None))];
-    sections.extend(section_projects.iter().filter(|p| p.area.is_none()).map(|p| project_section(p)));
+    let mut sections = vec![Section::plain("", loose_by_area.remove(&None).unwrap_or_default())];
+    if let Some(no_area_projects) = projects_by_area.remove(&None) {
+        for p in no_area_projects {
+            sections.push(make_project_section(p, &mut tasks_by_project));
+        }
+    }
     let mut areas: Vec<_> = world.areas.iter().collect();
-    areas.sort_by_key(|a| (a.index, a.uid.clone()));
+    areas.sort_by(|a, b| (a.index, a.uid.as_str()).cmp(&(b.index, b.uid.as_str())));
     for area in areas {
-        let projects: Vec<Section> =
-            section_projects.iter().filter(|p| p.area == Some(area.id)).map(|p| project_section(p)).collect();
-        let loose = loose_in(Some(area.id));
-        if loose.is_empty() && projects.is_empty() {
+        let area_projects = projects_by_area.remove(&Some(area.id)).unwrap_or_default();
+        let loose = loose_by_area.remove(&Some(area.id)).unwrap_or_default();
+        if loose.is_empty() && area_projects.is_empty() {
             continue;
         }
         sections.push(Section { title: area.title.clone(), key: SectionKey::Area(area.id), tasks: loose });
-        sections.extend(projects);
+        for p in area_projects {
+            sections.push(make_project_section(p, &mut tasks_by_project));
+        }
     }
     sections.retain(|s| !(s.key == SectionKey::Plain && s.tasks.is_empty()));
     sections
@@ -191,13 +220,20 @@ pub fn grouped_sections(world: &World, list: ListId, members: Vec<Task>, _ctx: &
 
 /// A project's live to-dos: loose ones first, then one section per live heading (kept even when empty).
 pub fn project_sections(world: &World, project: i64, ctx: &Ctx) -> Vec<Section> {
-    let live: Vec<Task> = world.children(project).into_iter().filter(|t| is_live(t, ctx)).cloned().collect();
-    let mut sections = vec![Section::plain("", live.iter().filter(|t| t.heading.is_none()).cloned().collect())];
-    for heading in world.headings(project).into_iter().filter(|h| is_live(h, ctx)) {
+    let mut loose = Vec::new();
+    let mut by_heading: HashMap<i64, Vec<Task>> = HashMap::new();
+    for t in world.children_iter(project).filter(|t| is_live(t, ctx)) {
+        match t.heading {
+            None => loose.push(t.clone()),
+            Some(h) => by_heading.entry(h).or_default().push(t.clone()),
+        }
+    }
+    let mut sections = vec![Section::plain("", loose)];
+    for heading in world.headings_iter(project).filter(|h| is_live(h, ctx)) {
         sections.push(Section {
             title: heading.title.clone(),
             key: SectionKey::Heading(heading.id),
-            tasks: live.iter().filter(|t| t.heading == Some(heading.id)).cloned().collect(),
+            tasks: by_heading.remove(&heading.id).unwrap_or_default(),
         });
     }
     sections
@@ -205,20 +241,27 @@ pub fn project_sections(world: &World, project: i64, ctx: &Ctx) -> Vec<Section> 
 
 /// An area's live loose to-dos, then its live projects (Someday ones last).
 pub fn area_sections(world: &World, area: i64, ctx: &Ctx) -> Vec<Section> {
-    let mut todos: Vec<Task> = world
-        .tasks
-        .iter()
-        .filter(|t| t.kind == Kind::Todo && !t.is_template() && t.area == Some(area) && is_live(t, ctx))
-        .cloned()
-        .collect();
-    todos.sort_by_key(|t| (t.index, t.created, t.uid.clone()));
-    let mut projects: Vec<Task> = world
-        .tasks
-        .iter()
-        .filter(|t| t.kind == Kind::Project && t.area == Some(area) && is_live(t, ctx))
-        .cloned()
-        .collect();
-    projects.sort_by_key(|p| (super::rules::bucket(p, ctx) == super::rules::Bucket::Someday, p.index, p.created, p.uid.clone()));
+    let mut todos: Vec<Task> = Vec::new();
+    let mut projects: Vec<Task> = Vec::new();
+    for t in &world.tasks {
+        if t.area != Some(area) || !is_live(t, ctx) {
+            continue;
+        }
+        match t.kind {
+            Kind::Todo if !t.is_template() => todos.push(t.clone()),
+            Kind::Project => projects.push(t.clone()),
+            _ => {}
+        }
+    }
+    todos.sort_by(|a, b| (a.index, a.created, a.uid.as_str()).cmp(&(b.index, b.created, b.uid.as_str())));
+    projects.sort_by(|a, b| {
+        (super::rules::bucket(a, ctx) == super::rules::Bucket::Someday, a.index, a.created, a.uid.as_str()).cmp(&(
+            super::rules::bucket(b, ctx) == super::rules::Bucket::Someday,
+            b.index,
+            b.created,
+            b.uid.as_str(),
+        ))
+    });
     vec![Section::plain("", todos), Section::plain("", projects)]
 }
 

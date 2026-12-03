@@ -4,11 +4,27 @@
 pub mod scheme;
 pub mod watch;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ratatui::style::Color;
 
 use crate::domain::task::ListId;
+
+/// Maximum bytes read from a theme file (`colors.toml` / `theme.name`).
+const MAX_THEME_FILE_BYTES: u64 = 64 * 1024;
+
+fn read_bounded_string(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    file.take(MAX_THEME_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > MAX_THEME_FILE_BYTES {
+        return Err("theme file exceeds size limit".to_string());
+    }
+    String::from_utf8(buf).map_err(|e| e.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -92,7 +108,7 @@ impl Theme {
             let warning = on_omarchy.then(|| "No Omarchy theme found; using terminal colors".to_string());
             return (Theme::ansi(), warning);
         };
-        match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Theme::parse(&t)) {
+        match read_bounded_string(path).and_then(|t| Theme::parse(&t)) {
             Ok(theme) => (theme, None),
             Err(e) => (Theme::ansi(), Some(format!("Could not read {}: {e}", display(path)))),
         }
@@ -183,12 +199,13 @@ pub fn palettes_in(choice: Option<&str>, roots: &[PathBuf], current_dirs: &[Path
     {
         palettes.entry(name.clone()).or_insert(colors);
     }
+    let current = current.filter(|name| palettes.contains_key(name));
     crate::sync::format::ThemeFile { version: crate::sync::format::VERSION, current, palettes }
 }
 
 /// A `colors.toml`'s colors, exactly as written (`#rrggbb` values only).
 fn colors_as_written(path: &Path) -> Option<std::collections::BTreeMap<String, String>> {
-    let table: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+    let table: toml::Table = read_bounded_string(path).ok()?.parse().ok()?;
     Some(
         table
             .into_iter()
@@ -203,14 +220,14 @@ fn colors_as_written(path: &Path) -> Option<std::collections::BTreeMap<String, S
 /// The current theme's name: Omarchy writes it next to the theme folder (`theme.name`); older
 /// layouts link the folder to the installed theme.
 fn current_name(dir: &Path) -> Option<String> {
-    let named = dir.parent().and_then(|p| std::fs::read_to_string(p.join("theme.name")).ok());
+    let named = dir.parent().and_then(|p| read_bounded_string(&p.join("theme.name")).ok());
     let linked = || std::fs::read_link(dir).ok()?.file_name().map(|n| n.to_string_lossy().into_owned());
     named.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).or_else(linked)
 }
 
 /// Whether a theme is light: its `mode` says so (Omarchy's themes do), else its background is light.
 pub fn mode_is_light(colors_toml: &Path) -> bool {
-    let Some(table) = std::fs::read_to_string(colors_toml).ok().and_then(|t| t.parse::<toml::Table>().ok()) else {
+    let Some(table) = read_bounded_string(colors_toml).ok().and_then(|t| t.parse::<toml::Table>().ok()) else {
         return false;
     };
     if let Some(mode) = table.get("mode").and_then(|m| m.as_str()) {

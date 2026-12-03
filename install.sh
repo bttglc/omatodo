@@ -42,15 +42,14 @@ binary="$bin_dir/omatodo"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 icon_sizes=(16 32 48 64 128 256)
 
-# The binary's path goes into a launcher entry, a systemd unit, key bindings and a menu entry, which
-# split it at spaces (and sed reads & and |): refuse such a path before writing anything.
-case $binary in
-  *[[:space:]\&\|]*)
-    echo "install.sh: the binary would go to \"$binary\"; a path with a space, & or | breaks its launchers." >&2
-    echo "Set XDG_BIN_HOME to a folder without them (for example ~/.local/bin)." >&2
-    exit 1
-    ;;
-esac
+# The binary's path goes into a launcher entry, a systemd unit, Lua bindings, QML and JSONC:
+# allow only simple absolute paths before writing anything.
+if [[ ! $binary =~ ^/[A-Za-z0-9._/@:+-]+$ ]]; then
+  echo "install.sh: the binary would go to \"$binary\"; a path with spaces or special characters breaks its launchers." >&2
+  echo "Set XDG_BIN_HOME to a simple path (for example ~/.local/bin)." >&2
+  exit 1
+fi
+binary_re=$(printf '%s' "$binary" | sed 's/[.[\*^$()+?{|]/\\&/g')
 
 if (( build )); then
   if ! command -v cargo >/dev/null; then
@@ -65,7 +64,7 @@ install -d "$bin_dir"
 install -m 755 "$target_dir/release/omatodo" "$binary"
 echo "Installed $binary"
 # A bar already showing Today restarts it within seconds, on the new build.
-pkill -f "^$binary bar\$" 2>/dev/null || true
+pkill -f "^$binary_re bar\$" 2>/dev/null || true
 
 if [[ $(uname -s) == Linux ]]; then
   install -d "$data_home/icons/hicolor/scalable/apps" "$data_home/applications"
@@ -140,7 +139,9 @@ if (( bar )) && command -v omarchy-plugin-enable >/dev/null; then
   for qml in BarWidget.qml QuickEntry.qml; do
     sed "s|@OMATODO@|$binary|g" "$root/packaging/omarchy/omatodo/$qml" >"$plugin_dir/$qml"
   done
-  omarchy-shell -q shell rescanPlugins
+  if command -v omarchy-shell >/dev/null; then
+    omarchy-shell -q shell rescanPlugins || true
+  fi
   if (( ! first )); then
     echo "Updated the omatodo plugin (a changed one shows after you log in again)"
   elif enable_today_widget; then
@@ -160,7 +161,7 @@ if (( bind )) && command -v omarchy-menu >/dev/null && [[ -d $omarchy_dir ]]; th
 fi
 
 # A window that was open keeps the old version until it is reopened (it says so too).
-if pgrep -f "^$binary( --db [^ ]+)?\$" >/dev/null 2>&1; then
+if pgrep -f "^$binary_re( --db [^ ]+)?\$" >/dev/null 2>&1; then
   echo "omatodo is open: quit it (q) and reopen it to use the new version"
 fi
 

@@ -97,10 +97,14 @@ class CoreWorker(
         thread.execute {
             try {
                 val result = runCatching { work(core) }
-                main.post {
-                    result.onSuccess(then).onFailure { problem.value = it.message }
-                    pending.decrementAndGet()
+                val posted = main.post {
+                    try {
+                        result.onSuccess(then).onFailure { problem.value = it.message }
+                    } finally {
+                        pending.decrementAndGet()
+                    }
                 }
+                if (!posted) pending.decrementAndGet()
             } catch (e: Throwable) {
                 pending.decrementAndGet()
                 throw e
@@ -195,11 +199,13 @@ class CoreWorker(
             core.refresh(id, narrowed, clock.now()).also { afterRefresh(it) }
         }) { refreshed ->
             noticeWaiting.value = refreshed.nextAlarm != null
-            screen.value = refreshed.screen
-            place.value = refreshed.screen.place
             places.value = refreshed.places
             palettes.value = refreshed.palettes
             sync.value = refreshed.sync
+            if (place.value == id && tag.value == narrowed) {
+                screen.value = refreshed.screen
+                place.value = refreshed.screen.place
+            }
         }
     }
 
@@ -308,11 +314,11 @@ class CoreWorker(
 
     /** The new passphrase after another device changed the folder's key; `wrong` says why not. */
     fun rejoin(passphrase: String, wrong: (String) -> Unit) {
-        run({ core -> runCatching { core.syncRejoin(passphrase, clock.now()) } }) { result ->
-            result.onSuccess {
+        run({ core -> runCatching { core.syncRejoin(passphrase, clock.now()); core.syncSetup() } }) { result ->
+            result.onSuccess { setup ->
                 question.value = null
                 waiting.value = null
-                sync.value = core.syncSetup()
+                sync.value = setup
                 sync()
                 refresh()
             }.onFailure { wrong(it.message ?: "That passphrase doesn't unlock this folder") }

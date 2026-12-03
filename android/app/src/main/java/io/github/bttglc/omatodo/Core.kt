@@ -84,7 +84,7 @@ object Core {
 
     private fun open(context: Context): Omatodo {
         Prefs.folder(context)?.let { tree ->
-            val held = context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
+            val held = context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }
             if (held && DocumentFolder.accepts(tree)) folder.target = DocumentFolder(context, tree)
         }
         val db = dbFile(context).absolutePath

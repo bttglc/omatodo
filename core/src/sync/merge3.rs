@@ -75,33 +75,56 @@ struct Hunk<'a> {
     lines: Vec<&'a str>,
 }
 
+/// Upper bound on the LCS DP table cells (`n * m`) so huge notes cannot exhaust memory or CPU.
+const MAX_DP_CELLS: usize = 4_000_000;
+
 /// The changes from `o` to `x`, from the longest common subsequence of their lines.
 fn hunks<'a>(o: &[&'a str], x: &[&'a str]) -> Vec<Hunk<'a>> {
-    let (n, m) = (o.len(), x.len());
-    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+    // Trim matching prefix and suffix lines before allocating any DP table.
+    let prefix = o.iter().zip(x.iter()).take_while(|(a, b)| a == b).count();
+    let o_rem = &o[prefix..];
+    let x_rem = &x[prefix..];
+    let suffix = o_rem.iter().rev().zip(x_rem.iter().rev()).take_while(|(a, b)| a == b).count();
+    let o_mid = &o_rem[..o_rem.len() - suffix];
+    let x_mid = &x_rem[..x_rem.len() - suffix];
+    let (n, m) = (o_mid.len(), x_mid.len());
+    if n == 0 && m == 0 {
+        return Vec::new();
+    }
+    if n == 0 || m == 0 || n.saturating_mul(m) > MAX_DP_CELLS {
+        return vec![Hunk { start: prefix, end: prefix + n, lines: x_mid.to_vec() }];
+    }
+    let cols = m + 1;
+    let mut lcs = vec![0u32; (n + 1) * cols];
     for i in (0..n).rev() {
+        let row = i * cols;
+        let next = (i + 1) * cols;
         for j in (0..m).rev() {
-            lcs[i][j] = if o[i] == x[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[row + j] = if o_mid[i] == x_mid[j] {
+                lcs[next + j + 1] + 1
+            } else {
+                lcs[next + j].max(lcs[row + j + 1])
+            };
         }
     }
     let mut out = Vec::new();
     let (mut i, mut j, mut from_i, mut from_j) = (0, 0, 0, 0);
     while i < n && j < m {
-        if o[i] == x[j] {
+        if o_mid[i] == x_mid[j] {
             if from_i < i || from_j < j {
-                out.push(Hunk { start: from_i, end: i, lines: x[from_j..j].to_vec() });
+                out.push(Hunk { start: prefix + from_i, end: prefix + i, lines: x_mid[from_j..j].to_vec() });
             }
             i += 1;
             j += 1;
             (from_i, from_j) = (i, j);
-        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+        } else if lcs[(i + 1) * cols + j] >= lcs[i * cols + j + 1] {
             i += 1;
         } else {
             j += 1;
         }
     }
     if from_i < n || from_j < m {
-        out.push(Hunk { start: from_i, end: n, lines: x[from_j..m].to_vec() });
+        out.push(Hunk { start: prefix + from_i, end: prefix + n, lines: x_mid[from_j..m].to_vec() });
     }
     out
 }
@@ -135,5 +158,15 @@ mod tests {
     #[test]
     fn trailing_newline_and_emoji_survive() {
         assert_eq!(merge("🙂\n", "🙂\nA\n", "B\n🙂\n"), "B\n🙂\nA\n");
+    }
+
+    #[test]
+    fn large_divergent_notes_stay_bounded() {
+        let base: String = (0..5_000).map(|i| format!("base-{i}\n")).collect();
+        let a: String = (0..5_000).map(|i| format!("left-{i}\n")).collect();
+        let b: String = (0..5_000).map(|i| format!("right-{i}\n")).collect();
+        let merged = merge(&base, &a, &b);
+        assert!(merged.contains("left-0"));
+        assert!(merged.contains("right-4999"));
     }
 }

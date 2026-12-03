@@ -5,7 +5,7 @@
 //! waiting at a gap; then this device's device file says how far it has read; and at most hourly it
 //! trims its own change files that every listed device has read, after writing a checkpoint.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use super::apply;
 use super::clock::{derived_from, is_far_ahead, Hlc, Stamp};
 use super::crypto::FolderKey;
-use super::folder::Layout;
+use super::folder::{valid_id, Layout};
 use super::format::{Change, ChangeFile, Checkpoint, DeviceFile, FormatError, Kind, Op, ThemeFile, PRESENT, VERSION};
 use crate::store::{OutboxRow, Store};
 
@@ -98,11 +98,9 @@ impl Engine {
 
     pub fn sync_once(&mut self, store: &Store, now_ms: i64) -> Result<Report> {
         let mut report = Report::default();
-        let mut hlc = clock(store, &self.device)?;
         // 1. This device's changes are stamped before anything else is applied: an edit made just
         // before another device's change arrives keeps its place in time.
-        self.stamp_outbox(store, &mut hlc, now_ms)?;
-        store.set_sync_state("clock", &hlc.last.to_string())?;
+        let mut hlc = self.stamp_outbox(store, now_ms)?;
         if self.fail_after == Some(1) {
             bail!("stopped after step 1 (test)");
         }
@@ -110,23 +108,27 @@ impl Engine {
             report.paused = Some(Pause::FolderMissing);
             return Ok(report);
         }
+        // Cache removals for this round so we don't walk and decrypt removal marks 4 times.
+        let removals = self.removals()?;
         // Nothing is written while this device can't simply catch up (its changes wait here).
-        if let Some(reason) = self.returning()? {
+        if let Some(reason) = self.returning_with(&removals)? {
             report.paused = Some(Pause::Returning(reason));
             return Ok(report);
         }
+        let removed: HashSet<String> = removals.into_iter().map(|(_, id, _)| id).collect();
         // 2 and 3.
         report.sent = self.write_batches(store)?;
-        self.read_others(store, &mut hlc, now_ms, &mut report)?;
+        self.read_others_with(store, &mut hlc, now_ms, &mut report, &removed)?;
         store.set_sync_state("clock", &hlc.last.to_string())?;
-        self.forget_removed()?;
+        self.forget_removed_with(&removed)?;
         self.write_device_file(store, now_ms)?;
         // Leftovers of writes cut off long ago (best effort: never fails a round).
         let _ = self.layout.clear_cut_off_writes(&self.device);
-        // Hourly, starting an hour after sync began on this device.
+        // Hourly, starting an hour after sync began on this device (also resets on backward clock jump).
         match store.sync_state("last_trim")?.and_then(|s| s.parse::<i64>().ok()) {
             None => store.set_sync_state("last_trim", &now_ms.to_string())?,
-            Some(last) if now_ms - last >= HOURLY_MS => report.trimmed = self.trim(store, now_ms)?,
+            Some(last) if now_ms < last => store.set_sync_state("last_trim", &now_ms.to_string())?,
+            Some(last) if now_ms.saturating_sub(last) >= HOURLY_MS => report.trimmed = self.trim_with(store, now_ms, &removed)?,
             Some(_) => {}
         }
         Ok(report)
@@ -141,7 +143,7 @@ impl Engine {
         let bytes = theme.to_bytes();
         let hash = super::ids::hashed(&String::from_utf8_lossy(&bytes));
         let path = self.layout.theme_file(&self.device);
-        if store.sync_state("theme_hash")?.as_deref() == Some(hash.as_str()) && self.layout.read(&path).is_ok() {
+        if store.sync_state("theme_hash")?.as_deref() == Some(hash.as_str()) && self.layout.exists(&path) {
             return Ok(false);
         }
         self.layout.write(&path, &self.key.encrypt(&bytes)?)?;
@@ -168,12 +170,16 @@ impl Engine {
 
     /// Writes a checkpoint and deletes own change files every listed device has read.
     pub fn trim(&mut self, store: &Store, now_ms: i64) -> Result<usize> {
+        let removed = self.removed_devices()?;
+        self.trim_with(store, now_ms, &removed)
+    }
+
+    fn trim_with(&mut self, store: &Store, now_ms: i64, removed: &HashSet<String>) -> Result<usize> {
         store.set_sync_state("last_trim", &now_ms.to_string())?;
         let mine = self.layout.change_numbers(&self.device)?;
         if mine.is_empty() {
             return Ok(0);
         }
-        let removed = self.removed_devices()?;
         let mut read_by_all = written(store)?;
         for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device && !removed.contains(d)) {
             let seen = self.device_file(&other).and_then(|f| f.seen.get(&self.device).copied()).unwrap_or(0);
@@ -210,7 +216,7 @@ impl Engine {
             let Ok(bytes) = self.layout.read(&self.layout.checkpoint(&other)) else { continue };
             let Ok(plain) = self.key.decrypt(&bytes) else { continue };
             let Ok(checkpoint) = Checkpoint::from_bytes(&plain) else { continue };
-            if checkpoint.history == self.history {
+            if checkpoint.history == self.history && checkpoint.device == other {
                 found.push(checkpoint);
             }
         }
@@ -221,13 +227,19 @@ impl Engine {
     /// Returns how many items it changed or removed here.
     fn take_checkpoint(&self, store: &Store, checkpoint: &Checkpoint, hlc: &mut Hlc) -> Result<usize> {
         let applied = apply::apply_checkpoint(store, checkpoint, hlc)?;
-        for (device, n) in &checkpoint.covers {
-            let key = format!("seen:{device}");
-            let seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
-            if *device != self.device && *n > seen {
-                store.set_sync_state(&key, &n.to_string())?;
+        store.in_write_tx(|| {
+            for (device, n) in &checkpoint.covers {
+                if *device != self.device && valid_id(device) {
+                    store.conn().execute(
+                        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+                        params![format!("seen:{device}"), n.to_string()],
+                    )?;
+                }
             }
-        }
+            store.set_sync_state("clock", &hlc.last.to_string())?;
+            Ok(())
+        })?;
         Ok(applied.changed + applied.removed)
     }
 
@@ -237,16 +249,17 @@ impl Engine {
         if changes.is_empty() {
             return Ok(());
         }
-        let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
-        let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
-        let tx = store.write_tx()?;
-        tx.execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
-        tx.execute(
-            "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [(number + 1).to_string()],
-        )?;
-        tx.commit()?;
-        Ok(())
+        store.in_write_tx(|| {
+            let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
+            let next = number.checked_add(1).ok_or_else(|| anyhow::anyhow!("change file number overflow"))?;
+            let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
+            store.conn().execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
+            store.conn().execute(
+                "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [next.to_string()],
+            )?;
+            Ok(())
+        })
     }
 
     /// Applies everything in the folder to `store` and writes nothing (to see what joining brings).
@@ -255,13 +268,19 @@ impl Engine {
         for checkpoint in self.checkpoints()? {
             self.take_checkpoint(store, &checkpoint, &mut hlc)?;
         }
-        self.read_others(store, &mut hlc, 0, &mut Report::default())
+        let removed = self.removed_devices()?;
+        self.read_others_with(store, &mut hlc, 0, &mut Report::default(), &removed)
     }
 
     /// The other devices in the folder (removed ones left out), for the device list.
     pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let removed = self.removed_devices()?;
         let ids: Vec<String> = self.layout.device_ids()?.into_iter().filter(|d| !removed.contains(d)).collect();
+        // Read each device's change numbers once instead of O(D^2) directory walks.
+        let mut numbers_by_owner: HashMap<&str, Vec<u64>> = HashMap::with_capacity(ids.len());
+        for owner in &ids {
+            numbers_by_owner.insert(owner.as_str(), self.layout.change_numbers(owner)?);
+        }
         let mut out = Vec::new();
         for id in ids.iter().filter(|d| **d != self.device) {
             let file = self.device_file(id);
@@ -269,7 +288,11 @@ impl Engine {
             let mut waiting = 0;
             for owner in ids.iter().filter(|o| *o != id) {
                 let read = seen.get(owner).copied().unwrap_or(0);
-                waiting += self.layout.change_numbers(owner)?.into_iter().filter(|n| *n > read).count();
+                if let Some(nums) = numbers_by_owner.get(owner.as_str()) {
+                    // `nums` is sorted ascending: count elements > read via partition_point.
+                    let idx = nums.partition_point(|&n| n <= read);
+                    waiting += nums.len() - idx;
+                }
             }
             out.push(DeviceInfo {
                 id: id.clone(),
@@ -288,30 +311,34 @@ impl Engine {
     }
 
     /// Step 1: the outbox becomes the next numbered batch, stamped, in the database.
-    fn stamp_outbox(&self, store: &Store, hlc: &mut Hlc, now_ms: i64) -> Result<()> {
+    /// Loads and saves the HLC inside the write transaction so concurrent processes never share stamps.
+    fn stamp_outbox(&self, store: &Store, now_ms: i64) -> Result<Hlc> {
         if !store.has_outbox()? {
-            return Ok(());
+            return clock(store, &self.device);
         }
         // Read under the write lock: another process can't stamp the same rows at the same time.
-        let tx = store.write_tx()?;
-        let rows = store.outbox()?;
-        let Some(last) = rows.last().map(|r| r.seq) else { return Ok(()) };
-        let changes = compose(&tx, &rows, hlc, now_ms)?;
-        if !changes.is_empty() {
-            let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
-            for change in &changes {
-                remember_own(&tx, change)?;
+        store.in_write_tx(|| {
+            let mut hlc = clock(store, &self.device)?;
+            let rows = store.outbox()?;
+            let Some(last) = rows.last().map(|r| r.seq) else { return Ok(hlc) };
+            let changes = compose(store.conn(), &rows, &mut hlc, now_ms)?;
+            if !changes.is_empty() {
+                let number: u64 = store.sync_state("next_file")?.and_then(|s| s.parse().ok()).unwrap_or(1);
+                let next = number.checked_add(1).ok_or_else(|| anyhow::anyhow!("change file number overflow"))?;
+                for change in &changes {
+                    remember_own(store.conn(), change)?;
+                }
+                let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
+                store.conn().execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
+                store.conn().execute(
+                    "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [next.to_string()],
+                )?;
             }
-            let file = ChangeFile { version: VERSION, history: self.history.clone(), device: self.device.clone(), number, changes };
-            tx.execute("INSERT INTO batch (number, body) VALUES (?1, ?2)", params![number as i64, file.to_bytes()])?;
-            tx.execute(
-                "INSERT INTO sync_state (key, value) VALUES ('next_file', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [(number + 1).to_string()],
-            )?;
-        }
-        tx.execute("DELETE FROM outbox WHERE seq <= ?1", [last])?;
-        tx.commit()?;
-        Ok(())
+            store.conn().execute("DELETE FROM outbox WHERE seq <= ?1", [last])?;
+            store.set_sync_state("clock", &hlc.last.to_string())?;
+            Ok(hlc)
+        })
     }
 
     /// Steps 2 and 3: each stored batch is written to the folder, then forgotten.
@@ -327,31 +354,40 @@ impl Engine {
             if self.fail_after == Some(2) {
                 bail!("stopped after step 2 (test)");
             }
-            let tx = store.write_tx()?;
-            tx.execute("DELETE FROM batch WHERE number = ?1", [number])?;
-            tx.execute(
-                "INSERT INTO sync_state (key, value) VALUES ('written', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [number.to_string()],
-            )?;
-            tx.commit()?;
+            store.in_write_tx(|| {
+                store.conn().execute("DELETE FROM batch WHERE number = ?1", [number])?;
+                store.conn().execute(
+                    "INSERT INTO sync_state (key, value) VALUES ('written', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+                    [number.to_string()],
+                )?;
+                Ok(())
+            })?;
             sent += ChangeFile::from_bytes(&body).map(|f| f.changes.len()).unwrap_or(0);
         }
         Ok(sent)
     }
 
     /// Why this device can't simply catch up, if it can't.
-    fn returning(&self) -> Result<Option<ReturnReason>> {
-        for (by, removed, at_ms) in self.removals()? {
-            if removed == self.device {
-                return Ok(Some(ReturnReason::Removed { by, at_ms }));
+    fn returning_with(&self, removals: &[(String, String, i64)]) -> Result<Option<ReturnReason>> {
+        for (by, removed, at_ms) in removals {
+            if *removed == self.device {
+                return Ok(Some(ReturnReason::Removed { by: by.clone(), at_ms: *at_ms }));
             }
         }
-        if self.layout.read(&self.layout.sealed_history()).is_ok() && sealed_history(&self.layout, &self.key).is_none() && !self.reads_a_peer() {
+        let sealed_read = self.layout.read(&self.layout.sealed_history());
+        let sealed = sealed_read
+            .as_ref()
+            .ok()
+            .and_then(|bytes| self.key.decrypt(bytes).ok())
+            .and_then(|plain| String::from_utf8(plain).ok())
+            .map(|s| s.trim().to_string());
+        if sealed_read.is_ok() && sealed.is_none() && !self.reads_a_peer() {
             // The sealed history doesn't open with this key, and nothing else here does: the key
             // was changed (a damaged or half-synced file leaves other devices' files readable).
             return Ok(Some(ReturnReason::NewKey));
         }
-        match sealed_history(&self.layout, &self.key) {
+        match sealed {
             Some(history) if history != self.history => return Ok(Some(ReturnReason::NewHistory)),
             Some(_) => {}
             // A folder from before the history was sealed (or its sealed copy went missing): seal
@@ -374,7 +410,14 @@ impl Engine {
     /// Marks `device` as removed from the folder (everywhere): encrypted, so only a device with
     /// the folder's key can remove another.
     pub fn mark_removed(&self, device: &str, now_ms: i64) -> Result<()> {
-        let mark = RemovalMark { version: VERSION, history: self.history.clone(), removed: device.to_string(), at_ms: now_ms };
+        anyhow::ensure!(valid_id(device), "invalid device id {device:?}");
+        let mark = RemovalMark {
+            version: VERSION,
+            history: self.history.clone(),
+            remover: Some(self.device.clone()),
+            removed: device.to_string(),
+            at_ms: now_ms,
+        };
         let path = self.layout.removed_dir(&self.device).join(format!("{device}.age"));
         self.layout.write(&path, &self.key.encrypt(&serde_json::to_vec(&mark)?)?)?;
         Ok(())
@@ -386,19 +429,21 @@ impl Engine {
         let mut marks = Vec::new();
         for (by, name) in self.layout.removals()? {
             let Some(id) = name.strip_suffix(".age") else { continue };
+            if !valid_id(id) {
+                continue;
+            }
             let Ok(bytes) = self.layout.read(&self.layout.removed_dir(&by).join(&name)) else { continue };
             let Some(mark) = self.key.decrypt(&bytes).ok().and_then(|plain| serde_json::from_slice::<RemovalMark>(&plain).ok()) else {
                 continue;
             };
-            if mark.removed == id && mark.history == self.history {
+            if mark.removed == id && mark.history == self.history && mark.remover.as_deref().is_none_or(|r| r == by) {
                 marks.push((by, mark.removed, mark.at_ms));
             }
         }
         Ok(marks)
     }
 
-    fn read_others(&self, store: &Store, hlc: &mut Hlc, now_ms: i64, report: &mut Report) -> Result<()> {
-        let removed = self.removed_devices()?;
+    fn read_others_with(&self, store: &Store, hlc: &mut Hlc, now_ms: i64, report: &mut Report, removed: &HashSet<String>) -> Result<()> {
         let items: usize = store.conn().query_row("SELECT count(*) FROM task", [], |r| r.get::<_, i64>(0))? as usize;
         for other in self.layout.device_ids()?.into_iter().filter(|d| *d != self.device && !removed.contains(d)) {
             if self.device_file(&other).is_some_and(|f| is_far_ahead(f.active_ms, now_ms)) {
@@ -408,11 +453,14 @@ impl Engine {
             let mut seen: u64 = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
             let numbers = self.layout.change_numbers(&other)?;
             if let Some(&first) = numbers.first()
-                && first > seen + 1
+                && seen.checked_add(1).is_some_and(|next| first > next)
             {
                 // Files this device never read were trimmed. A checkpoint that covers them stands in
                 // for them (it is those changes, applied); without one, never merge silently: ask.
-                let covering = self.checkpoints()?.into_iter().filter(|c| c.covers.get(&other).is_some_and(|n| n + 1 >= first));
+                let covering = self
+                    .checkpoints()?
+                    .into_iter()
+                    .filter(|c| c.covers.get(&other).is_some_and(|n| n.saturating_add(1) >= first));
                 let mut healed = false;
                 for checkpoint in covering {
                     // What it brings counts as applied: undo forgets the steps that came before it.
@@ -420,18 +468,18 @@ impl Engine {
                     healed = true;
                 }
                 seen = store.sync_state(&key)?.and_then(|s| s.parse().ok()).unwrap_or(0);
-                if !healed || first > seen + 1 {
+                if !healed || seen.checked_add(1).is_some_and(|next| first > next) {
                     // Waited on quietly at first (the missing files or a checkpoint may still be on
                     // their way); asked about only once the gap has lasted.
                     let since_key = format!("gap_since:{other}");
                     let since = match store.sync_state(&since_key)?.and_then(|s| s.parse::<i64>().ok()) {
-                        Some(since) => since,
-                        None => {
+                        Some(since) if now_ms >= since => since,
+                        _ => {
                             store.set_sync_state(&since_key, &now_ms.to_string())?;
                             now_ms
                         }
                     };
-                    if now_ms - since >= GAP_PATIENCE_MS {
+                    if now_ms.saturating_sub(since) >= GAP_PATIENCE_MS {
                         report.paused.get_or_insert(Pause::Returning(ReturnReason::Gap { device: other.clone() }));
                     }
                     continue;
@@ -443,8 +491,10 @@ impl Engine {
             }
             let approved: u64 = store.sync_state(&format!("brake_ok:{other}"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
             let mut removals = 0;
-            while numbers.binary_search(&(seen + 1)).is_ok() {
-                let n = seen + 1;
+            while let Some(n) = seen.checked_add(1) {
+                if numbers.binary_search(&n).is_err() {
+                    break;
+                }
                 let Ok(bytes) = self.layout.read(&self.layout.change_file(&other, n)) else { break };
                 let Ok(plain) = self.key.decrypt(&bytes) else {
                     report.unreadable.push((other.clone(), n));
@@ -462,6 +512,12 @@ impl Engine {
                     }
                 };
                 if file.history != self.history {
+                    break;
+                }
+                // Bind ciphertext contents to the device directory and sequence number: prevents
+                // ciphertext substitution/replay from silently advancing `seen`.
+                if file.device != other || file.number != n {
+                    report.unreadable.push((other.clone(), n));
                     break;
                 }
                 removals += count_removals(&file.changes);
@@ -483,10 +539,13 @@ impl Engine {
     }
 
     /// The first device to see a removal mark deletes the removed device's folder.
-    fn forget_removed(&self) -> Result<()> {
-        for removed in self.removed_devices()? {
-            let dir = self.layout.device_dir(&removed);
-            if removed != self.device && self.layout.is_dir(&dir) {
+    fn forget_removed_with(&self, removed: &HashSet<String>) -> Result<()> {
+        for removed in removed {
+            if !valid_id(removed) {
+                continue;
+            }
+            let dir = self.layout.device_dir(removed);
+            if *removed != self.device && self.layout.is_dir(&dir) {
                 self.layout.remove_dir(&dir)?;
             }
         }
@@ -495,7 +554,11 @@ impl Engine {
 
     fn device_file(&self, device: &str) -> Option<DeviceFile> {
         let bytes = self.layout.read(&self.layout.device_file(device)).ok()?;
-        DeviceFile::from_bytes(&self.key.decrypt(&bytes).ok()?).ok()
+        let file = DeviceFile::from_bytes(&self.key.decrypt(&bytes).ok()?).ok()?;
+        if file.device.as_deref().is_some_and(|d| d != device) || file.history.as_deref().is_some_and(|h| h != self.history) {
+            return None;
+        }
+        Some(file)
     }
 
     /// Says how far this device has read; written when that changed, or hourly.
@@ -503,11 +566,20 @@ impl Engine {
         let seen = seen_map(store.conn())?;
         let seen_text = serde_json::to_string(&seen)?;
         let last_ms: i64 = store.sync_state("device_file_ms")?.and_then(|s| s.parse().ok()).unwrap_or(0);
-        let fresh = store.sync_state("device_file_seen")?.as_deref() == Some(seen_text.as_str()) && now_ms - last_ms < HOURLY_MS;
-        if fresh && self.layout.read(&self.layout.device_file(&self.device)).is_ok() {
+        let fresh = store.sync_state("device_file_seen")?.as_deref() == Some(seen_text.as_str())
+            && now_ms >= last_ms
+            && now_ms.saturating_sub(last_ms) < HOURLY_MS;
+        if fresh && self.layout.exists(&self.layout.device_file(&self.device)) {
             return Ok(());
         }
-        let file = DeviceFile { version: VERSION, name: self.name.clone(), active_ms: now_ms, seen };
+        let file = DeviceFile {
+            version: VERSION,
+            device: Some(self.device.clone()),
+            history: Some(self.history.clone()),
+            name: self.name.clone(),
+            active_ms: now_ms,
+            seen,
+        };
         self.layout.write(&self.layout.device_file(&self.device), &self.key.encrypt(&file.to_bytes())?)?;
         store.set_sync_state("device_file_ms", &now_ms.to_string())?;
         store.set_sync_state("device_file_seen", &seen_text)?;
@@ -515,26 +587,35 @@ impl Engine {
     }
 
     fn write_checkpoint(&self, store: &Store) -> Result<()> {
-        let conn = store.conn();
-        let tombstones: BTreeMap<String, Stamp> = conn
-            .prepare("SELECT uid, stamp FROM tombstone")?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .filter_map(|row| row.ok())
-            .filter_map(|(uid, stamp)| Some((uid, stamp.parse().ok()?)))
-            .collect();
-        let pending: Vec<Change> = conn
-            .prepare("SELECT line FROM pending ORDER BY seq")?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .filter_map(|line| serde_json::from_str(&line.ok()?).ok())
-            .collect();
-        let mut covers = seen_map(conn)?;
-        covers.insert(self.device.clone(), written(store)?);
+        let (tombstones, pending, covers, items) = store.in_read_tx(|| {
+            let conn = store.conn();
+            let tomb_rows: Vec<(String, String)> = conn
+                .prepare("SELECT uid, stamp FROM tombstone")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let tombstones: BTreeMap<String, Stamp> = tomb_rows
+                .into_iter()
+                .filter_map(|(uid, stamp)| Some((uid, stamp.parse().ok()?)))
+                .collect();
+            let pending_rows: Vec<String> = conn
+                .prepare("SELECT line FROM pending ORDER BY seq")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let pending: Vec<Change> = pending_rows
+                .into_iter()
+                .filter_map(|line| serde_json::from_str(&line).ok())
+                .collect();
+            let mut covers = seen_map(conn)?;
+            covers.insert(self.device.clone(), written(store)?);
+            let items = apply::items(store)?;
+            Ok((tombstones, pending, covers, items))
+        })?;
         let checkpoint = Checkpoint {
             version: VERSION,
             history: self.history.clone(),
             device: self.device.clone(),
             covers,
-            items: apply::items(store)?,
+            items,
             tombstones,
             pending,
         };
@@ -548,6 +629,8 @@ impl Engine {
 struct RemovalMark {
     version: u32,
     history: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remover: Option<String>,
     removed: String,
     at_ms: i64,
 }
@@ -578,12 +661,11 @@ fn written(store: &Store) -> Result<u64> {
 }
 
 fn seen_map(conn: &Connection) -> Result<BTreeMap<String, u64>> {
-    Ok(conn
+    let rows: Vec<(String, String)> = conn
         .prepare("SELECT substr(key, 6), value FROM sync_state WHERE key LIKE 'seen:%'")?
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .filter_map(|row| row.ok())
-        .filter_map(|(device, n)| Some((device, n.parse().ok()?)))
-        .collect())
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows.into_iter().filter_map(|(device, n)| Some((device, n.parse().ok()?))).collect())
 }
 
 /// Deletions, and to-dos moved to the Trash, completed or canceled.
@@ -593,7 +675,7 @@ fn count_removals(changes: &[Change]) -> usize {
         .filter(|c| c.kind == Kind::Task)
         .filter(|c| {
             c.op == Op::Delete
-                || c.fields.get("trashed").and_then(Value::as_i64) == Some(1)
+                || c.fields.get("trashed").is_some_and(|v| v.as_i64() == Some(1) || v.as_bool() == Some(true))
                 || c.fields.get("status").and_then(Value::as_i64).is_some_and(|s| s != 0)
         })
         .count()
@@ -614,49 +696,64 @@ fn entity_kind(entity: &str) -> Option<Kind> {
 /// or the fields that changed); what is gone, as a delete. omatodo's automatic changes are stamped
 /// from what caused them, so a person's edit elsewhere always wins.
 fn compose(conn: &Connection, rows: &[OutboxRow], hlc: &mut Hlc, now_ms: i64) -> Result<Vec<Change>> {
-    let mut order: Vec<(String, String)> = Vec::new();
+    let mut order: Vec<(&str, &str)> = Vec::new();
+    let mut groups: HashMap<(&str, &str), Vec<&OutboxRow>> = HashMap::new();
     for row in rows {
-        if let Some(uid) = &row.uid {
-            let key = (row.entity.clone(), uid.clone());
-            if !order.contains(&key) {
-                order.push(key);
-            }
+        if let Some(uid) = row.uid.as_deref() {
+            let key = (row.entity.as_str(), uid);
+            groups
+                .entry(key)
+                .or_insert_with(|| {
+                    order.push(key);
+                    Vec::new()
+                })
+                .push(row);
         }
     }
     let mut changes = Vec::new();
     for (entity, uid) in order {
-        let Some(kind) = entity_kind(&entity) else { continue };
-        let group: Vec<&OutboxRow> = rows.iter().filter(|r| r.entity == entity && r.uid.as_deref() == Some(uid.as_str())).collect();
+        let Some(kind) = entity_kind(entity) else { continue };
+        let Some(group) = groups.get(&(entity, uid)) else { continue };
         let derived = group.iter().all(|r| r.derived);
         let stamp = |hlc: &mut Hlc, conn: &Connection| -> Result<Stamp> {
-            if derived { Ok(derived_from(&cause(conn, kind, &uid)?)) } else { Ok(hlc.next(now_ms)) }
+            if derived { Ok(derived_from(&cause(conn, kind, uid)?)) } else { Ok(hlc.next(now_ms)) }
         };
         if kind == Kind::Link {
-            let present = link_present(conn, &uid)?;
+            let present = link_present(conn, uid)?;
             let fields = Map::from_iter([(PRESENT.to_string(), json!(present))]);
-            changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Update, fields, base_notes: None });
+            changes.push(Change { stamp: stamp(hlc, conn)?, uid: uid.to_string(), kind, op: Op::Update, fields, base_notes: None });
             continue;
         }
         let table = apply::table_of(kind);
-        let Some(id) = apply::id_of(conn, table, &uid)? else {
+        let Some(id) = apply::id_of(conn, table, uid)? else {
             if group.iter().any(|r| r.op == "delete") {
-                changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Delete, fields: Map::new(), base_notes: None });
+                changes.push(Change { stamp: stamp(hlc, conn)?, uid: uid.to_string(), kind, op: Op::Delete, fields: Map::new(), base_notes: None });
             }
             continue;
         };
         let now = apply::fields_now(conn, table, id)?;
         if group.iter().any(|r| r.op == "create") {
-            changes.push(Change { stamp: stamp(hlc, conn)?, uid, kind, op: Op::Create, fields: now, base_notes: None });
+            changes.push(Change { stamp: stamp(hlc, conn)?, uid: uid.to_string(), kind, op: Op::Create, fields: now, base_notes: None });
             continue;
+        }
+        let mut person_fields: HashSet<&str> = HashSet::new();
+        for row in group {
+            if !row.derived
+                && let Some(field) = row.field.as_deref()
+            {
+                person_fields.insert(super::format::field_name(field));
+            }
         }
         // Fields a person changed go out now; fields only omatodo changed go out as consequences.
         for automatic in [false, true] {
             let mut fields = Map::new();
-            for row in &group {
+            for row in group {
                 let Some(field) = row.field.as_deref() else { continue };
                 let field = super::format::field_name(field);
-                let by_person = group.iter().any(|r| r.field.as_deref().map(super::format::field_name) == Some(field) && !r.derived);
-                if by_person != automatic && let Some(value) = now.get(field) {
+                let by_person = person_fields.contains(field);
+                if by_person != automatic
+                    && let Some(value) = now.get(field)
+                {
                     fields.insert(field.to_string(), value.clone());
                 }
             }
@@ -668,8 +765,8 @@ fn compose(conn: &Connection, rows: &[OutboxRow], hlc: &mut Hlc, now_ms: i64) ->
             } else {
                 None
             };
-            let stamp = if automatic { derived_from(&cause(conn, kind, &uid)?) } else { hlc.next(now_ms) };
-            changes.push(Change { stamp, uid: uid.clone(), kind, op: Op::Update, fields, base_notes });
+            let stamp = if automatic { derived_from(&cause(conn, kind, uid)?) } else { hlc.next(now_ms) };
+            changes.push(Change { stamp, uid: uid.to_string(), kind, op: Op::Update, fields, base_notes });
         }
     }
     Ok(changes)
@@ -1210,5 +1307,34 @@ mod tests {
         let key = FolderKey::from_secret(&f.secret).unwrap();
         write_atomic(&f.layout.sealed_history(), &key.encrypt(b"H2").unwrap()).unwrap();
         assert_eq!(ea.sync_once(&a, T + 2000).unwrap().paused, Some(Pause::Returning(ReturnReason::NewHistory)));
+    }
+
+    #[test]
+    fn swapped_change_file_is_rejected_without_advancing_seen() {
+        let f = folder();
+        let (a, mut ea) = device(&f, "A");
+        let (b, mut eb) = device(&f, "B");
+        add(&a, "Real");
+        ea.sync_once(&a, T).unwrap();
+        let raw = std::fs::read(f.layout.change_file("A", 1)).unwrap();
+        // Copy A's file #1 as A's file #2 and as C's file #1 (ciphertext substitution).
+        write_atomic(&f.layout.change_file("A", 2), &raw).unwrap();
+        write_atomic(&f.layout.change_file("C", 1), &raw).unwrap();
+        let report = eb.sync_once(&b, T + 1000).unwrap();
+        assert_eq!(titles(&b), ["Real"]);
+        assert!(report.unreadable.contains(&("A".to_string(), 2)));
+        assert!(report.unreadable.contains(&("C".to_string(), 1)));
+        assert_eq!(b.sync_state("seen:A").unwrap().as_deref(), Some("1"));
+        assert_eq!(b.sync_state("seen:C").unwrap(), None);
+    }
+
+    #[test]
+    fn path_traversal_device_ids_are_rejected() {
+        assert!(!super::super::folder::valid_id(""));
+        assert!(!super::super::folder::valid_id("."));
+        assert!(!super::super::folder::valid_id(".."));
+        assert!(!super::super::folder::valid_id("../evil"));
+        assert!(!super::super::folder::valid_id("a/b"));
+        assert!(super::super::folder::valid_id("Device_1-ok"));
     }
 }

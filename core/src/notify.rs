@@ -1,11 +1,13 @@
 //! What is due to be said now: each reminder whose time has come, and once a day the deadlines due
 //! today or earlier. How it is said is each app's (a desktop notification, a phone notification).
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use chrono::{NaiveDateTime, NaiveTime};
 
 use crate::domain::day;
-use crate::domain::task::{Status, Task};
+use crate::domain::task::{Kind, Status, Task};
 use crate::store::Store;
 
 /// What the person asked to be told.
@@ -35,6 +37,22 @@ pub enum Sent {
 /// The `setting` key holding the day the deadline notification was last sent.
 const DEADLINES_SENT_ON: &str = crate::store::NOTICE_SENT_KEY;
 
+fn inactive_projects(tasks: &[Task]) -> HashSet<i64> {
+    tasks
+        .iter()
+        .filter(|t| t.kind == Kind::Project && (t.trashed || t.status != Status::Open))
+        .map(|t| t.id)
+        .collect()
+}
+
+fn active_for_notice(task: &Task, inactive: &HashSet<i64>) -> bool {
+    task.kind != Kind::Heading
+        && task.status == Status::Open
+        && !task.trashed
+        && !task.is_template()
+        && task.project.is_none_or(|p| !inactive.contains(&p))
+}
+
 /// What is due now, as the settings allow: each reminder whose time has come, and once a day
 /// (at or after `deadline_time`) one notice listing open to-dos due today or earlier.
 pub fn due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) -> Result<Vec<Notice>> {
@@ -48,10 +66,11 @@ pub fn due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) -> Resu
     }
     let sent_today = store.get_setting(DEADLINES_SENT_ON)?.as_deref() == Some(day::to_text(today).as_str());
     if settings.deadlines && now.time() >= settings.deadline_time && !sent_today {
-        let mut overdue: Vec<Task> = store
-            .all_tasks()?
+        let tasks = store.all_tasks()?;
+        let inactive = inactive_projects(&tasks);
+        let mut overdue: Vec<Task> = tasks
             .into_iter()
-            .filter(|t| t.status == Status::Open && !t.trashed && !t.is_template() && t.deadline.is_some_and(|d| d <= today))
+            .filter(|t| active_for_notice(t, &inactive) && t.deadline.is_some_and(|d| d <= today))
             .collect();
         overdue.sort_by_key(|t| (t.deadline, t.id));
         if !overdue.is_empty() {
@@ -71,24 +90,48 @@ pub fn due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) -> Resu
 /// Returns how many were sent.
 pub fn deliver(store: &Store, settings: &NoticeSettings, now: NaiveDateTime, mut send: impl FnMut(&str, &str) -> bool) -> Result<usize> {
     let today = now.date();
-    // Holding the write lock from reading what is due to recording it as sent: another process
-    // delivering at the same moment (the window and the timer) waits, then finds it sent.
-    let tx = store.write_tx()?;
-    let mut count = 0;
-    for notice in due(store, settings, now)? {
-        if !send(&notice.title, &notice.body) {
-            continue;
-        }
-        match notice.sent {
-            Sent::Reminder(id) => store.mark_reminded(id, today)?,
-            Sent::Deadlines => store.set_setting(DEADLINES_SENT_ON, &day::to_text(today))?,
-        }
-        count += 1;
+    let today_text = day::to_text(today);
+    // Claim due notices inside a short write transaction so concurrent processes never double-send
+    // and external notification I/O never holds the SQLite write lock.
+    enum Prev {
+        Reminder(i64, Option<day::Day>),
+        Deadlines(Option<String>),
     }
-    tx.commit()?;
+    let claimed: Vec<(Notice, Prev)> = store.in_write_tx(|| {
+        let notices = due(store, settings, now)?;
+        let mut out = Vec::with_capacity(notices.len());
+        for notice in notices {
+            let prev = match notice.sent {
+                Sent::Reminder(id) => {
+                    let was = store.reminded_on(id)?;
+                    store.mark_reminded(id, today)?;
+                    Prev::Reminder(id, was)
+                }
+                Sent::Deadlines => {
+                    let was = store.get_setting(DEADLINES_SENT_ON)?;
+                    store.set_setting(DEADLINES_SENT_ON, &today_text)?;
+                    Prev::Deadlines(was)
+                }
+            };
+            out.push((notice, prev));
+        }
+        Ok(out)
+    })?;
+    let mut count = 0;
+    for (notice, prev) in claimed {
+        if send(&notice.title, &notice.body) {
+            count += 1;
+        } else {
+            // Delivery failed: release the claim so a later tick can retry.
+            let _ = store.in_write_tx(|| match prev {
+                Prev::Reminder(id, was) => store.set_reminded_on(id, was),
+                Prev::Deadlines(Some(was)) => store.set_setting(DEADLINES_SENT_ON, &was),
+                Prev::Deadlines(None) => store.delete_setting(DEADLINES_SENT_ON),
+            });
+        }
+    }
     Ok(count)
 }
-
 
 /// Records that a notice went out, so it isn't given again (a reminder once per day it is due).
 pub fn mark_sent(store: &Store, sent: Sent, today: day::Day) -> Result<()> {
@@ -101,6 +144,11 @@ pub fn mark_sent(store: &Store, sent: Sent, today: day::Day) -> Result<()> {
 /// When something next becomes due after `now` (a reminder's time, or the day's deadline notice),
 /// for a phone to wake at; none when nothing is waiting.
 pub fn next_due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) -> Result<Option<NaiveDateTime>> {
+    if !settings.reminders && !settings.deadlines {
+        return Ok(None);
+    }
+    let tasks = store.all_tasks()?;
+    let inactive = inactive_projects(&tasks);
     let mut next: Option<NaiveDateTime> = None;
     let mut consider = |at: NaiveDateTime| {
         if at > now && next.is_none_or(|n| at < n) {
@@ -108,8 +156,8 @@ pub fn next_due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) ->
         }
     };
     if settings.reminders {
-        for task in store.all_tasks()? {
-            if task.status != Status::Open || task.trashed || task.is_template() {
+        for task in &tasks {
+            if !active_for_notice(task, &inactive) {
                 continue;
             }
             if let (Some(day), Some(time)) = (task.start_date, task.reminder)
@@ -122,9 +170,20 @@ pub fn next_due(store: &Store, settings: &NoticeSettings, now: NaiveDateTime) ->
     if settings.deadlines {
         let today = now.date();
         let sent_today = store.get_setting(DEADLINES_SENT_ON)?.as_deref() == Some(day::to_text(today).as_str());
-        let open_deadline = store.all_tasks()?.iter().any(|t| t.status == Status::Open && !t.trashed && !t.is_template() && t.deadline.is_some());
-        if open_deadline {
-            let first = if sent_today || now.time() >= settings.deadline_time { today.succ_opt().unwrap_or(today) } else { today };
+        let earliest_deadline = tasks
+            .iter()
+            .filter(|t| active_for_notice(t, &inactive))
+            .filter_map(|t| t.deadline)
+            .min();
+        if let Some(earliest) = earliest_deadline {
+            let mut first = if sent_today || now.time() >= settings.deadline_time {
+                today.succ_opt().unwrap_or(today)
+            } else {
+                today
+            };
+            if earliest > first {
+                first = earliest;
+            }
             consider(first.and_time(settings.deadline_time));
         }
     }

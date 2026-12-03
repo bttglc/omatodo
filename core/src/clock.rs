@@ -17,14 +17,19 @@ impl Clock {
 
     /// A clock that reads `start` now and keeps ticking in real time.
     pub fn starting_at(start: NaiveDateTime) -> Clock {
-        let start = start.and_local_timezone(Local).earliest().unwrap_or_else(Local::now);
-        Clock { shift: start - Local::now() }
+        let resolved = start
+            .and_local_timezone(Local)
+            .earliest()
+            .or_else(|| (start + Duration::hours(1)).and_local_timezone(Local).earliest())
+            .unwrap_or_else(Local::now);
+        Clock { shift: resolved - Local::now() }
     }
 
     pub fn from_env() -> Result<Clock, String> {
         match std::env::var(OVERRIDE_VAR) {
             Ok(text) => Ok(Clock::starting_at(parse_override(&text)?)),
-            Err(_) => Ok(Clock::real()),
+            Err(std::env::VarError::NotPresent) => Ok(Clock::real()),
+            Err(std::env::VarError::NotUnicode(_)) => Err(format!("{OVERRIDE_VAR} is not valid UTF-8")),
         }
     }
 

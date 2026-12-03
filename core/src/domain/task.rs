@@ -120,7 +120,15 @@ impl ListId {
 
     /// Position in the sidebar and jump key (1-7).
     pub fn number(self) -> u8 {
-        ListId::ALL.iter().position(|l| *l == self).unwrap() as u8 + 1
+        match self {
+            ListId::Inbox => 1,
+            ListId::Today => 2,
+            ListId::Upcoming => 3,
+            ListId::Anytime => 4,
+            ListId::Someday => 5,
+            ListId::Logbook => 6,
+            ListId::Trash => 7,
+        }
     }
 }
 

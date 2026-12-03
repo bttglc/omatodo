@@ -120,7 +120,10 @@ pub struct Moment {
 
 impl Moment {
     fn offset(&self) -> FixedOffset {
-        FixedOffset::east_opt(self.offset_minutes * 60).unwrap_or(FixedOffset::east_opt(0).expect("zero offset"))
+        self.offset_minutes
+            .checked_mul(60)
+            .and_then(FixedOffset::east_opt)
+            .unwrap_or_else(|| FixedOffset::east_opt(0).expect("zero offset"))
     }
 
     fn today(&self) -> Day {
@@ -362,9 +365,11 @@ struct Inner {
     paused: Option<Pause>,
     /// Each step back: only the rows it changed.
     undo: Vec<Delta>,
-    /// The palettes to draw with, kept until a sync round, a choice or a setup change (reading them
-    /// means opening every computer's theme file in the folder).
+    /// The palettes to draw with, kept until a sync round brings changes (or periodically), a
+    /// choice or a setup change (reading them means opening every computer's theme file).
     palettes: Option<Palettes>,
+    /// Timestamp (`at.ms`) when `palettes` was last refreshed from the sync folder.
+    palettes_checked_ms: i64,
 }
 
 impl Inner {
@@ -410,8 +415,7 @@ impl Inner {
     /// project, its day in Upcoming), first under a heading or on a day, or at the top or end.
     fn place_at(&self, place: Place, id: i64, position: &Insert, at: Moment) -> Outcome<()> {
         let (store, now) = (&self.store, at.seconds());
-        let task = |id: i64| -> Outcome<Option<omatodo_core::domain::task::Task>> { Ok(store.all_tasks()?.into_iter().find(|t| t.id == id)) };
-        let Some(moving) = task(id)? else { return Ok(()) };
+        let Some(moving) = store.find_task(id)? else { return Ok(()) };
         if matches!(position, Insert::After { id: anchor } if *anchor == id) {
             return Ok(());
         }
@@ -419,8 +423,8 @@ impl Inner {
         let (heading, day) = match (position, place) {
             (Insert::Heading { id: heading }, _) => (Some(Some(*heading)), None),
             (Insert::Day { day }, _) => (None, Some(day::from_text(day).ok_or_else(|| failed("not a day"))?)),
-            (Insert::After { id: anchor }, Place::Project(_)) => (task(*anchor)?.map(|a| a.heading), None),
-            (Insert::After { id: anchor }, Place::List(omatodo_core::domain::task::ListId::Upcoming)) => (None, task(*anchor)?.and_then(|a| a.start_date)),
+            (Insert::After { id: anchor }, Place::Project(_)) => (store.find_task(*anchor)?.map(|a| a.heading), None),
+            (Insert::After { id: anchor }, Place::List(omatodo_core::domain::task::ListId::Upcoming)) => (None, store.find_task(*anchor)?.and_then(|a| a.start_date)),
             (Insert::Top, Place::Project(_)) => (Some(None), None),
             _ => (None, None),
         };
@@ -543,7 +547,7 @@ pub struct Omatodo {
 }
 
 fn ago(now_ms: i64, then_ms: i64) -> String {
-    let minutes = (now_ms - then_ms).max(0) / 60_000;
+    let minutes = now_ms.saturating_sub(then_ms).max(0) / 60_000;
     match minutes {
         0 => "just now".to_string(),
         1..=59 => format!("{minutes} min ago"),
@@ -577,6 +581,7 @@ impl Omatodo {
             paused: None,
             undo: Vec::new(),
             palettes: None,
+            palettes_checked_ms: 0,
         };
         inner.copied = inner.here().is_copied()?;
         if !inner.copied {
@@ -601,7 +606,11 @@ impl Omatodo {
             _ => (today_place, None),
         };
         let screen = rows::screen(shown, tag, &world, &ctx, at.offset());
-        let today = rows::screen(today_place, None, &world, &ctx, at.offset());
+        let today = if shown == today_place && tag.is_none() {
+            screen.clone()
+        } else {
+            rows::screen(today_place, None, &world, &ctx, at.offset())
+        };
         let next_alarm = notify::next_due(&inner.store, &inner.notices(), at.local())?.map(|local| local.format("%Y-%m-%dT%H:%M").to_string());
         Ok(Refreshed { places, screen, today, palettes: inner.palettes(), next_alarm, sync: inner.setup() })
     }
@@ -630,17 +639,20 @@ impl Omatodo {
     /// `cursor` is a UTF-16 index (hints follow the word being typed).
     pub fn preview(&self, line: String, cursor: u32, place: String, at: Moment) -> Outcome<LinePreview> {
         let place = rows::parse_place(&place).unwrap_or(Place::List(omatodo_core::domain::task::ListId::Inbox));
-        self.line_preview(&line, cursor, at, |parsed, world| meaning(parsed, place, world, at.today(), None))
+        let inner = self.lock();
+        let world = load_world(&inner.store)?;
+        Ok(Self::line_preview(&inner, &world, &line, cursor, at, |parsed, world| meaning(parsed, place, world, at.today(), None)))
     }
 
     /// What an opened to-do's edited title means, as `preview` says a new line's; nothing for a
     /// title that is only text (a project's or a repeat's).
     pub fn edit_preview(&self, id: i64, line: String, cursor: u32, at: Moment) -> Outcome<LinePreview> {
-        let reads = load_world(&self.lock().store)?.task(id).is_some_and(capture::edit_reads_line);
-        if !reads {
+        let inner = self.lock();
+        let world = load_world(&inner.store)?;
+        if !world.task(id).is_some_and(capture::edit_reads_line) {
             return Ok(LinePreview { spans: Vec::new(), help: String::new(), choices: Vec::new() });
         }
-        self.line_preview(&line, cursor, at, |parsed, world| capture::edit_meaning(parsed, world, at.today(), None))
+        Ok(Self::line_preview(&inner, &world, &line, cursor, at, |parsed, world| capture::edit_meaning(parsed, world, at.today(), None)))
     }
 
     /// Saves an opened to-do's edited title, read as a new line is (see `capture::edit`).
@@ -651,7 +663,7 @@ impl Omatodo {
         Ok(match edited {
             Edited::Done => {
                 inner.keep(snapshot);
-                let title = load_world(&inner.store)?.task(id).map(|t| t.title.clone()).unwrap_or_default();
+                let title = inner.store.find_task(id)?.map(|t| t.title).unwrap_or_default();
                 EditResult::Done { title }
             }
             Edited::Ask(question) => EditResult::Ask { question },
@@ -757,13 +769,18 @@ impl Omatodo {
         };
         let result = engine.sync_once(&inner.store, at.ms);
         inner.engine = Some(engine);
-        inner.palettes = None;
         let report = match result {
             Ok(report) => report,
             Err(e) => return Ok(SyncReport { sent: 0, applied: 0, problem: Some(format!("Sync failed: {e:#}")), question: None }),
         };
         if report.applied > 0 {
             inner.undo.clear();
+        }
+        // Re-reading theme files hits SAF Binder IPC for every computer; refresh when changes
+        // arrived, palettes haven't loaded yet, or 5 minutes have passed.
+        if report.applied > 0 || inner.palettes.is_none() || at.ms.saturating_sub(inner.palettes_checked_ms) >= 5 * 60_000 {
+            inner.palettes = None;
+            inner.palettes_checked_ms = at.ms;
         }
         let mut problems: Vec<String> = Vec::new();
         match &report.paused {
@@ -800,9 +817,16 @@ impl Omatodo {
             (Some(Pause::Returning(_)), "u" | "m") => {
                 let choice = if key == "u" { ReturnChoice::CatchUp } else { ReturnChoice::Merge };
                 let Some(engine) = inner.engine.take() else { return Ok(()) };
-                let engine = inner.here().resolve_return(engine, choice, at.ms)?;
-                inner.engine = Some(engine);
-                inner.undo.clear();
+                match inner.here().resolve_return(engine, choice, at.ms) {
+                    Ok(engine) => {
+                        inner.engine = Some(engine);
+                        inner.undo.clear();
+                    }
+                    Err(e) => {
+                        inner.engine = inner.here().open().ok().flatten();
+                        return Err(e.into());
+                    }
+                }
             }
             (Some(Pause::MassChange { device, .. }), "a") => {
                 if let Some(engine) = &inner.engine {
@@ -843,8 +867,11 @@ impl Omatodo {
     /// Stops syncing on this phone (its folder and key are removed; the list stays).
     pub fn sync_leave(&self) -> Outcome<()> {
         let mut inner = self.lock();
-        if let Some(engine) = inner.engine.take() {
-            inner.here().leave(engine)?;
+        if let Some(engine) = inner.engine.take()
+            && let Err(e) = inner.here().leave(engine)
+        {
+            inner.engine = inner.here().open().ok().flatten();
+            return Err(e.into());
         }
         inner.palettes = None;
         Ok(())
@@ -971,7 +998,7 @@ impl Omatodo {
             when,
             deadline: task.deadline.map(|d| day_words(d, today)),
             tags: world.tags_of(id).into_iter().map(|t| t.title.clone()).collect(),
-            checklist: world.checklist(id).into_iter().map(|c| ChecklistRow { id: c.id, title: c.title.clone(), done: c.done }).collect(),
+            checklist: world.checklist(id).iter().map(|c| ChecklistRow { id: c.id, title: c.title.clone(), done: c.done }).collect(),
             place: rows::place_id(home),
             place_title: place_title(&world, home),
             is_project: task.kind == Kind::Project,
@@ -1009,7 +1036,7 @@ impl Omatodo {
     pub fn set_when_choice(&self, ids: Vec<i64>, choice: WhenChoice, at: Moment) -> Outcome<()> {
         let when = match choice {
             WhenChoice::Today => When::Today,
-            WhenChoice::Tomorrow => When::Date(at.today() + chrono::Duration::days(1)),
+            WhenChoice::Tomorrow => When::Date(at.today().checked_add_days(chrono::Days::new(1)).ok_or_else(|| failed("date out of range"))?),
             WhenChoice::Anytime => When::Anytime,
             WhenChoice::Someday => When::Someday,
             WhenChoice::Date { day } => When::Date(day::from_text(&day).ok_or_else(|| failed("not a day"))?),
@@ -1063,7 +1090,10 @@ impl Omatodo {
             Some(("heading", id)) => Destination::Heading(number(id)?),
             _ => return Err(failed("no such place")),
         };
-        self.change(|store, _, _| ids.iter().try_for_each(|id| store.move_task(*id, destination, at.seconds())), at)
+        self.change(
+            |store, _, _| store.in_write_tx(|| ids.iter().try_for_each(|id| store.move_task(*id, destination, at.seconds()))),
+            at,
+        )
     }
 
     /// Completes several to-dos at once (projects with their contents), or reopens them when all
@@ -1106,7 +1136,7 @@ impl Omatodo {
             kind: Kind::Heading,
             project: Some(project),
             start: Start::Anytime,
-            index: last.map_or(0, |i| i + INDEX_STEP),
+            index: last.map_or(0, |i| i.saturating_add(INDEX_STEP)),
             now: at.seconds(),
             ..NewTask::default()
         })?;
@@ -1181,12 +1211,24 @@ impl Omatodo {
             .filter_map(|item| {
                 let hidden = if further { item.search.as_str() } else { "" };
                 let (score, lit) = fuzzy::rank(&query, &item.label, &item.hint, hidden)?;
-                let utf16 = |n: usize| item.label.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
+                let mut lit_u16 = Vec::with_capacity(lit.len());
+                let mut lit_iter = lit.into_iter().peekable();
+                let mut u16_pos: u32 = 0;
+                for (char_idx, ch) in item.label.chars().enumerate() {
+                    while lit_iter.peek() == Some(&char_idx) {
+                        lit_u16.push(u16_pos);
+                        lit_iter.next();
+                    }
+                    if lit_iter.peek().is_none() {
+                        break;
+                    }
+                    u16_pos = u16_pos.saturating_add(ch.len_utf16() as u32);
+                }
                 let (target, select) = match item.target {
                     find::Target::Place(place, select) => (rows::place_id(place), select),
                     find::Target::Tag(tag) => (format!("tag:{tag}"), None),
                 };
-                Some((score, FindRow { lit: lit.into_iter().map(utf16).collect(), label: item.label, hint: item.hint, target, select }))
+                Some((score, FindRow { lit: lit_u16, label: item.label, hint: item.hint, target, select }))
             })
             .collect();
         found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
@@ -1205,16 +1247,20 @@ impl Omatodo {
     /// The notices due now, each given once (marked as given).
     pub fn ring(&self, at: Moment) -> Outcome<Vec<NoticeView>> {
         let inner = self.lock();
-        let due = notify::due(&inner.store, &inner.notices(), at.local())?;
-        let mut views = Vec::new();
-        for notice in due {
-            notify::mark_sent(&inner.store, notice.sent, at.today())?;
-            let id = match notice.sent {
-                notify::Sent::Reminder(id) => Some(id),
-                notify::Sent::Deadlines => None,
-            };
-            views.push(NoticeView { title: notice.title, body: notice.body, id });
-        }
+        let notices = inner.notices();
+        let views = inner.store.in_write_tx(|| {
+            let due = notify::due(&inner.store, &notices, at.local())?;
+            let mut views = Vec::with_capacity(due.len());
+            for notice in due {
+                notify::mark_sent(&inner.store, notice.sent, at.today())?;
+                let id = match notice.sent {
+                    notify::Sent::Reminder(id) => Some(id),
+                    notify::Sent::Deadlines => None,
+                };
+                views.push(NoticeView { title: notice.title, body: notice.body, id });
+            }
+            Ok(views)
+        })?;
         Ok(views)
     }
 }
@@ -1250,15 +1296,18 @@ impl Omatodo {
             DayOrder::MonthDayYear => "mdy",
         };
         let on = |b: bool| if b { "on" } else { "off" };
-        for (key, value) in [
-            ("logbook", if settings.logbook == LogbookChoice::Daily { "daily" } else { "soon" }),
-            ("date_order", order),
-            ("reminders", on(settings.reminders)),
-            ("deadlines", on(settings.deadlines)),
-            ("deadline_time", settings.deadline_time.as_str()),
-        ] {
-            inner.store.set_setting(&format!("phone_{key}"), value)?;
-        }
+        inner.store.in_write_tx(|| {
+            for (key, value) in [
+                ("logbook", if settings.logbook == LogbookChoice::Daily { "daily" } else { "soon" }),
+                ("date_order", order),
+                ("reminders", on(settings.reminders)),
+                ("deadlines", on(settings.deadlines)),
+                ("deadline_time", settings.deadline_time.as_str()),
+            ] {
+                inner.store.set_setting(&format!("phone_{key}"), value)?;
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -1282,7 +1331,7 @@ impl Omatodo {
             title: title.trim().to_string(),
             area,
             start: Start::Anytime,
-            index: last.map_or(0, |i| i + INDEX_STEP),
+            index: last.map_or(0, |i| i.saturating_add(INDEX_STEP)),
             now: at.seconds(),
             ..NewTask::default()
         })?;
@@ -1447,12 +1496,9 @@ impl Omatodo {
     /// Runs a change with the lists as they are now, keeping the list as it was for undo.
     /// What a typed line means: its colored parts, the line under it, and names to tap.
     /// `cursor` is a UTF-16 index (hints follow the word being typed).
-    fn line_preview(&self, line: &str, cursor: u32, at: Moment, meaning: impl Fn(&title::ParsedTitle, &World) -> Option<String>) -> Outcome<LinePreview> {
-        let line = line.to_string();
-        let inner = self.lock();
-        let world = load_world(&inner.store)?;
-        let places = Places::from_world(&world);
-        let parsed = title::parse(&line, &places, at.today(), inner.date_order());
+    fn line_preview(inner: &Inner, world: &World, line: &str, cursor: u32, at: Moment, meaning: impl Fn(&title::ParsedTitle, &World) -> Option<String>) -> LinePreview {
+        let places = Places::from_world(world);
+        let parsed = title::parse(line, &places, at.today(), inner.date_order());
         let utf16 = |byte: usize| line[..byte.min(line.len())].encode_utf16().count() as u32;
         let spans = parsed
             .spans
@@ -1469,7 +1515,15 @@ impl Omatodo {
                 .to_string(),
             })
             .collect();
-        let byte = line.char_indices().map(|(i, _)| i).chain([line.len()]).find(|i| line[..*i].encode_utf16().count() as u32 >= cursor).unwrap_or(line.len());
+        let mut u16_pos: u32 = 0;
+        let mut byte = line.len();
+        for (i, ch) in line.char_indices() {
+            if u16_pos >= cursor {
+                byte = i;
+                break;
+            }
+            u16_pos = u16_pos.saturating_add(ch.len_utf16() as u32);
+        }
         let before = &line[..byte];
         // The word at the cursor completes to these names (the computer's Tab), each a tap; they
         // replace the line's hint. Else a likely typo's name, a tap away.
@@ -1492,13 +1546,13 @@ impl Omatodo {
             }));
         }
         let help = if names.is_empty() {
-            phone_words(title::Help::pick(before, &places, meaning(&parsed, &world)).text())
+            phone_words(title::Help::pick(before, &places, meaning(&parsed, world)).text())
         } else if names.len() > choices.len() {
             format!("…and {} more: type on to narrow them", names.len() - choices.len())
         } else {
             String::new()
         };
-        Ok(LinePreview { spans, help, choices })
+        LinePreview { spans, help, choices }
     }
 
     fn change(&self, work: impl FnOnce(&Store, &World, &Ctx) -> anyhow::Result<()>, at: Moment) -> Outcome<()> {

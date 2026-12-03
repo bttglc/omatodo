@@ -114,6 +114,27 @@ pub fn plan_keeping_text(entry: &Entry, places: &Places, today: Day, order: Date
     plan_with(entry, places, today, order, false)
 }
 
+fn resolve_named<'a>(wanted: &str, items: impl Iterator<Item = (i64, &'a str)>) -> Option<i64> {
+    let wanted = wanted.trim().to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    let items: Vec<(i64, String)> = items.map(|(id, name)| (id, name.to_lowercase())).collect();
+    if let Some((id, _)) = items.iter().find(|(_, lower)| *lower == wanted) {
+        return Some(*id);
+    }
+    let mut matched: Option<i64> = None;
+    for (id, lower) in &items {
+        if lower.starts_with(&wanted) {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(*id);
+        }
+    }
+    matched
+}
+
 fn plan_with(entry: &Entry, places: &Places, today: Day, order: DateOrder, allow_new: bool) -> Result<Plan> {
     let mut parsed = match entry.when {
         Some(text) => {
@@ -123,14 +144,15 @@ fn plan_with(entry: &Entry, places: &Places, today: Day, order: DateOrder, allow
         }
         None => title::parse_with(entry.title, places, Some((today, order)), allow_new),
     };
-    for (name, sigil, noun) in [(entry.area, '%', "area"), (entry.project, '+', "project")] {
-        let Some(name) = name else { continue };
-        let found = title::parse_markers(&format!("{sigil}{name}"), places);
-        match (found.project, found.area) {
-            (Some(project), _) => (parsed.project, parsed.area) = (Some(project), None),
-            (None, Some(area)) => (parsed.project, parsed.area) = (None, Some(area)),
-            (None, None) => return Err(anyhow!("no {noun} named \u{201c}{name}\u{201d}")),
-        }
+    if let Some(name) = entry.area {
+        let id = resolve_named(name, places.areas.iter().map(|(id, n)| (*id, n.as_str())))
+            .ok_or_else(|| anyhow!("no area named \u{201c}{name}\u{201d}"))?;
+        (parsed.project, parsed.area) = (None, Some(id));
+    }
+    if let Some(name) = entry.project {
+        let id = resolve_named(name, places.projects.iter().map(|(id, n, _)| (*id, n.as_str())))
+            .ok_or_else(|| anyhow!("no project named \u{201c}{name}\u{201d}"))?;
+        (parsed.project, parsed.area) = (Some(id), None);
     }
     let container = match (parsed.project, parsed.area) {
         (Some(id), _) => places.projects.iter().find(|(p, _, _)| *p == id).map(|(_, name, _)| name.clone()),
@@ -169,19 +191,28 @@ pub fn question(names: &[NewName]) -> String {
 /// Creates what a line names but doesn't exist yet: areas first, then projects (in the line's
 /// area, or the new one), then tags. Reading the line again then finds them.
 pub fn create_names(store: &Store, parsed: &ParsedTitle, now: i64) -> Result<()> {
-    let mut area = parsed.area;
-    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Area) {
-        area = Some(store.insert_area(&new.name)?);
-    }
-    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Project) {
-        let last = store.all_tasks()?.iter().filter(|t| t.kind == Kind::Project && t.area == area).map(|t| t.index).max();
-        let index = last.map_or(0, |i| i + 10);
-        store.insert(NewTask { kind: Kind::Project, title: new.name.clone(), area, start: Start::Anytime, index, now, ..NewTask::default() })?;
-    }
-    for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag) {
-        store.insert_tag(&new.name)?;
-    }
-    Ok(())
+    store.in_write_tx(|| {
+        let mut area = parsed.area;
+        for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Area) {
+            area = Some(store.insert_area(&new.name)?);
+        }
+        let mut next_project_index: Option<i64> = None;
+        for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Project) {
+            let index = match next_project_index {
+                Some(i) => i,
+                None => {
+                    let last = store.all_tasks()?.iter().filter(|t| t.kind == Kind::Project && t.area == area).map(|t| t.index).max();
+                    last.map_or(0, |i| i.saturating_add(10))
+                }
+            };
+            next_project_index = Some(index.saturating_add(10));
+            store.insert(NewTask { kind: Kind::Project, title: new.name.clone(), area, start: Start::Anytime, index, now, ..NewTask::default() })?;
+        }
+        for new in parsed.new_names.iter().filter(|n| n.kind == SpanKind::Tag) {
+            store.insert_tag(&new.name)?;
+        }
+        Ok(())
+    })
 }
 
 /// Sets what a schedule says beyond the When day: reminder, deadline and repeat. The repeat is
@@ -204,35 +235,39 @@ pub fn apply_schedule_extras(store: &Store, id: i64, schedule: &Schedule, today:
 /// markers as text.
 pub fn add(store: &Store, entry: &Entry, now: DateTime<Local>, order: DateOrder, ask: &mut dyn FnMut(&str) -> bool) -> Result<Plan> {
     let today = now.date_naive();
-    let mut plan = plan(entry, &places(store)?, today, order)?;
-    if !plan.parsed.new_names.is_empty() {
-        if ask(&question(&plan.parsed.new_names)) {
-            create_names(store, &plan.parsed, now.timestamp())?;
-            plan = self::plan(entry, &places(store)?, today, order)?;
-        } else {
-            plan = plan_keeping_text(entry, &places(store)?, today, order)?;
+    let current_places = places(store)?;
+    let initial = plan(entry, &current_places, today, order)?;
+    let create = if !initial.parsed.new_names.is_empty() { Some(ask(&question(&initial.parsed.new_names))) } else { None };
+    store.in_write_tx(|| {
+        let plan = match create {
+            Some(true) => {
+                create_names(store, &initial.parsed, now.timestamp())?;
+                self::plan(entry, &places(store)?, today, order)?
+            }
+            Some(false) => plan_keeping_text(entry, &current_places, today, order)?,
+            None => initial,
+        };
+        if plan.title().is_empty() {
+            return Err(anyhow!("the to-do needs a title"));
         }
-    }
-    if plan.title().is_empty() {
-        return Err(anyhow!("the to-do needs a title"));
-    }
-    let parsed = &plan.parsed;
-    let mut new = NewTask { title: parsed.title.clone(), now: now.timestamp(), ..NewTask::default() };
-    if parsed.project.is_some() || parsed.area.is_some() {
-        (new.project, new.area, new.start) = (parsed.project, parsed.area, Start::Anytime);
-    }
-    let id = store.insert(new)?;
-    if !entry.notes.is_empty() {
-        store.update_notes(id, entry.notes, now.timestamp())?;
-    }
-    if !plan.tags.is_empty() {
-        store.set_task_tags(id, &plan.tags)?;
-    }
-    if let Some(when) = parsed.schedule.when {
-        store.apply_placement(id, &placement(when, today), now.timestamp())?;
-    }
-    apply_schedule_extras(store, id, &parsed.schedule, today, now.timestamp())?;
-    Ok(plan)
+        let parsed = &plan.parsed;
+        let mut new = NewTask { title: parsed.title.clone(), now: now.timestamp(), ..NewTask::default() };
+        if parsed.project.is_some() || parsed.area.is_some() {
+            (new.project, new.area, new.start) = (parsed.project, parsed.area, Start::Anytime);
+        }
+        let id = store.insert(new)?;
+        if !entry.notes.is_empty() {
+            store.update_notes(id, entry.notes, now.timestamp())?;
+        }
+        if !plan.tags.is_empty() {
+            store.set_task_tags(id, &plan.tags)?;
+        }
+        if let Some(when) = parsed.schedule.when {
+            store.apply_placement(id, &placement(when, today), now.timestamp())?;
+        }
+        apply_schedule_extras(store, id, &parsed.schedule, today, now.timestamp())?;
+        Ok(plan)
+    })
 }
 
 /// What a line typed in `place` will do, said under it: "→ Kitchen · Tomorrow at 09:00 · #calls";
@@ -314,81 +349,88 @@ pub fn add_in(store: &Store, place: Place, spot: &Spot, line: &str, create_new: 
     }
     let ts = now;
     let entry = Entry { title: line, ..Entry::default() };
-    let mut plan = self::plan(&entry, &places(store)?, today, order)?;
-    if !plan.parsed.new_names.is_empty() {
-        match create_new {
-            None => return Ok(Added::Ask(question(&plan.parsed.new_names))),
-            Some(true) => {
-                create_names(store, &plan.parsed, ts)?;
-                plan = self::plan(&entry, &places(store)?, today, order)?;
-            }
-            Some(false) => plan = plan_keeping_text(&entry, &places(store)?, today, order)?,
-        }
-    }
-    if plan.title().trim().is_empty() {
-        return Ok(Added::Nothing);
-    }
-    let parsed = &plan.parsed;
-    let mut new = NewTask { title: parsed.title.clone(), now: ts, ..NewTask::default() };
-    let in_section = |new: &mut NewTask| match spot.section {
-        Some(SectionKey::Project(p)) => new.project = Some(p),
-        Some(SectionKey::Area(a)) => new.area = Some(a),
-        _ => {}
-    };
-    match place {
-        Place::List(ListId::Inbox) => new.start = Start::Inbox,
-        Place::List(ListId::Today) => (new.start, new.start_date) = (Start::Anytime, Some(today)),
-        Place::List(ListId::Anytime) => {
-            new.start = Start::Anytime;
-            in_section(&mut new);
-        }
-        Place::List(ListId::Someday) => {
-            new.start = Start::Later;
-            in_section(&mut new);
-        }
-        Place::List(ListId::Upcoming) => {
-            let day = spot.day.or(match spot.section {
-                Some(SectionKey::Day(d) | SectionKey::Range(d, _)) => Some(d),
-                _ => None,
-            });
-            (new.start, new.start_date) = (Start::Later, Some(day.unwrap_or(today + chrono::Duration::days(1))));
-        }
-        Place::List(ListId::Logbook | ListId::Trash) => return Ok(Added::Nothing),
-        Place::Project(project) => {
-            (new.start, new.project) = (Start::Anytime, Some(project));
-            if let Some(SectionKey::Heading(h)) = spot.section {
-                new.heading = Some(h);
+    store.in_write_tx(|| {
+        let mut current_places = places(store)?;
+        let mut plan = self::plan(&entry, &current_places, today, order)?;
+        if !plan.parsed.new_names.is_empty() {
+            match create_new {
+                None => return Ok(Added::Ask(question(&plan.parsed.new_names))),
+                Some(true) => {
+                    create_names(store, &plan.parsed, ts)?;
+                    current_places = places(store)?;
+                    plan = self::plan(&entry, &current_places, today, order)?;
+                }
+                Some(false) => plan = plan_keeping_text(&entry, &current_places, today, order)?,
             }
         }
-        Place::Area(area) => (new.start, new.area) = (Start::Anytime, Some(area)),
-    }
-    // Markers name the container outright; leaving the Inbox makes it Anytime.
-    if parsed.project.is_some() || parsed.area.is_some() {
-        (new.project, new.area, new.heading) = (parsed.project, parsed.area, None);
-        if new.start == Start::Inbox {
-            new.start = Start::Anytime;
+        if plan.title().trim().is_empty() {
+            return Ok(Added::Nothing);
         }
-    }
-    let tasks = store.all_tasks()?;
-    let (project, area) = (new.project, new.area);
-    let last = |of: &dyn Fn(&crate::domain::task::Task) -> Option<i64>| tasks.iter().filter_map(of).max().map_or(0, |m| m + INDEX_STEP);
-    new.index = last(&|t| (t.project == project && t.area == area && t.kind == Kind::Todo).then_some(t.index));
-    new.today_index = last(&|t| Some(t.today_index));
-    let id = store.insert(new)?;
-    let mut tags = plan.tags.clone();
-    if let Some(tag) = spot.tag.and_then(|t| store.all_tags().ok()?.into_iter().find(|g| g.id == t))
-        && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag.title))
-    {
-        tags.push(tag.title);
-    }
-    if !tags.is_empty() {
-        store.set_task_tags(id, &tags)?;
-    }
-    if let Some(when) = parsed.schedule.when {
-        store.apply_placement(id, &placement(when, today), ts)?;
-    }
-    apply_schedule_extras(store, id, &parsed.schedule, today, ts)?;
-    Ok(Added::Task { id, destination: plan.destination() })
+        let parsed = &plan.parsed;
+        let mut new = NewTask { title: parsed.title.clone(), now: ts, ..NewTask::default() };
+        let in_section = |new: &mut NewTask| match spot.section {
+            Some(SectionKey::Project(p)) => new.project = Some(p),
+            Some(SectionKey::Area(a)) => new.area = Some(a),
+            _ => {}
+        };
+        match place {
+            Place::List(ListId::Inbox) => new.start = Start::Inbox,
+            Place::List(ListId::Today) => (new.start, new.start_date) = (Start::Anytime, Some(today)),
+            Place::List(ListId::Anytime) => {
+                new.start = Start::Anytime;
+                in_section(&mut new);
+            }
+            Place::List(ListId::Someday) => {
+                new.start = Start::Later;
+                in_section(&mut new);
+            }
+            Place::List(ListId::Upcoming) => {
+                let day = spot.day.or(match spot.section {
+                    Some(SectionKey::Day(d) | SectionKey::Range(d, _)) => Some(d),
+                    _ => None,
+                });
+                (new.start, new.start_date) = (Start::Later, Some(day.unwrap_or_else(|| today.succ_opt().unwrap_or(today))));
+            }
+            Place::List(ListId::Logbook | ListId::Trash) => return Ok(Added::Nothing),
+            Place::Project(project) => {
+                (new.start, new.project) = (Start::Anytime, Some(project));
+                if let Some(SectionKey::Heading(h)) = spot.section {
+                    new.heading = Some(h);
+                }
+            }
+            Place::Area(area) => (new.start, new.area) = (Start::Anytime, Some(area)),
+        }
+        // Markers name the container outright; leaving the Inbox makes it Anytime.
+        if parsed.project.is_some() || parsed.area.is_some() {
+            (new.project, new.area, new.heading) = (parsed.project, parsed.area, None);
+            if new.start == Start::Inbox {
+                new.start = Start::Anytime;
+            }
+        }
+        let tasks = store.all_tasks()?;
+        let (project, area) = (new.project, new.area);
+        let last = |of: &dyn Fn(&crate::domain::task::Task) -> Option<i64>| {
+            tasks.iter().filter_map(of).max().map_or(0, |m| m.saturating_add(INDEX_STEP))
+        };
+        new.index = last(&|t| (t.project == project && t.area == area && t.kind == Kind::Todo).then_some(t.index));
+        new.today_index = last(&|t| Some(t.today_index));
+        let id = store.insert(new)?;
+        let mut tags = plan.tags.clone();
+        if let Some(tag_id) = spot.tag
+            && let Some((_, title)) = current_places.tags.iter().find(|(g, _)| *g == tag_id)
+            && !tags.iter().any(|t| t.eq_ignore_ascii_case(title))
+        {
+            tags.push(title.clone());
+        }
+        if !tags.is_empty() {
+            store.set_task_tags(id, &tags)?;
+        }
+        if let Some(when) = parsed.schedule.when {
+            store.apply_placement(id, &placement(when, today), ts)?;
+        }
+        apply_schedule_extras(store, id, &parsed.schedule, today, ts)?;
+        Ok(Added::Task { id, destination: plan.destination() })
+    })
 }
 
 /// What saving an edited title did.
@@ -413,51 +455,71 @@ pub fn edit_reads_line(task: &Task) -> bool {
 /// naming something new is asked about first (`create_new` as in `add_in`).
 pub fn edit(store: &Store, id: i64, line: &str, create_new: Option<bool>, today: Day, now: i64, order: DateOrder) -> Result<Edited> {
     let line = line.trim();
-    let world = load_world(store)?;
-    let Some(task) = world.task(id).cloned() else { return Ok(Edited::Nothing) };
     if line.is_empty() {
         return Ok(Edited::Nothing);
     }
-    if !edit_reads_line(&task) {
-        if line != task.title {
-            store.update_title(id, line, now)?;
-        }
-        return Ok(Edited::Done);
-    }
-    let entry = Entry { title: line, ..Entry::default() };
-    let mut plan = self::plan(&entry, &places(store)?, today, order)?;
-    if !plan.parsed.new_names.is_empty() {
-        match create_new {
-            None => return Ok(Edited::Ask(question(&plan.parsed.new_names))),
-            Some(true) => {
-                create_names(store, &plan.parsed, now)?;
-                plan = self::plan(&entry, &places(store)?, today, order)?;
+    store.in_write_tx(|| {
+        let world = load_world(store)?;
+        let Some(task) = world.task(id).cloned() else { return Ok(Edited::Nothing) };
+        if !edit_reads_line(&task) {
+            if line != task.title {
+                store.update_title(id, line, now)?;
             }
-            Some(false) => plan = plan_keeping_text(&entry, &places(store)?, today, order)?,
+            return Ok(Edited::Done);
         }
-    }
-    let parsed = &plan.parsed;
-    let title = parsed.title.trim();
-    if !title.is_empty() && title != task.title {
-        store.update_title(id, title, now)?;
-    }
-    match (parsed.project, parsed.area) {
-        (Some(project), _) if task.project != Some(project) => store.move_task(id, Destination::Project(project), now)?,
-        (None, Some(area)) if task.area != Some(area) || task.project.is_some() => store.move_task(id, Destination::Area(area), now)?,
-        _ => {}
-    }
-    if !plan.tags.is_empty() {
-        let mut names: Vec<String> = world.tags_of(id).iter().map(|t| t.title.clone()).collect();
-        for tag in &plan.tags {
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(tag)) {
-                names.push(tag.clone());
+        let entry = Entry { title: line, ..Entry::default() };
+        let initial_places = Places::from_world(&world);
+        let mut plan = self::plan(&entry, &initial_places, today, order)?;
+        if !plan.parsed.new_names.is_empty() {
+            match create_new {
+                None => return Ok(Edited::Ask(question(&plan.parsed.new_names))),
+                Some(true) => {
+                    create_names(store, &plan.parsed, now)?;
+                    plan = self::plan(&entry, &places(store)?, today, order)?;
+                }
+                Some(false) => plan = plan_keeping_text(&entry, &initial_places, today, order)?,
             }
         }
-        store.set_task_tags(id, &names)?;
-    }
-    let ctx = Ctx { today, now, log_cutoff: 0 };
-    crate::actions::apply_schedule(store, &load_world(store)?, &ctx, id, &parsed.schedule, now)?;
-    Ok(Edited::Done)
+        let parsed = &plan.parsed;
+        let title = parsed.title.trim();
+        if !title.is_empty() && title != task.title {
+            store.update_title(id, title, now)?;
+        }
+        let moved = match (parsed.project, parsed.area) {
+            (Some(project), _) if task.project != Some(project) => {
+                store.move_task(id, Destination::Project(project), now)?;
+                true
+            }
+            (None, Some(area)) if task.area != Some(area) || task.project.is_some() => {
+                store.move_task(id, Destination::Area(area), now)?;
+                true
+            }
+            _ => false,
+        };
+        if !plan.tags.is_empty() {
+            let mut names: Vec<String> = world.tags_of(id).iter().map(|t| t.title.clone()).collect();
+            for tag in &plan.tags {
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(tag)) {
+                    names.push(tag.clone());
+                }
+            }
+            store.set_task_tags(id, &names)?;
+        }
+        let ctx = Ctx { today, now, log_cutoff: i64::MIN };
+        if parsed.schedule.when.is_some()
+            || parsed.schedule.time.is_some()
+            || parsed.schedule.deadline.is_some()
+            || parsed.schedule.repeat.is_some()
+        {
+            if moved {
+                let updated_world = load_world(store)?;
+                crate::actions::apply_schedule(store, &updated_world, &ctx, id, &parsed.schedule, now)?;
+            } else {
+                crate::actions::apply_schedule(store, &world, &ctx, id, &parsed.schedule, now)?;
+            }
+        }
+        Ok(Edited::Done)
+    })
 }
 
 fn load_world(store: &Store) -> Result<World> {

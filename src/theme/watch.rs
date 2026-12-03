@@ -4,11 +4,12 @@
 
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
+const MAX_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// Returns `None` when no Omarchy theme directory exists or the OS watcher cannot start.
 /// Keep the returned watcher alive for as long as notifications are wanted.
@@ -34,8 +35,17 @@ fn spawn_at(dir: &std::path::Path, on_change: impl Fn() + Send + 'static) -> Opt
 
     thread::spawn(move || {
         while rx.recv().is_ok() {
-            // Swallow the burst of events a theme switch produces, then notify once.
-            while rx.recv_timeout(DEBOUNCE).is_ok() {}
+            // Swallow the burst of events a theme switch produces, bounded by MAX_DEBOUNCE.
+            let deadline = Instant::now() + MAX_DEBOUNCE;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                if rx.recv_timeout(DEBOUNCE.min(remaining)).is_err() {
+                    break;
+                }
+            }
             on_change();
         }
     });

@@ -21,6 +21,7 @@ pub fn prefers_light() -> bool {
 pub fn prefers_light_with(program: &str) -> bool {
     Command::new(program)
         .args(["get", SCHEMA, KEY])
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()
@@ -47,6 +48,7 @@ pub fn watch(on_change: impl Fn(bool) + Send + 'static) -> Option<Watch> {
 pub fn watch_with(program: &str, on_change: impl Fn(bool) + Send + 'static) -> Option<Watch> {
     let mut child = Command::new(program)
         .args(["monitor", SCHEMA, KEY])
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

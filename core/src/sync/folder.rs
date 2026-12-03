@@ -5,9 +5,19 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::storage::{FsStorage, Storage};
+
+/// Whether `id` is safe to use as a single filename component in the sync folder (no separators,
+/// traversal, control characters, or leading dots).
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// `<synced folder>/omatodo-sync`, and the storage its files are reached through.
 #[derive(Clone)]
@@ -68,6 +78,10 @@ impl Layout {
 
     pub fn is_dir(&self, path: &Path) -> bool {
         self.storage.is_dir(path)
+    }
+
+    pub fn exists(&self, path: &Path) -> bool {
+        self.storage.exists(path)
     }
 
     pub fn key(&self) -> PathBuf {
@@ -135,7 +149,7 @@ impl Layout {
             .storage
             .list(&self.devices())?
             .into_iter()
-            .filter(|e| e.is_dir && !e.name.starts_with('.'))
+            .filter(|e| e.is_dir && valid_id(&e.name))
             .map(|e| e.name)
             .collect();
         ids.sort();
@@ -147,7 +161,11 @@ impl Layout {
         let mut marks = Vec::new();
         for by in self.device_ids()? {
             for removed in self.storage.list(&self.removed_dir(&by))? {
-                if !removed.is_dir && !removed.name.starts_with('.') {
+                if !removed.is_dir
+                    && !removed.name.starts_with('.')
+                    && !removed.name.contains(['/', '\\', '\0'])
+                    && removed.name != ".."
+                {
                     marks.push((by.clone(), removed.name));
                 }
             }
@@ -168,7 +186,11 @@ impl Layout {
         let dir = self.device_dir(device);
         let mut cleared = 0;
         for entry in self.storage.list(&dir)? {
-            if !entry.is_dir && entry.name.starts_with(".tmp-") && entry.modified_ms.is_some_and(|m| now - m > CUT_OFF_AFTER_MS) {
+            if !entry.is_dir
+                && entry.name.starts_with(".tmp-")
+                && !entry.name.contains(['/', '\\', '\0'])
+                && entry.modified_ms.is_some_and(|m| m <= now && now.saturating_sub(m) > CUT_OFF_AFTER_MS)
+            {
                 self.storage.remove(&dir.join(&entry.name))?;
                 cleared += 1;
             }
@@ -179,15 +201,27 @@ impl Layout {
 
 /// Writes `bytes` to `path` so that the file appears whole or not at all.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
     fs::create_dir_all(dir)?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let temp = dir.join(format!(".tmp-{name}-{}", std::process::id()));
-    let mut file = fs::File::create(&temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = dir.join(format!(".tmp-{name}-{}-{seq}", std::process::id()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let write_res = (|| -> io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
     drop(file);
-    fs::rename(&temp, path)?;
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
     // The rename itself survives a crash once the folder is flushed (not possible everywhere).
     if let Ok(folder) = fs::File::open(dir) {
         let _ = folder.sync_all();

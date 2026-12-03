@@ -5,8 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use age::secrecy::ExposeSecret;
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
 
@@ -35,8 +37,16 @@ pub const MIN_PASSPHRASE: usize = 10;
 
 /// Why a new passphrase can't be used, if it can't (both apps say this as it is).
 pub fn passphrase_problem(passphrase: &str) -> Option<String> {
-    (passphrase.chars().count() < MIN_PASSPHRASE)
-        .then(|| format!("A passphrase needs at least {MIN_PASSPHRASE} characters (a few words are easy to remember)"))
+    let trimmed = passphrase.trim();
+    if trimmed.chars().count() < MIN_PASSPHRASE {
+        return Some(format!("A passphrase needs at least {MIN_PASSPHRASE} characters (a few words are easy to remember)"));
+    }
+    let mut chars = trimmed.chars();
+    let first = chars.next()?;
+    if chars.all(|c| c == first) {
+        return Some("Use more than one character in a passphrase (a few words are easy to remember)".to_string());
+    }
+    None
 }
 
 /// The folder omatodo keeps inside the synced folder.
@@ -215,8 +225,13 @@ impl<'a> Here<'a> {
     /// Stops syncing on this device: its folder is deleted and its key forgotten.
     pub fn leave(&self, engine: Engine) -> Result<()> {
         engine.layout.remove_dir(&engine.layout.device_dir(&engine.device))?;
-        self.store.conn().execute("DELETE FROM sync_state WHERE key IN ('folder', 'device', 'history', 'name', 'fingerprint')", [])?;
-        self.store.set_sync_state("capture", "0")?;
+        self.store.in_write_tx(|| {
+            self.store
+                .conn()
+                .execute("DELETE FROM sync_state WHERE key IN ('folder', 'device', 'history', 'name', 'fingerprint')", [])?;
+            self.store.set_sync_state("capture", "0")?;
+            Ok(())
+        })?;
         self.key_safe.forget()?;
         Ok(())
     }
@@ -230,15 +245,21 @@ impl<'a> Here<'a> {
             bail!(problem);
         }
         let (layout, name) = (engine.layout, engine.name);
-        for device in layout.device_ids()? {
-            layout.remove_dir(&layout.device_dir(&device))?;
-        }
+        let old_devices = layout.device_ids()?;
+        // Persist the new key, history, local state and outgoing batch BEFORE deleting old folders
+        // so a disk-full or I/O failure mid-way never wipes the sync folder without a replacement.
         let key = FolderKey::generate();
-        layout.write(&layout.key(), &key.lock(passphrase)?)?;
+        let locked = key.lock(passphrase)?;
         let history = ids::new_uid();
+        layout.write(&layout.key(), &locked)?;
         super::engine::seal_history(&layout, &key, &history)?;
         let mut engine = self.become_device(layout, key, &history, &name)?;
         self.send_everything(&engine, now_ms, &HashSet::new())?;
+        for device in old_devices {
+            if device != engine.device {
+                engine.layout.remove_dir(&engine.layout.device_dir(&device))?;
+            }
+        }
         engine.sync_once(self.store, now_ms)?;
         Ok(engine)
     }
@@ -268,55 +289,78 @@ impl<'a> Here<'a> {
     /// folder, readable only by the user), with nothing yet sent or read.
     fn become_device(&self, layout: Layout, key: FolderKey, history: &str, name: &str) -> Result<Engine> {
         let device = ids::new_uid();
-        self.key_safe.save(&key.to_secret())?;
-        let conn = self.store.conn();
-        conn.execute_batch(
-            "DELETE FROM outbox; DELETE FROM batch; DELETE FROM pending;
-             DELETE FROM sync_state WHERE key LIKE 'seen:%' OR key LIKE 'brake_ok:%'
-                 OR key IN ('next_file', 'written', 'last_trim', 'device_file_ms', 'device_file_seen');",
-        )?;
-        let folder = layout.root.to_string_lossy().to_string();
-        for (k, v) in [("folder", folder.as_str()), ("device", &device), ("history", history), ("name", name), ("fingerprint", &self.fingerprint), ("capture", "1")] {
-            self.store.set_sync_state(k, v)?;
-        }
+        let secret = key.to_secret_string();
+        self.key_safe.save(secret.expose_secret())?;
+        self.store.in_write_tx(|| {
+            let conn = self.store.conn();
+            conn.execute_batch(
+                "DELETE FROM outbox; DELETE FROM batch; DELETE FROM pending;
+                 DELETE FROM sync_state WHERE key LIKE 'seen:%' OR key LIKE 'brake_ok:%'
+                     OR key IN ('next_file', 'written', 'last_trim', 'device_file_ms', 'device_file_seen');",
+            )?;
+            let folder = layout.root.to_string_lossy().to_string();
+            for (k, v) in [("folder", folder.as_str()), ("device", &device), ("history", history), ("name", name), ("fingerprint", &self.fingerprint), ("capture", "1")] {
+                self.store.set_sync_state(k, v)?;
+            }
+            Ok(())
+        })?;
         Ok(Engine::new(layout, key, &device, history, name))
     }
 
     /// Queues this device's whole list, each field with its stamp (fields never stamped are this
     /// device's own edits from before sync: stamped now). `skip`: items folded into shared ones.
     fn send_everything(&self, engine: &Engine, now_ms: i64, skip: &HashSet<String>) -> Result<()> {
-        let conn = self.store.conn();
-        let saved = self.store.sync_state("clock")?.and_then(|s| s.parse().ok());
-        let mut hlc = Hlc::new(&engine.device, saved);
-        let mut changes = Vec::new();
-        for (uid, mut item) in apply::items(self.store)? {
-            let task = uid.split_once(':').map_or(uid.as_str(), |(task, _)| task);
-            if skip.contains(&uid) || skip.contains(task) {
-                continue;
-            }
-            for (field, (_, stamp)) in item.fields.iter_mut() {
-                if stamp.device.is_empty() {
-                    *stamp = hlc.next(now_ms);
-                    apply::set_stamp(conn, &uid, field, stamp)?;
+        self.store.in_write_tx(|| {
+            let conn = self.store.conn();
+            let saved = self.store.sync_state("clock")?.and_then(|s| s.parse().ok());
+            let mut hlc = Hlc::new(&engine.device, saved);
+            let mut changes = Vec::new();
+            for (uid, mut item) in apply::items(self.store)? {
+                let task = uid.split_once(':').map_or(uid.as_str(), |(task, _)| task);
+                if skip.contains(&uid) || skip.contains(task) {
+                    continue;
                 }
+                for (field, (_, stamp)) in item.fields.iter_mut() {
+                    if stamp.device.is_empty() {
+                        *stamp = hlc.next(now_ms);
+                        apply::set_stamp(conn, &uid, field, stamp)?;
+                    }
+                }
+                changes.extend(apply::item_changes(&uid, &item));
             }
-            changes.extend(apply::item_changes(&uid, &item));
-        }
-        engine.enqueue(self.store, changes)?;
-        self.store.set_sync_state("clock", &hlc.last.to_string())?;
-        Ok(())
+            engine.enqueue(self.store, changes)?;
+            self.store.set_sync_state("clock", &hlc.last.to_string())?;
+            Ok(())
+        })
     }
 
     /// A copy of the database before it is replaced: `backups/omatodo-before-sync-YYYY-MM-DD.db`.
     fn backup(&self, now_ms: i64) -> Result<()> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = self.data_dir.join("backups");
         fs::create_dir_all(&dir)?;
+        crate::store::set_private_dir(&dir);
         let when = chrono::DateTime::from_timestamp_millis(now_ms).unwrap_or_default();
         let mut path = dir.join(format!("omatodo-before-sync-{}.db", when.format("%Y-%m-%d")));
         if path.exists() {
-            path = dir.join(format!("omatodo-before-sync-{}.db", when.format("%Y-%m-%d-%H%M%S")));
+            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+            path = dir.join(format!("omatodo-before-sync-{}-{}-{seq}.db", when.format("%Y-%m-%d-%H%M%S"), std::process::id()));
         }
-        self.store.vacuum_into(&path)
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let partial = dir.join(format!(".tmp-before-sync-{}-{seq}.db", std::process::id()));
+        let _ = fs::remove_file(&partial);
+        if let Err(e) = self.store.vacuum_into(&partial) {
+            let _ = fs::remove_file(&partial);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&partial, &path) {
+            let _ = fs::remove_file(&partial);
+            return Err(e.into());
+        }
+        if let Ok(folder) = fs::File::open(&dir) {
+            let _ = folder.sync_all();
+        }
+        Ok(())
     }
 }
 
@@ -330,18 +374,30 @@ impl Here<'_> {
     }
 }
 
-/// The folder's history: the sealed one, or the plain note in a folder made before it was sealed.
+/// The folder's history: the sealed one, or the plain note in a folder made before it was sealed
+/// (only when `history.age` does not exist — a damaged or tampered `history.age` is never ignored).
 fn shared_history(layout: &Layout, key: &FolderKey) -> Result<String> {
-    if let Some(history) = super::engine::sealed_history(layout, key) {
-        return Ok(history);
+    match layout.read(&layout.sealed_history()) {
+        Ok(bytes) => {
+            let plain = key.decrypt(&bytes).context("The folder's history.age can't be read (damaged, or still syncing)")?;
+            let text = String::from_utf8(plain).context("The folder's history.age is not valid UTF-8")?;
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                bail!("The folder's history.age is empty");
+            }
+            Ok(trimmed.to_string())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(layout.read_text(&layout.history()).context("The sync folder has no history file")?.trim().to_string())
+        }
+        Err(e) => Err(e).context("The folder's history.age can't be read"),
     }
-    Ok(layout.read_text(&layout.history()).context("The sync folder has no history file")?.trim().to_string())
 }
 
 /// The shared list, applied to a scratch database.
 fn preview(layout: &Layout, key: &FolderKey, history: &str) -> Result<Store> {
     let scratch = Store::in_memory()?;
-    let engine = Engine::new(layout.clone(), FolderKey::from_secret(&key.to_secret())?, "preview", history, "preview");
+    let engine = Engine::new(layout.clone(), key.clone(), "preview", history, "preview");
     engine.preview(&scratch)?;
     Ok(scratch)
 }
@@ -353,11 +409,13 @@ fn count_todos(store: &Store) -> Result<usize> {
 /// Everything goes (for "use the shared list"), sync's own records too.
 fn wipe(store: &Store) -> Result<()> {
     store.without_capture(|| {
-        store.conn().execute_batch(
-            "DELETE FROM task_tag; DELETE FROM checklist_item; DELETE FROM task; DELETE FROM area; DELETE FROM tag;
-             DELETE FROM field_stamp; DELETE FROM tombstone; DELETE FROM pending; DELETE FROM outbox; DELETE FROM batch;",
-        )?;
-        Ok(())
+        store.in_write_tx(|| {
+            store.conn().execute_batch(
+                "DELETE FROM task_tag; DELETE FROM checklist_item; DELETE FROM task; DELETE FROM area; DELETE FROM tag;
+                 DELETE FROM field_stamp; DELETE FROM tombstone; DELETE FROM pending; DELETE FROM outbox; DELETE FROM batch;",
+            )?;
+            Ok(())
+        })
     })
 }
 
@@ -382,26 +440,31 @@ fn fold_duplicates(local: &Store, shared: &Store) -> Result<HashSet<String>> {
     let theirs = key(shared)?;
     let mut folded = HashSet::new();
     local.without_capture(|| {
-        let conn = local.conn();
-        for (k, uid) in key(local)? {
-            if let Some(shared_uid) = theirs.get(&k)
-                && apply::id_of(conn, "task", shared_uid)?.is_none()
-            {
-                conn.execute("UPDATE task SET uid = ?2 WHERE uid = ?1", params![uid, shared_uid])?;
-                folded.insert(shared_uid.clone());
-            }
-        }
-        let areas: Vec<(String, String)> =
-            shared.conn().prepare("SELECT title, uid FROM area")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-        for (title, shared_uid) in areas {
-            if apply::id_of(conn, "area", &shared_uid)?.is_none() {
-                let changed = conn.execute("UPDATE area SET uid = ?2 WHERE id = (SELECT id FROM area WHERE title = ?1 LIMIT 1)", params![title, shared_uid])?;
-                if changed > 0 {
-                    folded.insert(shared_uid);
+        local.in_write_tx(|| {
+            let conn = local.conn();
+            for (k, uid) in key(local)? {
+                if let Some(shared_uid) = theirs.get(&k)
+                    && apply::id_of(conn, "task", shared_uid)?.is_none()
+                {
+                    conn.execute("UPDATE task SET uid = ?2 WHERE uid = ?1", params![uid, shared_uid])?;
+                    folded.insert(shared_uid.clone());
                 }
             }
-        }
-        Ok(())
+            let areas: Vec<(String, String)> = shared
+                .conn()
+                .prepare("SELECT title, uid FROM area")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (title, shared_uid) in areas {
+                if apply::id_of(conn, "area", &shared_uid)?.is_none() {
+                    let changed = conn.execute("UPDATE area SET uid = ?2 WHERE id = (SELECT id FROM area WHERE title = ?1 LIMIT 1)", params![title, shared_uid])?;
+                    if changed > 0 {
+                        folded.insert(shared_uid);
+                    }
+                }
+            }
+            Ok(())
+        })
     })?;
     Ok(folded)
 }

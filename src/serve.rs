@@ -2,7 +2,7 @@
 //! It reads one JSON line per key from stdin and answers each with the whole card, one JSON line,
 //! so the overlay only draws. The keys go through the same `Quick` as the terminal window.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 
 use anyhow::Result;
 use chrono::{DateTime, Local};
@@ -74,12 +74,48 @@ pub struct Session<'a> {
 /// Room for the lines under the input until the overlay says how wide it is.
 pub const DEFAULT_WIDTH: usize = 60;
 
+/// Maximum bytes read for one JSON protocol line on stdin (64 KiB).
+const MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// Reads a single newline-terminated line up to `MAX_LINE_BYTES`; returns `Ok(None)` on EOF.
+/// Lines exceeding the cap are drained to the next newline and returned empty (ignored).
+fn read_bounded_line(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let n = reader.by_ref().take((MAX_LINE_BYTES + 1) as u64).read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > MAX_LINE_BYTES && !buf.ends_with(b"\n") {
+        // Drain the rest of the oversized line without buffering it.
+        loop {
+            let chunk = reader.fill_buf()?;
+            if chunk.is_empty() {
+                break;
+            }
+            if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
+                reader.consume(pos + 1);
+                break;
+            }
+            let len = chunk.len();
+            reader.consume(len);
+        }
+        return Ok(Some(String::new()));
+    }
+    if buf.ends_with(b"\n") {
+        buf.pop();
+        if buf.ends_with(b"\r") {
+            buf.pop();
+        }
+    }
+    Ok(Some(String::from_utf8(buf).unwrap_or_default()))
+}
+
 /// Writes the first card, then one card per input line; returns after a card that says it is
 /// done (nothing more is read), or at the end of the input. `now` gives the time for each key;
 /// `clipboard` is read on Ctrl+V.
 pub fn serve(
     session: &mut Session,
-    input: impl BufRead,
+    mut input: impl BufRead,
     mut output: impl Write,
     now: &dyn Fn() -> DateTime<Local>,
     clipboard: &dyn Fn() -> Option<String>,
@@ -92,10 +128,10 @@ pub fn serve(
         Ok(())
     };
     write(session, None)?;
-    for line in input.lines() {
-        let done = match serde_json::from_str::<Input>(&line?) {
+    while let Some(line) = read_bounded_line(&mut input)? {
+        let done = match serde_json::from_str::<Input>(&line) {
             Ok(Input::Width { width }) => {
-                session.width = width.max(1);
+                session.width = width.clamp(1, 2000);
                 None
             }
             Ok(Input::Paste { paste }) => {

@@ -64,10 +64,11 @@ pub(crate) fn numeric_date(text: &str, order: DateOrder) -> Option<Day> {
         (1..=2, 4, DateOrder::MonthDayYear) => (c, a, b),
         _ => return None,
     };
-    if month.len() > 2 {
+    if month.len() > 2 || day.len() > 2 {
         return None;
     }
-    NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)
+    let year: i32 = year.parse().ok().filter(|y| (1..=9999).contains(y))?;
+    NaiveDate::from_ymd_opt(year, month.parse().ok()?, day.parse().ok()?)
 }
 
 pub fn parse_when(input: &str, today: Day, order: DateOrder) -> Result<When, String> {
@@ -85,29 +86,40 @@ pub fn parse_when(input: &str, today: Day, order: DateOrder) -> Result<When, Str
     })
 }
 
+pub(crate) fn add_days_checked(today: Day, days: i64) -> Option<Day> {
+    Duration::try_days(days).and_then(|d| today.checked_add_signed(d))
+}
+
 fn parse_normalized(text: &str, today: Day, order: DateOrder) -> Option<When> {
     let date = |d: Day| Some(When::Date(d));
     match text {
         "today" | "tod" => return Some(When::Today),
         "evening" | "tonight" | "this evening" => return Some(When::Today),
-        "tomorrow" | "tom" | "tmr" => return date(today + Duration::days(1)),
+        "tomorrow" | "tom" | "tmr" => return add_days_checked(today, 1).map(When::Date),
         "anytime" => return Some(When::Anytime),
         "someday" => return Some(When::Someday),
         "inbox" => return Some(When::Inbox),
-        "next week" => return date(next_weekday(today, Weekday::Mon)),
-        "next month" => return date(first_of_next_month(today)),
+        "next week" => return next_weekday(today, Weekday::Mon).map(When::Date),
+        "next month" => return first_of_next_month(today).map(When::Date),
         _ => {}
     }
     if let Some((weekday, _, _)) = WEEKDAYS.iter().find(|(_, short, long)| text == *short || text == *long) {
-        return date(next_weekday(today, *weekday));
+        return next_weekday(today, *weekday).map(When::Date);
     }
     if let Some(days) = relative_days(text) {
-        return date(today + Duration::days(days));
+        return add_days_checked(today, days).map(When::Date);
     }
     if let Some(d) = numeric_date(text, order) {
         return date(d);
     }
     month_day(text, today).map(When::Date)
+}
+
+fn parse_ascii_u32(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
 }
 
 /// `9`, `9:30`, `18:30`, `9am`, `9:30pm`, `12am`, `9p.m` (a final `.` is already gone).
@@ -120,8 +132,9 @@ pub(crate) fn parse_time(text: &str) -> Option<NaiveTime> {
         (text, None)
     };
     let (h, m) = match clock.split_once(':') {
-        Some((h, m)) => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
-        None => (clock.parse::<u32>().ok()?, 0),
+        Some((h, m)) if m.len() == 2 => (parse_ascii_u32(h)?, parse_ascii_u32(m)?),
+        Some(_) => return None,
+        None => (parse_ascii_u32(clock)?, 0),
     };
     let h = match meridiem {
         Some(_) if h == 0 || h > 12 => return None,
@@ -133,30 +146,41 @@ pub(crate) fn parse_time(text: &str) -> Option<NaiveTime> {
 }
 
 /// The next `weekday` strictly after `today`.
-pub(crate) fn next_weekday(today: Day, weekday: Weekday) -> Day {
+pub(crate) fn next_weekday(today: Day, weekday: Weekday) -> Option<Day> {
     let ahead = (weekday.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 7) % 7;
-    today + Duration::days(if ahead == 0 { 7 } else { ahead })
+    add_days_checked(today, if ahead == 0 { 7 } else { ahead })
 }
 
-pub(crate) fn first_of_next_month(today: Day) -> Day {
-    let (year, month) = if today.month() == 12 { (today.year() + 1, 1) } else { (today.year(), today.month() + 1) };
-    NaiveDate::from_ymd_opt(year, month, 1).expect("first of month exists")
+pub(crate) fn first_of_next_month(today: Day) -> Option<Day> {
+    let (year, month) = if today.month() == 12 { (today.year().checked_add(1)?, 1) } else { (today.year(), today.month() + 1) };
+    NaiveDate::from_ymd_opt(year, month, 1)
 }
 
 /// `+3`, `3d`, `+3d`, `in 3 days`, `2w`, `in 2 weeks` as a number of days.
 pub(crate) fn relative_days(text: &str) -> Option<i64> {
-    let body = text.strip_prefix("in ").unwrap_or(text);
-    if let Some(n) = body.strip_prefix('+') {
-        return n.parse().ok().or_else(|| relative_days(n));
+    let (has_in, body) = match text.strip_prefix("in ") {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (has_plus, body) = if !has_in {
+        match body.strip_prefix('+') {
+            Some(rest) => (true, rest),
+            None => (false, body),
+        }
+    } else {
+        (false, body)
+    };
+    if has_plus && !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
+        return parse_ascii_u32(body).map(i64::from);
     }
     let (number, unit) = match body.split_once(' ') {
         Some((n, unit)) => (n, unit),
         None => body.split_at(body.find(|c: char| !c.is_ascii_digit())?),
     };
-    let n: i64 = number.parse().ok()?;
+    let n = i64::from(parse_ascii_u32(number)?);
     match unit {
         "d" | "day" | "days" => Some(n),
-        "w" | "week" | "weeks" => Some(n * 7),
+        "w" | "week" | "weeks" => n.checked_mul(7),
         _ => None,
     }
 }
@@ -166,15 +190,15 @@ pub(crate) fn month_day(text: &str, today: Day) -> Option<Day> {
     let (a, b) = text.split_once(' ')?;
     let month_of = |word: &str| MONTHS.iter().position(|(short, long)| word == *short || word == *long);
     let (month, day) = match (month_of(a), month_of(b)) {
-        (Some(m), None) => (m, b.parse::<u32>().ok()?),
-        (None, Some(m)) => (m, a.parse::<u32>().ok()?),
+        (Some(m), None) => (m, parse_ascii_u32(b)?),
+        (None, Some(m)) => (m, parse_ascii_u32(a)?),
         _ => return None,
     };
     let month = month as u32 + 1;
     let this_year = NaiveDate::from_ymd_opt(today.year(), month, day);
     match this_year {
         Some(d) if d >= today => Some(d),
-        _ => NaiveDate::from_ymd_opt(today.year() + 1, month, day),
+        _ => NaiveDate::from_ymd_opt(today.year().checked_add(1)?, month, day),
     }
 }
 
@@ -265,5 +289,17 @@ mod tests {
         assert_eq!(format_date(d("2026-03-05"), YearMonthDay), "2026-03-05");
         assert_eq!(format_date(d("2026-03-05"), DayMonthYear), "05-03-2026");
         assert_eq!(format_date(d("2026-03-05"), MonthDayYear), "03-05-2026");
+    }
+
+    #[test]
+    fn pathological_inputs_never_overflow_or_panic() {
+        let pluses = "+".repeat(10_000);
+        assert!(parse_when(&pluses, today(), DateOrder::default()).is_err());
+        assert!(parse_when("+999999999", today(), DateOrder::default()).is_err());
+        assert!(parse_when("in 999999999 days", today(), DateOrder::default()).is_err());
+        assert!(parse_when("0000-01-01", today(), DateOrder::default()).is_err());
+        assert!(parse_when("-0001-01-01", today(), DateOrder::default()).is_err());
+        assert!(parse_time("9:5").is_none());
+        assert!(parse_when("tomorrow", NaiveDate::MAX, DateOrder::default()).is_err());
     }
 }
