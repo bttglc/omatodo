@@ -3,6 +3,7 @@ name = "omatodo-ffi"
 version = "0.1.0"
 edition = "2024"
 description = "omatodo's core for the phone app (Kotlin bindings through UniFFI)"
+license = "GPL-3.0-or-later"
 
 [lib]
 crate-type = ["cdylib", "lib"]

@@ -58,7 +58,7 @@ Work happens on a branch (`feat/…`, `fix/…`, `polish/…`), merged into `mai
 The real target is Omarchy, tested in a "Try Omarchy" virtual machine reachable over SSH:
 
 ```bash
-ssh -p 2222 bttglc@127.0.0.1
+ssh -p 2222 <user>@127.0.0.1
 ```
 
 The repository is shared into the VM (below as `~/omatodo`; use your share's folder). In the VM:

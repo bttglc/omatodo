@@ -3,6 +3,7 @@ name = "omatodo-core"
 version = "0.1.0"
 edition = "2024"
 description = "omatodo's shared core: lists, the database and sync"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 age = "0.11"
