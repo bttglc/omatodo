@@ -12,11 +12,33 @@ android {
         applicationId = "io.github.bttglc.omatodo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("OMATODO_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("OMATODO_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Steps that only scripts run (tools/e2e/phone_sync.py, the monkey check).
         testInstrumentationRunnerArguments["notAnnotation"] = "io.github.bttglc.omatodo.ScriptOnly"
+    }
+
+    val releaseKeystore = System.getenv("OMATODO_KEYSTORE")?.takeIf { it.isNotBlank() }
+    if (releaseKeystore != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("OMATODO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMATODO_KEY_ALIAS")
+                keyPassword = System.getenv("OMATODO_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

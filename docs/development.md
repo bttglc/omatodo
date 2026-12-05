@@ -107,6 +107,9 @@ tools/android/setup.sh
 
 - **Build:** `cd android && ./gradlew assembleDebug`. Gradle first builds the core for arm64 with
   `tools/android/build-rust.sh` (into `target/android`) and writes its Kotlin bindings.
+- **Release (Obtainium):** pushing a `v*` tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) runs
+  `.github/workflows/android-release.yml`, which builds and signs `omatodo-<tag>-arm64-v8a.apk` using
+  the `ANDROID_KEYSTORE_*` repository secrets and publishes a GitHub Release.
 - **Font:** the app carries Omarchy's font, JetBrains Mono Nerd Font Mono (Regular and Bold), cut
   down to Latin, punctuation, box drawing and the glyphs omatodo draws. `tools/android/font.sh` makes
   it again from the Nerd Fonts release (needs `uv`); add a glyph's codepoint there when the app

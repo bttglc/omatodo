@@ -9,8 +9,14 @@ cd "$root"
 export CARGO_TARGET_DIR="$root/target/android"
 release=(--release)
 [[ "${1:-}" == debug ]] && release=()
-cargo +"$OMATODO_RUST_TOOLCHAIN" ndk -t arm64-v8a -P 29 -o android/app/src/main/jniLibs build -p omatodo-ffi "${release[@]}"
-cargo +"$OMATODO_RUST_TOOLCHAIN" build -q -p omatodo-ffi --lib
-cargo +"$OMATODO_RUST_TOOLCHAIN" run -q -p omatodo-ffi --bin uniffi-bindgen -- generate \
-  --library "$CARGO_TARGET_DIR/debug/libomatodo_ffi.dylib" --language kotlin --no-format \
+cargo_cmd=(cargo)
+if [[ -n "${OMATODO_RUST_TOOLCHAIN:-}" ]] && command -v rustup >/dev/null 2>&1; then
+  cargo_cmd+=(+"$OMATODO_RUST_TOOLCHAIN")
+fi
+host_ext=so
+[[ "$(uname -s)" == Darwin ]] && host_ext=dylib
+"${cargo_cmd[@]}" ndk -t arm64-v8a -P 29 -o android/app/src/main/jniLibs build -p omatodo-ffi "${release[@]}"
+"${cargo_cmd[@]}" build -q -p omatodo-ffi --lib
+"${cargo_cmd[@]}" run -q -p omatodo-ffi --bin uniffi-bindgen -- generate \
+  --library "$CARGO_TARGET_DIR/debug/libomatodo_ffi.$host_ext" --language kotlin --no-format \
   --out-dir android/app/src/main/java

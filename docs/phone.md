@@ -6,8 +6,10 @@ omatodo in your terminal: Omarchy's font, the same glyphs, and your theme's colo
 
 ## Getting it and syncing
 
-- **Install:** build the APK (`docs/development.md`) and install it. It asks for no internet access,
-  so it can't reach the network at all.
+- **Install:** download `omatodo-v*-arm64-v8a.apk` from GitHub Releases (or add this repository in
+  Obtainium for automatic updates; while the repository is private, paste a read-only GitHub PAT in
+  Obtainium's settings), or build the APK locally (`docs/development.md`). It asks for no internet
+  access, so it can't reach the network at all.
 - **Sync:** keep a folder on the phone in sync with your computer's sync folder (Syncthing-Fork, from
   F-Droid, does this). In omatodo choose *Sync with your computer*, pick that folder (omatodo reaches
   only that folder), type the passphrase and name the phone. Home's ⋮ › Sync lists your devices,
@@ -74,9 +76,10 @@ waiting, saying why.
   after, or at the end of the day as the computer does by default), how typed dates read, reminders,
   the deadline notice and its time.
 - **Colors:** the theme your computer shows (computers put their colors in the folder), a palette
-  chosen in ⋮ › Theme, or **Light and dark with the phone**: one palette while the phone is light and
-  another while it is dark, switching with it. Until the first sync, the phone's own light or dark
-  look.
+  chosen in ⋮ › Theme (`arcticons-dark` and `arcticons-light` are built in, even without sync), or
+  **Light and dark with the phone**: one palette while the phone is light and another while it is
+  dark, switching with it. Follow the computer uses the phone's own light or dark look until the
+  first sync.
 - **Size:** omatodo follows the phone's Font size and Display size; at the largest font, long titles
   wrap and an opened to-do's buttons stack. On a tablet or a phone on its side, lines stop at a
   comfortable width.
