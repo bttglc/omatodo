@@ -901,6 +901,25 @@ fn the_pair_comes_back() {
 }
 
 #[test]
+fn builtin_arcticons_available_without_sync() {
+    let p = fresh();
+    assert_eq!(p.app.palette_names(), ["arcticons-dark", "arcticons-light"]);
+    p.app.choose_palette(Some("arcticons-dark".into())).unwrap();
+    let single = p.app.palettes();
+    let dark = single.dark.as_ref().expect("arcticons-dark resolved");
+    assert_eq!((dark.name.as_str(), dark.colors["background"].as_str(), dark.colors["accent"].as_str()), ("arcticons-dark", "#000000", "#ffffff"));
+    assert_eq!(single.light, single.dark);
+
+    p.app.start_palette_pair().unwrap();
+    assert_eq!(p.app.palette_choice(), PaletteChoice::Pair { light: "arcticons-light".into(), dark: "arcticons-dark".into() });
+    let pair = p.app.palettes();
+    let light = pair.light.as_ref().expect("arcticons-light resolved");
+    let dark = pair.dark.as_ref().expect("arcticons-dark resolved");
+    assert_eq!((light.name.as_str(), light.colors["background"].as_str(), light.colors["accent"].as_str()), ("arcticons-light", "#ffffff", "#000000"));
+    assert_eq!((dark.name.as_str(), dark.colors["background"].as_str(), dark.colors["accent"].as_str()), ("arcticons-dark", "#000000", "#ffffff"));
+}
+
+#[test]
 fn an_empty_project_or_area_says_what_to_tap_not_what_to_press() {
     let p = fresh();
     let area = p.app.add_area("Home".into(), at(0)).unwrap();

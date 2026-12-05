@@ -13,4 +13,5 @@ pub mod fuzzy;
 pub mod notify;
 pub mod store;
 pub mod sync;
+pub mod theme;
 pub mod view;

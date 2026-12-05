@@ -121,13 +121,17 @@ impl Theme {
 
     pub fn load_choice_in(choice: Option<&str>, roots: &[PathBuf]) -> (Theme, Option<String>) {
         let Some(name) = choice else { return Theme::load() };
-        match installed_themes_in(roots).into_iter().find(|(n, _)| n == name) {
-            Some((_, path)) => Theme::load_from(&[path], true),
-            None => {
-                let (theme, _) = Theme::load();
-                (theme, Some(format!("Theme \u{201c}{name}\u{201d} is not installed; following Omarchy")))
-            }
+        if let Some((_, path)) = installed_themes_in(roots).into_iter().find(|(n, _)| n == name) {
+            return Theme::load_from(&[path], true);
         }
+        if let Some(builtin) = omatodo_core::theme::find(name) {
+            return match Theme::parse(&builtin.to_toml()) {
+                Ok(theme) => (theme, None),
+                Err(e) => (Theme::ansi(), Some(format!("Could not read built-in theme {name}: {e}"))),
+            };
+        }
+        let (theme, _) = Theme::load();
+        (theme, Some(format!("Theme \u{201c}{name}\u{201d} is not installed; following Omarchy")))
     }
 
 }
@@ -199,6 +203,11 @@ pub fn palettes_in(choice: Option<&str>, roots: &[PathBuf], current_dirs: &[Path
     {
         palettes.entry(name.clone()).or_insert(colors);
     }
+    if let Some(name) = choice
+        && let Some(builtin) = omatodo_core::theme::find(name)
+    {
+        palettes.entry(name.to_string()).or_insert_with(|| builtin.color_map());
+    }
     let current = current.filter(|name| palettes.contains_key(name));
     crate::sync::format::ThemeFile { version: crate::sync::format::VERSION, current, palettes }
 }
@@ -243,9 +252,21 @@ pub fn mode_is_light(colors_toml: &Path) -> bool {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.5
 }
 
-/// Installed themes with whether each is light (for the light and dark pair).
+/// Available themes (installed Omarchy themes plus built-in themes) with whether each is light.
+/// An installed theme overrides a built-in theme of the same name.
 pub fn installed_with_modes() -> Vec<(String, bool)> {
-    installed_themes().into_iter().map(|(name, path)| (name, mode_is_light(&path))).collect()
+    installed_with_modes_in(&theme_roots())
+}
+
+pub fn installed_with_modes_in(roots: &[PathBuf]) -> Vec<(String, bool)> {
+    let mut themes: Vec<(String, bool)> = installed_themes_in(roots).into_iter().map(|(name, path)| (name, mode_is_light(&path))).collect();
+    for builtin in omatodo_core::theme::builtins() {
+        if !themes.iter().any(|(n, _)| n == builtin.name) {
+            themes.push((builtin.name.to_string(), builtin.light));
+        }
+    }
+    themes.sort_by(|a, b| a.0.cmp(&b.0));
+    themes
 }
 
 /// Omarchy's current theme's name, if it can be told.
@@ -253,7 +274,7 @@ pub fn omarchy_current_name() -> Option<String> {
     theme_dir_candidates().into_iter().find(|d| d.is_dir()).and_then(|dir| current_name(&dir))
 }
 
-/// Installed Omarchy themes (name, colors.toml), sorted by name; nothing is bundled with omatodo.
+/// Installed Omarchy themes (name, colors.toml), sorted by name.
 pub fn installed_themes() -> Vec<(String, PathBuf)> {
     installed_themes_in(&theme_roots())
 }
@@ -426,5 +447,38 @@ mod tests {
         assert_eq!((forced, warning), (Theme::parse(&fixture("tokyo-night")).unwrap(), None), "the user's copy wins");
         let (_, warning) = Theme::load_choice_in(Some("gone"), &roots);
         assert!(warning.unwrap().contains("gone"));
+    }
+
+    #[test]
+    fn builtin_arcticons_loads_and_installed_wins() {
+        let (dark, warning) = Theme::load_choice_in(Some("arcticons-dark"), &[]);
+        assert_eq!(warning, None);
+        assert!(dark.from_omarchy);
+        assert_eq!(dark.accent, Color::Rgb(0xff, 0xff, 0xff));
+        assert_eq!(dark.blue, Color::Rgb(0x7b, 0xa7, 0xcc));
+
+        let (light, warning) = Theme::load_choice_in(Some("arcticons-light"), &[]);
+        assert_eq!(warning, None);
+        assert_eq!(light.accent, Color::Rgb(0x00, 0x00, 0x00));
+        assert_eq!(light.blue, Color::Rgb(0x2c, 0x5f, 0x8a));
+
+        // Installed Omarchy theme of the same name wins over the built-in.
+        let dir = tempfile::tempdir().unwrap();
+        let override_dir = dir.path().join("arcticons-dark");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        std::fs::write(override_dir.join("colors.toml"), "mode = \"light\"\naccent = \"#123456\"\n").unwrap();
+        let roots = [dir.path().to_path_buf()];
+        let (overridden, warning) = Theme::load_choice_in(Some("arcticons-dark"), &roots);
+        assert_eq!(warning, None);
+        assert_eq!(overridden.accent, Color::Rgb(0x12, 0x34, 0x56));
+        assert_eq!(
+            installed_with_modes_in(&roots),
+            vec![("arcticons-dark".into(), true), ("arcticons-light".into(), true)],
+            "deduplicated, sorted, installed mode wins"
+        );
+
+        let file = palettes_in(Some("arcticons-dark"), &[], &[]);
+        assert_eq!(file.current.as_deref(), Some("arcticons-dark"));
+        assert_eq!(file.palettes["arcticons-dark"]["accent"], "#ffffff");
     }
 }

@@ -194,7 +194,7 @@ logbook = "daily"            # immediately | daily | manual
 icons = "nerd"               # nerd (Omarchy's default font) | ascii
 key_hints = true             # the keys for where you are, on the bottom line
 date_format = "YYYY-MM-DD"   # how you type numeric dates: YYYY-MM-DD | DD-MM-YYYY | MM-DD-YYYY
-theme = "omarchy"            # omarchy | system | an installed Omarchy theme's name
+theme = "omarchy"            # omarchy | system | a theme's name (Omarchy or built-in)
 light_theme = ""             # with theme = "system": the theme while the system prefers light
 dark_theme = ""              # ...and while it prefers dark
 holidays = "none"            # a country code (IT, FR, US…) to show its public holidays
@@ -209,7 +209,9 @@ light theme while the system prefers light and your dark theme otherwise, switch
 the system's `color-scheme` with `gsettings`; Omarchy's own theme switch sets it, and so does
 anything else that changes it (a schedule, a toggle). No preference, or no `gsettings`, means dark.
 Choosing it the first time fills the pair from your themes (their `mode`, else their background).
-A theme of your own named `system` can't be chosen by that name.
+`arcticons-dark` and `arcticons-light` are built in (available on the computer and the phone); an
+installed Omarchy theme of the same name overrides them. A theme of your own named `system` can't
+be chosen by that name.
 
 **Holidays** are never shipped: when you pick a country, omatodo fetches that year's and next year's
 public holidays once (from Nager.Date, with `curl`), keeps them in its database, and shows them in

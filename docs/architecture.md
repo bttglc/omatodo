@@ -40,7 +40,7 @@ core/src/          omatodo-core: no terminal, no phone
   view.rs          the rows of a list for a place, filter and day; loading the world and the moment
   capture.rs       one typed line → a to-do (where a list puts it) or an edit, and what it means
   actions.rs       completing and reopening (a project's question, a repeat's next copy)
-  fuzzy.rs backup.rs export.rs clock.rs
+  fuzzy.rs backup.rs export.rs clock.rs theme.rs
 src/               the terminal app
   main.rs          command line, threads, the event loop, terminal setup
   app/             state and behavior: modes, keys → actions → store calls
@@ -145,9 +145,11 @@ from the state alone (`UiState` holds scroll positions only).
 
 ## 8. Theme (`theme/`)
 
-Colors come from the active Omarchy theme's `colors.toml` (ANSI fallbacks elsewhere). **The palette
-is used exactly as the theme defines it**: omatodo never lightens, darkens or substitutes a theme
-color, and never paints the background. Emphasis that must not rely on color uses bold.
+Colors come from the active Omarchy theme's `colors.toml` (ANSI fallbacks elsewhere), plus the
+built-in `arcticons-dark` and `arcticons-light` palettes in `core/src/theme.rs` (an installed
+Omarchy theme of the same name wins). **The palette is used exactly as the theme defines it**:
+omatodo never lightens, darkens or substitutes a theme color, and never paints the background.
+Emphasis that must not rely on color uses bold.
 
 Which theme is shown is `Config.theme` (`ThemeChoice`): Omarchy's current one, one installed theme,
 or `System`, the `light_theme` / `dark_theme` pair chosen by the system's `color-scheme`

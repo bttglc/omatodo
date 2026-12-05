@@ -934,11 +934,13 @@ impl Omatodo {
         self.lock().palette_choice()
     }
 
-    /// Every palette the computers put in the folder (to choose from).
+    /// Every palette to choose from: built-in themes and every palette computers put in the folder.
     pub fn palette_names(&self) -> Vec<String> {
         let inner = self.lock();
-        let Some(engine) = &inner.engine else { return Vec::new() };
-        let mut names: Vec<String> = engine.themes().into_iter().flat_map(|(_, _, t)| t.palettes.into_keys()).collect();
+        let mut names: Vec<String> = omatodo_core::theme::builtins().iter().map(|t| t.name.to_string()).collect();
+        if let Some(engine) = &inner.engine {
+            names.extend(engine.themes().into_iter().flat_map(|(_, _, t)| t.palettes.into_keys()));
+        }
         names.sort();
         names.dedup();
         names
@@ -1566,11 +1568,14 @@ impl Omatodo {
 }
 
 /// The palettes `choice` names among the computers' theme files (`themes`: device, when it was last
-/// active, its file), newest computer first.
+/// active, its file), newest computer first, falling back to built-in palettes.
 fn resolve_palettes(mut themes: Vec<(String, i64, omatodo_core::sync::format::ThemeFile)>, choice: &PaletteChoice) -> Palettes {
     themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
     let find = |name: &str| {
-        let colors = themes.iter().find_map(|(_, _, t)| t.palettes.get(name).cloned())?;
+        let colors = themes
+            .iter()
+            .find_map(|(_, _, t)| t.palettes.get(name).cloned())
+            .or_else(|| omatodo_core::theme::find(name).map(|t| t.color_map()))?;
         Some(PaletteView { name: name.to_string(), colors: colors.into_iter().collect() })
     };
     let one = |name: Option<String>| {
@@ -1584,9 +1589,9 @@ fn resolve_palettes(mut themes: Vec<(String, i64, omatodo_core::sync::format::Th
     }
 }
 
-/// A first light and dark pair among the computers' palettes (newest computer first): the first
-/// palette with a light background, and the computer's current one when it is dark, else the
-/// first dark one.
+/// A first light and dark pair among the computers' palettes (newest computer first) and built-in
+/// palettes: the first palette with a light background, and the computer's current one when it is
+/// dark, else the first dark one.
 fn default_pair(themes: &[(String, i64, omatodo_core::sync::format::ThemeFile)]) -> Option<(String, String)> {
     let mut themes = themes.to_vec();
     themes.sort_by_key(|(_, active_ms, _)| std::cmp::Reverse(*active_ms));
@@ -1595,10 +1600,15 @@ fn default_pair(themes: &[(String, i64, omatodo_core::sync::format::ThemeFile)])
         let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok().map(|c| f64::from(c) / 255.0);
         Some(0.2126 * channel(0)? + 0.7152 * channel(2)? + 0.0722 * channel(4)? > 0.5)
     };
-    let all: Vec<(String, bool)> = themes
+    let mut all: Vec<(String, bool)> = themes
         .iter()
         .flat_map(|(_, _, t)| t.palettes.iter().filter_map(|(n, c)| Some((n.clone(), light_background(c)?))))
         .collect();
+    for builtin in omatodo_core::theme::builtins() {
+        if !all.iter().any(|(n, _)| n == builtin.name) {
+            all.push((builtin.name.to_string(), builtin.light));
+        }
+    }
     let light = all.iter().find(|(_, l)| *l).map(|(n, _)| n.clone())?;
     let current = themes.iter().find_map(|(_, _, t)| t.current.clone()).filter(|c| all.iter().any(|(n, l)| n == c && !l));
     let dark = current.or_else(|| all.iter().find(|(_, l)| !l).map(|(n, _)| n.clone()))?;
@@ -1642,6 +1652,13 @@ mod palette_tests {
         assert_eq!(default_pair(&themes), Some(("catppuccin-latte".into(), "tokyo-night".into())), "the computer's current one when dark");
         let themes = vec![("mac".to_string(), 1, colored("catppuccin-latte", &night))];
         assert_eq!(default_pair(&themes), Some(("catppuccin-latte".into(), "nord".into())), "else the first dark one");
-        assert_eq!(default_pair(&[]), None);
+        assert_eq!(default_pair(&[]), Some(("arcticons-light".into(), "arcticons-dark".into())), "falls back to built-in pair");
+    }
+
+    #[test]
+    fn computer_palette_overrides_builtin_of_same_name() {
+        let themes = vec![("mac".to_string(), 1, colored("arcticons-dark", &[("arcticons-dark", "#101010")]))];
+        let resolved = resolve_palettes(themes, &PaletteChoice::One { name: "arcticons-dark".into() });
+        assert_eq!(resolved.dark.unwrap().colors["background"], "#101010");
     }
 }
