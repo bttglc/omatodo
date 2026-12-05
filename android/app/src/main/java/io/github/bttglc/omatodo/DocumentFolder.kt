@@ -101,7 +101,7 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
     }
 
     /** Written under a temporary name, flushed to the disk, then swapped into place safely. */
-    override fun write(path: String, bytes: ByteArray) = io {
+    override fun write(path: String, bytes: ByteArray): Unit = io {
         val parent = parentOf(path)
         val name = nameOf(path)
         makeDir(parent)
@@ -124,6 +124,7 @@ class DocumentFolder(context: Context, private val tree: Uri) : FolderStorage {
             val landed = query(renamed, Document.COLUMN_DISPLAY_NAME)?.use { if (it.moveToFirst()) it.getString(0) else null }
             if (landed != name) throw StorageException.Failed("The folder renamed $name to $landed")
             backup?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            Unit
         } catch (e: Exception) {
             if (renamed != null && renamed != temp) {
                 runCatching { DocumentsContract.deleteDocument(resolver, renamed) }
