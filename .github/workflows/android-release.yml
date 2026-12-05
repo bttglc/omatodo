@@ -61,7 +61,8 @@ jobs:
           rustup default 1.99.0
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        shell: bash
+        run: cargo install cargo-ndk --locked
 
       - uses: Swatinem/rust-cache@v2
         with:
