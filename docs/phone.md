@@ -43,16 +43,19 @@ omatodo in your terminal: Omarchy's font, the same glyphs, and your theme's colo
 - **Adding:** tap + for a new to-do at the end of the list, or drag + to where it should go: between
   two rows, under a heading, onto a day in Upcoming, or onto the Inbox target at the bottom left. You
   type it in place, read as the computer reads a line: the line under it says what it will do, and a
-  new project, area or tag is asked about first. After `+`, `%` or `#` the matching names show under
-  it: tap one to put it in (a likely typo's name the same way). Done adds it and opens the next row;
-  ✕ or Back closes it.
-- **A to-do:** tap it to open it in place: its title and notes, its When, deadline, tags and
-  checklist, with buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere
-  else, or Back, to close it; what you typed is kept. Its title reads like a new to-do's line:
-  `+project`, `%area`, `#tag` and a schedule (`fri 9am`) work there too. Done applies it and asks
-  first about a new project, area or tag; close without answering and those words stay as text.
-- **Repeats:** type one in When ("every monday") or with Repeat in the opened to-do ("every 2 weeks",
-  "3 days after"); tap the repeat line to change it or stop repeating.
+  new project, area or tag is asked about first. A bar above the keyboard puts `+`, `%`, `#` or `"`
+  into the line in one tap (and shows matching names right away); tap a name to put it in (a likely
+  typo's name the same way). Done adds it and opens the next row; ✕ or Back closes it.
+- **A to-do:** tap it to open it in place: its title and notes (links in notes show underneath, a
+  tap to open), its When, deadline (Today, Tomorrow, a day or typed), tags and checklist, with
+  buttons to add the missing ones, and Move and Trash (Undo offered). Tap anywhere else, or Back,
+  to close it; what you typed is kept. Its title reads like a new to-do's line: `+project`,
+  `%area`, `#tag` and a schedule (`fri 9am`) work there too, with the same `+`, `%`, `#` and `"`
+  bar above the keyboard while you edit it. Done applies it and asks first about a new project,
+  area or tag; close without answering and those words stay as text.
+- **Repeats:** type one in When ("every monday") or pick one in Repeat (Daily, Weekdays, Weekly,
+  Monthly, or typed like "every 2 weeks", "3 days after"); tap the repeat line to change it or
+  stop repeating.
 - **Checklists:** in an opened to-do, tap an item's box to tick it, edit its words in place, swipe it
   away (or ✕), drag its ≡ to reorder; the field at the end adds the next one.
 - **Projects, areas and headings:** on home, drag + under an area to make a project there (anywhere

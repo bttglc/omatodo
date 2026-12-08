@@ -99,6 +99,8 @@ fun ListScreen(worker: CoreWorker) {
     var headingMenu by remember { mutableStateOf<Long?>(null) }
     var deletingArea by remember { mutableStateOf(false) }
     var emptying by remember { mutableStateOf<Int?>(null) }
+    var typedSigils by remember { mutableStateOf<SigilTarget?>(null) }
+    var titleSigils by remember { mutableStateOf<SigilTarget?>(null) }
 
     val closeRequest by worker.closeRequest.collectAsState()
     LaunchedEffect(closeRequest) {
@@ -115,6 +117,19 @@ fun ListScreen(worker: CoreWorker) {
     val here = typing?.takeIf { it.place == place }
     val elsewhere = typing?.takeIf { it.place != place }
     val shown = withTyped(rows, here?.position)
+    val typedIndex = when {
+        here != null -> shown.indexOf(null)
+        elsewhere != null -> shown.size
+        else -> -1
+    }
+    LaunchedEffect(typedIndex) {
+        if (typedIndex >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == typedIndex }) {
+            list.scrollToItem(typedIndex)
+        }
+    }
+    val activeTyped = typedSigils.takeIf { typing != null }
+    val activeTitle = titleSigils.takeIf { opened != null }
+    val sigils = if (selecting) null else activeTyped ?: activeTitle
     val gap = (drop as? Drop.Gap)?.index ?: (drop as? Drop.Heading)?.index
     // The Logbook and the Trash keep their own order and take no When.
     val inTrash = place == "trash"
@@ -209,85 +224,131 @@ fun ListScreen(worker: CoreWorker) {
             problem?.let { Text(it, color = colors.yellow, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Sizes.edge)) }
             val density = LocalDensity.current
             val pull = remember(worker) { PullToSearch(density) { worker.searching.value = true } }
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().nestedScroll(pull).onGloballyPositioned { listTop = it.positionInRoot().y }.testTag("list"),
-                state = list,
-            ) {
-                // Keyed by what each row is, so a row added or gone above an opened to-do (a sync, the
-                // linger) never hands its typing or a swipe to another row.
-                val keys = rowKeys(shown)
-                itemsIndexed(shown, key = { index, _ -> keys[index] }) { index, row ->
-                    if (row == null) {
-                        TypedRow(worker, here!!, screen?.addHint ?: "New to-do")
-                    } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
-                        OpenTodo(
-                            worker, detail!!, inTrash = inTrash,
-                            onToggle = { done ->
-                                worker.setDone(row.id, done, confirmed = false) { result ->
-                                    if (result is DoneResult.Ask) closing = row.id to result.question
-                                }
-                            },
-                            onWhen = { whenFor = listOf(row.id) },
-                        )
-                    } else {
-                        val drawn = @Composable {
-                            // Selecting, a tap adds or takes out; with a to-do open, a tap anywhere else closes it.
-                            val onTap = {
-                                when {
-                                    selecting -> if (row.kind == RowKind.TASK) worker.toggle(row.id)
-                                    opened == null && row.kind == RowKind.HEADER && row.dropBelow is Insert.Heading ->
-                                        headingMenu = (row.dropBelow as Insert.Heading).id
-                                    else -> worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null)
-                                }
-                            }
-                            ListRow(row, selected = row.id in selected, onTap = onTap) { done ->
-                                worker.setDone(row.id, done, confirmed = false) { result ->
-                                    if (result is DoneResult.Ask) closing = row.id to result.question
-                                }
-                            }
-                        }
-                        if (row.kind == RowKind.TASK) {
-                            SwipeRow(
-                                gapLine(index).zIndex(if (lifting == row.id) 1f else 0f).testTag("row-${row.id}"),
-                                onRight = if (archive) null else { -> whenFor = listOf(row.id) },
-                                draggable = !archive,
-                                onLeft = { if (selecting) worker.toggle(row.id) else worker.select(true, row.id) },
-                                onLift = {
-                                    worker.openTodo(null)
-                                    worker.typing.value = null
-                                    lifting = row.id
-                                },
-                                onDragTo = { y ->
-                                    dragY.value = y
-                                    drop = Drop.Gap(gapAt(list, listTop, rows.size, y))
-                                },
-                                onLetGo = { dropped ->
-                                    val gapNow = (drop as? Drop.Gap)?.index
-                                    dragY.value = null
-                                    lifting = null
-                                    drop = null
-                                    if (dropped && gapNow != null) {
-                                        val position = insertAt(rows, gapNow)
-                                        worker.change { core, at -> core.moveRow(place, row.id, position, at) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    Modifier.fillMaxSize().nestedScroll(pull).onGloballyPositioned { listTop = it.positionInRoot().y }.testTag("list"),
+                    state = list,
+                ) {
+                    // Keyed by what each row is, so a row added or gone above an opened to-do (a sync, the
+                    // linger) never hands its typing or a swipe to another row.
+                    val keys = rowKeys(shown)
+                    itemsIndexed(shown, key = { index, _ -> keys[index] }) { index, row ->
+                        if (row == null) {
+                            TypedRow(worker, here!!, screen?.addHint ?: "New to-do", onSigils = { typedSigils = it })
+                        } else if (row.kind == RowKind.TASK && row.id == opened && detail?.id == row.id) {
+                            OpenTodo(
+                                worker, detail!!, inTrash = inTrash,
+                                onToggle = { done ->
+                                    worker.setDone(row.id, done, confirmed = false) { result ->
+                                        if (result is DoneResult.Ask) closing = row.id to result.question
                                     }
                                 },
-                                content = drawn,
+                                onSigils = { titleSigils = it },
+                                onWhen = { whenFor = listOf(row.id) },
                             )
                         } else {
-                            Box(gapLine(index)) { drawn() }
+                            val drawn = @Composable {
+                                // Selecting, a tap adds or takes out; with a to-do open, a tap anywhere else closes it.
+                                val onTap = {
+                                    when {
+                                        selecting -> if (row.kind == RowKind.TASK) worker.toggle(row.id)
+                                        opened == null && row.kind == RowKind.HEADER && row.dropBelow is Insert.Heading ->
+                                            headingMenu = (row.dropBelow as Insert.Heading).id
+                                        else -> worker.openTodo(if (opened == null && row.kind == RowKind.TASK) row.id else null)
+                                    }
+                                }
+                                ListRow(row, selected = row.id in selected, onTap = onTap) { done ->
+                                    worker.setDone(row.id, done, confirmed = false) { result ->
+                                        if (result is DoneResult.Ask) closing = row.id to result.question
+                                    }
+                                }
+                            }
+                            if (row.kind == RowKind.TASK) {
+                                SwipeRow(
+                                    gapLine(index).zIndex(if (lifting == row.id) 1f else 0f).testTag("row-${row.id}"),
+                                    onRight = if (archive) null else { -> whenFor = listOf(row.id) },
+                                    draggable = !archive,
+                                    onLeft = { if (selecting) worker.toggle(row.id) else worker.select(true, row.id) },
+                                    onLift = {
+                                        worker.openTodo(null)
+                                        worker.typing.value = null
+                                        lifting = row.id
+                                    },
+                                    onDragTo = { y ->
+                                        dragY.value = y
+                                        drop = Drop.Gap(gapAt(list, listTop, rows.size, y))
+                                    },
+                                    onLetGo = { dropped ->
+                                        val gapNow = (drop as? Drop.Gap)?.index
+                                        dragY.value = null
+                                        lifting = null
+                                        drop = null
+                                        if (dropped && gapNow != null) {
+                                            val position = insertAt(rows, gapNow)
+                                            worker.change { core, at -> core.moveRow(place, row.id, position, at) }
+                                        }
+                                    },
+                                    content = drawn,
+                                )
+                            } else {
+                                Box(gapLine(index)) { drawn() }
+                            }
                         }
                     }
+                    elsewhere?.let { item { TypedRow(worker, it, "Add to Inbox", onSigils = { typedSigils = it }) } }
+                    item {
+                        Spacer(
+                            gapLine(rows.size).fillMaxWidth().height(96.dp).testTag("list-end")
+                                // Empty space (a tap there closes what is open): nothing for TalkBack to stop on.
+                                .clearAndSetSemantics {}
+                                .clickable(interactionSource = null, indication = null) {
+                                    worker.openTodo(null)
+                                    worker.typing.value = null
+                                },
+                        )
+                    }
                 }
-                elsewhere?.let { item { TypedRow(worker, it, "Add to Inbox") } }
-                item {
-                    Spacer(
-                        gapLine(rows.size).fillMaxWidth().height(96.dp).testTag("list-end")
-                            // Empty space (a tap there closes what is open): nothing for TalkBack to stop on.
-                            .clearAndSetSemantics {}
-                            .clickable(interactionSource = null, indication = null) {
-                                worker.openTodo(null)
+                // Clear of the + button, so Undo is never under it.
+                UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
+                if (dragging) {
+                    InboxTarget(Modifier.align(Alignment.BottomStart).padding(Sizes.edge), over = drop == Drop.Inbox) { inboxBounds = it }
+                }
+                if (screen?.addHint != null && !selecting && typing == null && activeTitle == null) {
+                    PlusButton(
+                        Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
+                        dropAt = { at ->
+                            dragY.value = at.y
+                            val k = gapAt(list, listTop, rows.size, at.y)
+                            when {
+                                inboxBounds?.contains(at) == true -> Drop.Inbox
+                                place.startsWith("project:") && at.x < farLeft -> Drop.Heading(k)
+                                else -> Drop.Gap(k)
+                            }
+                        },
+                        onTap = {
+                            worker.openTodo(null)
+                            worker.typing.value = Typing(place, Insert.End)
+                        },
+                        onDrag = { over ->
+                            if (!dragging) {
                                 worker.typing.value = null
-                            },
+                                worker.openTodo(null)
+                            }
+                            dragging = true
+                            drop = over
+                        },
+                        onDrop = { over ->
+                            dragY.value = null
+                            dragging = false
+                            drop = null
+                            inboxBounds = null
+                            worker.typing.value = when (over) {
+                                Drop.Inbox -> Typing("inbox", Insert.End)
+                                is Drop.Gap -> Typing(place, insertAt(rows, over.index))
+                                is Drop.Heading, null -> null
+                            }
+                            if (over is Drop.Heading) naming = Naming.NewHeading(insertAt(rows, over.index))
+                        },
                     )
                 }
             }
@@ -313,50 +374,9 @@ fun ListScreen(worker: CoreWorker) {
                         worker.change { core, at -> core.putBack(ids, at) }
                     },
                 )
+            } else if (sigils != null) {
+                SigilBar(active = sigils.active, onInsert = sigils.onInsert)
             }
-        }
-        // Clear of the + button, so Undo is never under it.
-        UndoBar(worker, Modifier.align(Alignment.BottomStart).padding(end = 88.dp, bottom = 8.dp))
-        if (dragging) {
-            InboxTarget(Modifier.align(Alignment.BottomStart).padding(Sizes.edge), over = drop == Drop.Inbox) { inboxBounds = it }
-        }
-        if (screen?.addHint != null && !selecting) {
-            PlusButton(
-                Modifier.align(Alignment.BottomEnd).padding(Sizes.edge),
-                dropAt = { at ->
-                    dragY.value = at.y
-                    val k = gapAt(list, listTop, rows.size, at.y)
-                    when {
-                        inboxBounds?.contains(at) == true -> Drop.Inbox
-                        place.startsWith("project:") && at.x < farLeft -> Drop.Heading(k)
-                        else -> Drop.Gap(k)
-                    }
-                },
-                onTap = {
-                    worker.openTodo(null)
-                    worker.typing.value = Typing(place, Insert.End)
-                },
-                onDrag = { over ->
-                    if (!dragging) {
-                        worker.typing.value = null
-                        worker.openTodo(null)
-                    }
-                    dragging = true
-                    drop = over
-                },
-                onDrop = { over ->
-                    dragY.value = null
-                    dragging = false
-                    drop = null
-                    inboxBounds = null
-                    worker.typing.value = when (over) {
-                        Drop.Inbox -> Typing("inbox", Insert.End)
-                        is Drop.Gap -> Typing(place, insertAt(rows, over.index))
-                        is Drop.Heading, null -> null
-                    }
-                    if (over is Drop.Heading) naming = Naming.NewHeading(insertAt(rows, over.index))
-                },
-            )
         }
     }
 

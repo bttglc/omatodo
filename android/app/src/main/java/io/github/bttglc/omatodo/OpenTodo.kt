@@ -1,5 +1,8 @@
 package io.github.bttglc.omatodo
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +39,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -51,11 +55,51 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import uniffi.omatodo_ffi.EditResult
 import uniffi.omatodo_ffi.LineChoice
 import uniffi.omatodo_ffi.MoveRow
 import uniffi.omatodo_ffi.TaskDetail
+
+/**
+ * `http://` and `https://` links in [text], in order (deduplicated), without trailing punctuation;
+ * balanced closing parentheses/brackets stay (matches desktop `src/links.rs`).
+ */
+fun findLinks(text: String): List<String> {
+    val links = mutableListOf<String>()
+    var pos = 0
+    while (pos < text.length) {
+        val https = text.indexOf("https://", pos)
+        val http = text.indexOf("http://", pos)
+        val start = listOf(https, http).filter { it >= 0 }.minOrNull() ?: break
+        var end = start
+        while (end < text.length) {
+            val c = text[end]
+            if (c.isWhitespace() || c.isISOControl() || c == '<' || c == '>' || c == '"') break
+            end++
+        }
+        var url = text.substring(start, end)
+        while (true) {
+            var trimmed = url.trimEnd('.', ',', ';', ':', '!', '?', '\'')
+            for ((open, close) in listOf('(' to ')', '[' to ']')) {
+                if (trimmed.endsWith(close) && trimmed.count { it == open } < trimmed.count { it == close }) {
+                    trimmed = trimmed.dropLast(1)
+                }
+            }
+            if (trimmed.length == url.length) break
+            url = trimmed
+        }
+        val host = url.substringAfter("://", "")
+        if (host.isNotEmpty() && url !in links) links.add(url)
+        pos = end
+    }
+    return links
+}
+
+/** Short display label for a link chip: strips scheme and trailing slash. */
+fun linkLabel(url: String): String =
+    url.removePrefix("https://").removePrefix("http://").trimEnd('/')
 
 /** How far the opened to-do's frame sits in from the screen's edge. */
 private val frame = 4.dp
@@ -71,11 +115,12 @@ private enum class Chooser { Deadline, Tags, Move, Repeat }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onToggle: (Boolean) -> Unit = {}, onWhen: () -> Unit) {
+fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, onToggle: (Boolean) -> Unit = {}, onSigils: (SigilTarget?) -> Unit = {}, onWhen: () -> Unit) {
     val colors = LocalColors.current
     val id = detail.id
     var title by remember(id) { mutableStateOf(TextFieldValue(detail.title, TextRange(detail.title.length))) }
     var titleDirty by remember(id) { mutableStateOf(false) }
+    var titleFocused by remember(id) { mutableStateOf(false) }
     var question by remember(id) { mutableStateOf<String?>(null) }
     val preview by worker.titlePreview.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -111,17 +156,24 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 }
             }
             worker.titlePreview.value = null
+            onSigils(null)
         }
     }
     val field = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground)
     // The meaning shows once the title changes: an unchanged one is only its words.
     val changed = title.text.trim() != detail.title
+    val titleReadsLine = !detail.isProject && !inTrash
 
     fun typed(value: TextFieldValue) {
         if (value.text != title.text) titleDirty = true
         title = value
         question = null
         worker.previewTitle(id, value.text, value.selection.end)
+    }
+
+    val activeSigil = activeBareSigil(title)
+    LaunchedEffect(titleReadsLine, titleFocused, activeSigil) {
+        onSigils(if (titleReadsLine && titleFocused) SigilTarget(activeSigil) { typed(insertSigil(title, it)) } else null)
     }
 
     /** A tapped choice goes into the title in place of the words it completes or corrects. */
@@ -172,9 +224,9 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 textStyle = field.copy(color = colors.bright, fontWeight = FontWeight.Bold),
                 cursorBrush = SolidColor(colors.accent),
                 visualTransformation = Spans(if (changed) preview?.spans.orEmpty() else emptyList(), colors),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submitTitle(null) }),
-                modifier = Modifier.weight(1f).testTag("open-title"),
+                modifier = Modifier.weight(1f).onFocusChanged { titleFocused = it.isFocused }.testTag("open-title"),
             )
         }
         val words = lead() - frame
@@ -210,8 +262,39 @@ fun OpenTodo(worker: CoreWorker, detail: TaskDetail, inTrash: Boolean = false, o
                 },
                 textStyle = field,
                 cursorBrush = SolidColor(colors.accent),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("open-notes").semantics { contentDescription = "Notes" },
             )
+        }
+        val links = remember(notes) { findLinks(notes) }
+        if (links.isNotEmpty()) {
+            val context = LocalContext.current
+            FlowRow(
+                modifier = Modifier.padding(start = words, bottom = 4.dp).testTag("open-links"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                for (url in links) {
+                    Row(
+                        Modifier
+                            .heightIn(min = Sizes.touch)
+                            .clickable {
+                                if ((url.startsWith("https://") || url.startsWith("http://")) && url.none { it.isISOControl() }) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            }
+                            .semantics { role = Role.Button; contentDescription = "Open $url" },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "↗ ${linkLabel(url)}",
+                            color = colors.accent,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
         Column(Modifier.padding(start = words)) {
             val day = detail.`when`

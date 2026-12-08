@@ -1,5 +1,6 @@
 package io.github.bttglc.omatodo
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -33,10 +34,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -49,6 +52,7 @@ import uniffi.omatodo_ffi.ChecklistRow
 @Composable
 fun Checklist(worker: CoreWorker, task: Long, items: List<ChecklistRow>, adding: Boolean, onAdding: (Boolean) -> Unit) {
     val colors = LocalColors.current
+    val view = LocalView.current
     val tops = remember { mutableStateMapOf<Long, Pair<Float, Float>>() }
     var lifting by remember { mutableStateOf<Long?>(null) }
     var lifted by remember { mutableFloatStateOf(0f) }
@@ -78,6 +82,7 @@ fun Checklist(worker: CoreWorker, task: Long, items: List<ChecklistRow>, adding:
                     Modifier.pointerInput(item.id) {
                         detectDragGestures(
                             onDragStart = { at ->
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 from = (tops[item.id]?.first ?: 0f) + at.y
                                 lifting = item.id
                                 lifted = 0f
@@ -140,7 +145,7 @@ private fun Item(worker: CoreWorker, item: ChecklistRow, handle: @Composable () 
                 textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
             ),
             cursorBrush = SolidColor(colors.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { save() }),
             modifier = Modifier.weight(1f).testTag("check-${item.id}"),
         )
@@ -170,7 +175,7 @@ private fun NewItem(worker: CoreWorker, task: Long, focusNow: Boolean, onClose: 
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
             cursorBrush = SolidColor(colors.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
                 val typed = words.trim()
                 if (typed.isEmpty()) onClose() else {

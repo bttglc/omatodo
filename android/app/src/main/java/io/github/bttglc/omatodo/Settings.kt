@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,7 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import uniffi.omatodo_ffi.DayOrder
 import uniffi.omatodo_ffi.LogbookChoice
@@ -72,19 +79,29 @@ fun GeneralSettings(worker: CoreWorker, onClose: () -> Unit) {
             Text(s.deadlineTime, color = colors.accent)
         }
         if (askingTime) {
-            var typed by remember { mutableStateOf(s.deadlineTime) }
+            var typed by remember { mutableStateOf(TextFieldValue(s.deadlineTime, TextRange(s.deadlineTime.length))) }
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            fun saveTime() {
+                val clean = typed.text.trim()
+                if (Regex("([01]?\\d|2[0-3]):[0-5]\\d").matches(clean)) {
+                    askingTime = false
+                    save(s.copy(deadlineTime = clean.padStart(5, '0')))
+                }
+            }
             FrameDialog(
                 onDismissRequest = { askingTime = false },
                 title = "Deadline notice at",
-                text = { TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("09:00") }, modifier = Modifier.testTag("time-field")) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        if (Regex("([01]?\\d|2[0-3]):[0-5]\\d").matches(typed.trim())) {
-                            askingTime = false
-                            save(s.copy(deadlineTime = typed.trim().padStart(5, '0')))
-                        }
-                    }) { Text("Set") }
+                text = {
+                    TextField(
+                        typed, { typed = it }, singleLine = true,
+                        placeholder = { Text("09:00") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { saveTime() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("time-field"),
+                    )
                 },
+                confirmButton = { TextButton(onClick = ::saveTime) { Text("Set") } },
                 dismissButton = { TextButton(onClick = { askingTime = false }) { Text("Cancel") } },
             )
         }

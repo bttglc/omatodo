@@ -6,7 +6,9 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -316,5 +318,42 @@ class ScreensTest {
         rule.onNodeWithText("did you mean Kitchen?").performClick()
         rule.waitForIdle()
         rule.onNode(hasSetTextAction() and hasText("Buy +Kitchen paint")).assertExists()
+    }
+
+    @Test
+    fun sigilBarInsertsMarkersAndOpensCompletions() {
+        val w = worker()
+        w.core.addProject("Garden", null, w.clock.now())
+        w.core.addArea("Home", w.clock.now())
+        added(w, "Seed #errands", "inbox")
+        show(w)
+        rule.onNodeWithContentDescription("New to-do").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sigil-bar").assertIsDisplayed()
+        rule.onNodeWithContentDescription("New to-do").assertDoesNotExist()
+        for (tag in listOf("insert-project", "insert-area", "insert-tag", "insert-quote")) {
+            rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        type("Water plants")
+        rule.onNodeWithTag("insert-project").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Water plants +")).assertExists()
+        rule.onNodeWithText("+Garden").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Water plants +Garden ")).assertExists()
+        rule.onNodeWithTag("insert-area").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("%Home").assertIsDisplayed()
+        // Switching to another marker replaces the bare sigil in place.
+        rule.onNodeWithTag("insert-tag").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Water plants +Garden #")).assertExists()
+        rule.onNodeWithText("#errands").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Water plants +Garden #errands ")).assertExists()
+        rule.onNodeWithContentDescription("Close the new to-do").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sigil-bar").assertDoesNotExist()
+        rule.onNodeWithContentDescription("New to-do").assertIsDisplayed()
     }
 }

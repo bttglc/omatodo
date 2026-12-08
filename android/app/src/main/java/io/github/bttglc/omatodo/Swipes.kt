@@ -1,5 +1,7 @@
 package io.github.bttglc.omatodo
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -53,8 +55,10 @@ fun SwipeRow(
     content: @Composable () -> Unit,
 ) {
     val colors = LocalColors.current
+    val view = LocalView.current
     val far = with(LocalDensity.current) { 72.dp.toPx() }
     var moved by remember { mutableFloatStateOf(0f) }
+    var crossed by remember { mutableStateOf(false) }
     var lifted by remember { mutableFloatStateOf(0f) }
     var holding by remember { mutableStateOf(false) }
     var top by remember { mutableFloatStateOf(0f) }
@@ -92,11 +96,15 @@ fun SwipeRow(
                             moved < -far -> left?.invoke()
                         }
                         moved = 0f
+                        crossed = false
                     },
-                    onDragCancel = { moved = 0f },
+                    onDragCancel = { moved = 0f; crossed = false },
                 ) { change, amount ->
                     change.consume()
                     moved += amount
+                    val over = (moved > far && right != null) || (moved < -far && left != null)
+                    if (over && !crossed) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    crossed = over
                 }
             }
             // Inside the swipe, so a long press claims the gesture before it.
@@ -104,6 +112,7 @@ fun SwipeRow(
                 if (!draggable) return@pointerInput
                 detectDragGesturesAfterLongPress(
                     onDragStart = { at ->
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         from = top + at.y
                         grabbed = at.y
                         lifted = 0f

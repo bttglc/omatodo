@@ -1,6 +1,6 @@
-//! Built-in palettes inspired by Arcticons (Day & Night): monochrome chrome with restrained
-//! icy semantic colors, in Omarchy's `colors.toml` shape so the terminal and the phone read
-//! them identically.
+//! Built-in palettes inspired by Arcticons (Day & Night): strictly monochrome black, white, and
+//! neutral greys in Omarchy's `colors.toml` shape so the terminal and the phone read them
+//! identically.
 
 use std::collections::BTreeMap;
 
@@ -29,62 +29,62 @@ impl BuiltinTheme {
     }
 }
 
-/// Arcticons Dark: crisp white linework on pure black, with restrained glacial semantic tints.
+/// Arcticons Dark: crisp white linework on pure black, strictly monochrome.
 const ARCTICONS_DARK_COLORS: &[(&str, &str)] = &[
     ("accent", "#ffffff"),
-    ("selection", "#1f2229"),
-    ("muted", "#3a3e47"),
+    ("selection", "#222222"),
+    ("muted", "#3d3d3d"),
     ("background", "#000000"),
     ("dark_background", "#000000"),
     ("darker_background", "#000000"),
-    ("lighter_background", "#121316"),
-    ("foreground", "#dcdfe4"),
-    ("dark_foreground", "#848994"),
-    ("light_foreground", "#eef0f4"),
+    ("lighter_background", "#121212"),
+    ("foreground", "#e0e0e0"),
+    ("dark_foreground", "#8a8a8a"),
+    ("light_foreground", "#f0f0f0"),
     ("bright_foreground", "#ffffff"),
-    ("red", "#c97b84"),
-    ("yellow", "#cbb37a"),
-    ("orange", "#c79476"),
-    ("green", "#82b394"),
-    ("cyan", "#74b3b8"),
-    ("blue", "#7ba7cc"),
-    ("magenta", "#a48ec4"),
-    ("brown", "#a68b76"),
-    ("bright_red", "#db8f98"),
-    ("bright_yellow", "#dcc68f"),
-    ("bright_green", "#98c7a9"),
-    ("bright_cyan", "#8cc6cb"),
-    ("bright_blue", "#94bddf"),
-    ("bright_magenta", "#b8a4d6"),
+    ("red", "#ffffff"),
+    ("yellow", "#e6e6e6"),
+    ("orange", "#d4d4d4"),
+    ("green", "#cccccc"),
+    ("cyan", "#c0c0c0"),
+    ("blue", "#d9d9d9"),
+    ("magenta", "#b8b8b8"),
+    ("brown", "#a0a0a0"),
+    ("bright_red", "#ffffff"),
+    ("bright_yellow", "#f2f2f2"),
+    ("bright_green", "#e0e0e0"),
+    ("bright_cyan", "#d6d6d6"),
+    ("bright_blue", "#ebebeb"),
+    ("bright_magenta", "#cccccc"),
 ];
 
-/// Arcticons Light: crisp black linework on pure white, with restrained glacial semantic tints.
+/// Arcticons Light: crisp black linework on pure white, strictly monochrome.
 const ARCTICONS_LIGHT_COLORS: &[(&str, &str)] = &[
     ("accent", "#000000"),
-    ("selection", "#e4e7ec"),
-    ("muted", "#c5cad3"),
+    ("selection", "#e5e5e5"),
+    ("muted", "#c7c7c7"),
     ("background", "#ffffff"),
-    ("dark_background", "#f2f4f7"),
-    ("darker_background", "#e5e8ed"),
-    ("lighter_background", "#f4f5f7"),
-    ("foreground", "#1c1e22"),
-    ("dark_foreground", "#5c626e"),
-    ("light_foreground", "#343840"),
+    ("dark_background", "#f2f2f2"),
+    ("darker_background", "#e6e6e6"),
+    ("lighter_background", "#f5f5f5"),
+    ("foreground", "#1f1f1f"),
+    ("dark_foreground", "#666666"),
+    ("light_foreground", "#383838"),
     ("bright_foreground", "#000000"),
-    ("red", "#a63a46"),
-    ("yellow", "#7f5d14"),
-    ("orange", "#965432"),
-    ("green", "#2e6e49"),
-    ("cyan", "#236b72"),
-    ("blue", "#2c5f8a"),
-    ("magenta", "#6b4c8c"),
-    ("brown", "#735743"),
-    ("bright_red", "#a63a46"),
-    ("bright_yellow", "#7f5d14"),
-    ("bright_green", "#2e6e49"),
-    ("bright_cyan", "#236b72"),
-    ("bright_blue", "#2c5f8a"),
-    ("bright_magenta", "#6b4c8c"),
+    ("red", "#000000"),
+    ("yellow", "#262626"),
+    ("orange", "#333333"),
+    ("green", "#3d3d3d"),
+    ("cyan", "#474747"),
+    ("blue", "#2e2e2e"),
+    ("magenta", "#4f4f4f"),
+    ("brown", "#595959"),
+    ("bright_red", "#000000"),
+    ("bright_yellow", "#1a1a1a"),
+    ("bright_green", "#2e2e2e"),
+    ("bright_cyan", "#383838"),
+    ("bright_blue", "#1f1f1f"),
+    ("bright_magenta", "#404040"),
 ];
 
 const BUILTINS: &[BuiltinTheme] = &[
@@ -156,6 +156,13 @@ mod tests {
         assert_eq!(dark.color_map()["accent"], "#ffffff");
         assert_eq!(light.color_map()["background"], "#ffffff");
         assert_eq!(light.color_map()["accent"], "#000000");
+        for theme in [dark, light] {
+            for &(key, hex) in theme.colors {
+                let rgb = hex.strip_prefix('#').expect("hex prefix");
+                assert_eq!(&rgb[0..2], &rgb[2..4], "{}.{key} = {hex} must be monochrome", theme.name);
+                assert_eq!(&rgb[2..4], &rgb[4..6], "{}.{key} = {hex} must be monochrome", theme.name);
+            }
+        }
         assert_eq!(find("nonexistent"), None);
     }
 }

@@ -1,5 +1,6 @@
 package io.github.bttglc.omatodo
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,9 +54,11 @@ fun PlusButton(
     onDrop: (Drop?) -> Unit,
 ) {
     val colors = LocalColors.current
+    val view = LocalView.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     var moved by remember { mutableStateOf(Offset.Zero) }
     var start by remember { mutableStateOf(Offset.Zero) }
+    var lastDrop by remember { mutableStateOf<Drop?>(null) }
     // The touch area stays put; the circle follows the finger.
     Box(
         modifier
@@ -62,14 +66,30 @@ fun PlusButton(
             .size(56.dp)
             .pointerInput(Unit) {
                 detectDragGestures(
-                    onDragStart = { at -> start = at; moved = Offset.Zero; onDrag(dropAt(origin + start)) },
+                    onDragStart = { at ->
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        start = at
+                        moved = Offset.Zero
+                        val over = dropAt(origin + start)
+                        lastDrop = over
+                        onDrag(over)
+                    },
                     onDrag = { change, amount ->
                         change.consume()
                         moved += amount
-                        onDrag(dropAt(origin + start + moved))
+                        val over = dropAt(origin + start + moved)
+                        if (over != lastDrop) {
+                            when (over) {
+                                Drop.Inbox, is Drop.Heading -> view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                is Drop.Gap -> view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                null -> {}
+                            }
+                            lastDrop = over
+                        }
+                        onDrag(over)
                     },
-                    onDragEnd = { onDrop(dropAt(origin + start + moved)); moved = Offset.Zero },
-                    onDragCancel = { onDrop(null); moved = Offset.Zero },
+                    onDragEnd = { onDrop(dropAt(origin + start + moved)); moved = Offset.Zero; lastDrop = null },
+                    onDragCancel = { onDrop(null); moved = Offset.Zero; lastDrop = null },
                 )
             }
             .clickable(onClick = onTap)

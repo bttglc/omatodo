@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,7 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
@@ -57,19 +65,10 @@ fun WhenChooser(worker: CoreWorker, ids: List<Long>, onSet: () -> Unit = {}, onD
     }
 
     if (pickingDay) {
-        val picked = rememberDatePickerState()
-        DatePickerDialog(
-            onDismissRequest = { pickingDay = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    pickingDay = false
-                    picked.selectedDateMillis?.let { ms ->
-                        choose(WhenChoice.Date(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()))
-                    }
-                }) { Text("Set") }
-            },
-            dismissButton = { TextButton(onClick = { pickingDay = false }) { Text("Cancel") } },
-        ) { DatePicker(picked) }
+        DayPickerDialog(onDismiss = { pickingDay = false }) { day ->
+            pickingDay = false
+            choose(WhenChoice.Date(day))
+        }
         return
     }
 
@@ -82,6 +81,8 @@ fun WhenChooser(worker: CoreWorker, ids: List<Long>, onSet: () -> Unit = {}, onD
                 TextField(
                     typed, { typed = it }, singleLine = true,
                     placeholder = { Text("fri 9am, every monday…") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { setTyped() }),
                     modifier = Modifier.fillMaxWidth().testTag("when-field"),
                 )
                 if (typed.isNotBlank()) {
@@ -105,27 +106,64 @@ private fun Choice(label: String, onTap: () -> Unit) {
     Text(label, color = LocalColors.current.foreground, modifier = Modifier.fillMaxWidth().clickable(onClick = onTap).padding(vertical = 12.dp))
 }
 
-/** A deadline typed as on the computer ("fri", "oct 20"), its meaning shown as it is typed. */
+/** Calendar dialog returning the picked day as `YYYY-MM-DD`. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val picked = rememberDatePickerState()
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                picked.selectedDateMillis?.let { ms ->
+                    onPick(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                } ?: onDismiss()
+            }) { Text("Set") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    ) { DatePicker(picked) }
+}
+
+/** A deadline: quick choices, a calendar day, or anything typed as on the computer ("fri", "oct 20"). */
 @Composable
 fun DeadlineChooser(worker: CoreWorker, id: Long, hasOne: Boolean, onDone: () -> Unit) {
     val colors = LocalColors.current
     var typed by remember { mutableStateOf("") }
     var meaning by remember { mutableStateOf<String?>(null) }
+    var pickingDay by remember { mutableStateOf(false) }
     LaunchedEffect(typed) { worker.run({ core -> core.whenPreview(typed, worker.clock.now()) }) { meaning = it } }
     fun set(text: String?) {
         onDone()
         worker.change { core, at -> core.setDeadline(listOf(id), text, at) }
+    }
+    if (pickingDay) {
+        DayPickerDialog(onDismiss = { pickingDay = false }) { day ->
+            pickingDay = false
+            set(day)
+        }
+        return
     }
     FrameDialog(
         onDismissRequest = onDone,
         title = "Deadline",
         text = {
             Column {
-                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("fri, oct 20, in 2 weeks") }, modifier = Modifier.testTag("deadline-field"))
-                Text(if (typed.isBlank()) "" else meaning ?: "Not a day omatodo reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                TextField(
+                    typed, { typed = it }, singleLine = true,
+                    placeholder = { Text("fri, oct 20, in 2 weeks") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (typed.isNotBlank() && meaning != null) set(typed) }),
+                    modifier = Modifier.fillMaxWidth().testTag("deadline-field"),
+                )
+                if (typed.isNotBlank()) {
+                    Text(meaning ?: "Not a day omatodo reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                }
+                Choice("Today") { set("today") }
+                Choice("Tomorrow") { set("tomorrow") }
+                Choice("Pick a day…") { pickingDay = true }
             }
         },
-        confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) set(typed) }) { Text("Set") } },
+        confirmButton = { if (typed.isNotBlank()) TextButton(onClick = { set(typed) }) { Text("Set") } },
         dismissButton = {
             Row {
                 if (hasOne) TextButton(onClick = { set(null) }) { Text("Clear") }
@@ -143,6 +181,11 @@ fun TagsChooser(worker: CoreWorker, ids: List<Long>, given: List<String>, onDone
     var chosen by remember { mutableStateOf(given.toSet()) }
     var typed by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { worker.run({ core -> core.tags() }) { all = it } }
+    fun apply() {
+        val tags = (chosen + typed.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }).toList()
+        onDone()
+        worker.change { core, at -> core.setTags(ids, tags, at) }
+    }
     FrameDialog(
         onDismissRequest = onDone,
         title = "Tags",
@@ -160,16 +203,16 @@ fun TagsChooser(worker: CoreWorker, ids: List<Long>, given: List<String>, onDone
                         }
                     }
                 }
-                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("New tag") }, modifier = Modifier.testTag("new-tag"))
+                TextField(
+                    typed, { typed = it }, singleLine = true,
+                    placeholder = { Text("New tag") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { apply() }),
+                    modifier = Modifier.fillMaxWidth().testTag("new-tag"),
+                )
             }
         },
-        confirmButton = {
-            TextButton(onClick = {
-                val tags = (chosen + typed.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }).toList()
-                onDone()
-                worker.change { core, at -> core.setTags(ids, tags, at) }
-            }) { Text("Set") }
-        },
+        confirmButton = { TextButton(onClick = ::apply) { Text("Set") } },
         dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
     )
 }
@@ -207,17 +250,30 @@ fun MoveChooser(worker: CoreWorker, ids: List<Long>, projects: Boolean, onDone: 
 /** A name for a new project, area or heading, or a new name for one (`null`: cancelled). */
 @Composable
 fun NameDialog(title: String, confirm: String, initial: String = "", onDone: (String?) -> Unit) {
-    var typed by remember { mutableStateOf(initial) }
+    var typed by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun submit() {
+        val clean = typed.text.trim()
+        if (clean.isNotEmpty()) onDone(clean)
+    }
     FrameDialog(
         onDismissRequest = { onDone(null) },
         title = title,
-        text = { TextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name-field")) },
-        confirmButton = { TextButton(onClick = { if (typed.isNotBlank()) onDone(typed.trim()) }) { Text(confirm) } },
+        text = {
+            TextField(
+                typed, { typed = it }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("name-field"),
+            )
+        },
+        confirmButton = { TextButton(onClick = ::submit) { Text(confirm) } },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
     )
 }
 
-/** How a to-do repeats, typed as on the computer ("every monday", "every 2 weeks", "3 days after"). */
+/** How a to-do repeats: common schedules a tap away, or anything typed ("every 2 weeks", "3 days after"). */
 @Composable
 fun RepeatChooser(worker: CoreWorker, id: Long, repeating: Boolean, onDone: () -> Unit) {
     val colors = LocalColors.current
@@ -233,13 +289,22 @@ fun RepeatChooser(worker: CoreWorker, id: Long, repeating: Boolean, onDone: () -
         title = "Repeat",
         text = {
             Column {
-                TextField(typed, { typed = it }, singleLine = true, placeholder = { Text("every monday, every 2 weeks…") }, modifier = Modifier.testTag("repeat-field"))
+                TextField(
+                    typed, { typed = it }, singleLine = true,
+                    placeholder = { Text("every monday, every 2 weeks…") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (meaning != null) set(typed) }),
+                    modifier = Modifier.fillMaxWidth().testTag("repeat-field"),
+                )
                 if (typed.isNotBlank()) {
                     Text(meaning ?: "Not a repeat omatodo reads", color = colors.dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp).testTag("repeat-meaning"))
                 }
+                for ((label, rule) in listOf("Daily" to "daily", "Weekdays" to "weekdays", "Weekly" to "weekly", "Monthly" to "monthly")) {
+                    Choice(label) { set(rule) }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { if (meaning != null) set(typed) }) { Text("Set") } },
+        confirmButton = { if (typed.isNotBlank()) TextButton(onClick = { if (meaning != null) set(typed) }) { Text("Set") } },
         dismissButton = {
             Row {
                 if (repeating) TextButton(onClick = { set("") }) { Text("Stop repeating") }

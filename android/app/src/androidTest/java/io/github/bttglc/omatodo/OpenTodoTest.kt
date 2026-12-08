@@ -253,4 +253,46 @@ class OpenTodoTest {
         rule.waitForIdle()
         assertTrue(!w.core.detail(id, clock.now()).done)
     }
+
+    @Test
+    fun sigilBarShowsWhenEditingTitleAndHidesOnNotes() {
+        val w = worker()
+        w.core.addProject("Kitchen", null, clock.now())
+        w.added("Alpha")
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("sigil-bar").assertDoesNotExist()
+        rule.onNodeWithTag("open-title").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sigil-bar").assertIsDisplayed()
+        rule.onNodeWithTag("insert-project").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("+Kitchen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("open-title").assert(hasText("+Kitchen", substring = true))
+        rule.onNodeWithTag("open-notes").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sigil-bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun notesLinksAndChooserPresetsWork() {
+        val w = worker()
+        val id = w.added("Alpha")
+        w.core.setNotes(id, "Docs at https://example.com/guide.", clock.now())
+        show(w)
+        openRow("Alpha")
+        rule.onNodeWithTag("open-links").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Open https://example.com/guide").assertIsDisplayed()
+
+        rule.onNodeWithText("Deadline").performClick()
+        rule.onNodeWithText("Tomorrow").performClick()
+        rule.waitForIdle()
+        assertNotNull(w.core.detail(id, clock.now()).deadline)
+
+        rule.onNodeWithText("Repeat").performClick()
+        rule.onNodeWithText("Weekdays").performClick()
+        rule.waitForIdle()
+        assertEquals("Weekdays", w.core.detail(id, clock.now()).repeat)
+    }
 }

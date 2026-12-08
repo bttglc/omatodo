@@ -20,7 +20,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Steps that only scripts run (tools/e2e/phone_sync.py, the monkey check).
         testInstrumentationRunnerArguments["notAnnotation"] = "io.github.bttglc.omatodo.ScriptOnly"
+        manifestPlaceholders["appLabel"] = "omatodo"
     }
+
+    val debugSuffix = System.getenv("OMATODO_APP_ID_SUFFIX")?.takeIf { it.isNotBlank() }
 
     val releaseKeystore = System.getenv("OMATODO_KEYSTORE")?.takeIf { it.isNotBlank() }
     if (releaseKeystore != null) {
@@ -35,6 +38,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (debugSuffix != null) {
+                applicationIdSuffix = debugSuffix
+                manifestPlaceholders["appLabel"] = "omatodo dev"
+            }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
